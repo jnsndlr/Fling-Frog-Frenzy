@@ -21,14 +21,14 @@ export const PAD_DEFAULTS = {
   seed: 1,
   radiusMin: 1.725,    // pad radius range (m) → ~3.5–5.7 m across
   radiusMax: 2.85,
-  gap: 1.2,            // minimum water between two pad rims (m)
-  reach: 13,           // max rim-to-rim hop a trail/stitch allows (fling is ~16 m)
+  gap: 0.96,           // minimum water between two pad rims (m)
+  reach: 10.4,          // max rim-to-rim hop a trail/stitch allows (fling is ~16 m)
   trails: 3,
   trailSteps: 9,
   clumps: 7,
   clumpMin: 3,
   clumpMax: 6,
-  fillSpacing: 15,     // Poisson-disk centre spacing for the fill pass (m)
+  fillSpacing: 12,     // Poisson-disk centre spacing for the fill pass (m)
   density: 1.0,        // 0.5–1.5: scales how many fill pads are kept
   shoreMargin: 2.0,    // keep pad rims this far inside the shoreline
   spawn: { x: 0, z: 0 },
@@ -130,7 +130,9 @@ export class LilyPads {
   /** World y of pad i's top surface (where a rider's feet go). */
   surfaceY(i) {
     const pad = this.pads[i];
-    return pad ? this.pond.waterLevel - pad.sink : this.pond.waterLevel;
+    if (!pad) return this.pond.waterLevel;
+    // Must match the mesh placement in update(): base offset + top-layer thickness + bob.
+    return this.pond.waterLevel + 0.03 + THICK - pad.sink + (pad.bob || 0);
   }
 
   /** Surface y at world (x, z) on pad i, including the bend dent (mirrors BEND_GLSL). */
@@ -211,6 +213,7 @@ export class LilyPads {
       const pad = this.pads[i];
       const t = time * 0.8 + pad.phase;
       const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
+      pad.bob = bob;
       p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob, pad.z);
       e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
       q.setFromEuler(e);

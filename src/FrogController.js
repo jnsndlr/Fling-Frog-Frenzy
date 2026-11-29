@@ -9,6 +9,8 @@ const _q1 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 const _m2 = new THREE.Matrix4();
 const _v6 = new THREE.Vector3();
+const _v7 = new THREE.Vector3();
+const _v8 = new THREE.Vector3();
 const _m3 = new THREE.Matrix3();
 
 /**
@@ -63,7 +65,7 @@ class SpringLimbChain {
     this.hasPrevParent = false;
   }
 
-  update(dt, rootQuat, bodyVelocity, ragdollBlend, params, isAirborne = true) {
+  update(dt, rootQuat, bodyVelocity, ragdollBlend, params, isAirborne = true, reach = 0) {
     const safeDt = Math.min(dt, 0.033);
     const {
       groundedStiffness,
@@ -96,7 +98,11 @@ class SpringLimbChain {
     }
 
     const outwardDir = _v5.set(this.sideSign, 0, 0).applyQuaternion(rootQuat);
-    const stiffness = THREE.MathUtils.lerp(groundedStiffness, airStiffness, ragdollBlend);
+    // Landing reach (arms only): stretch hands forward & down toward the pad.
+    const armReach = this.isArm ? reach : 0;
+    const fwdDir = _v7.set(0, 0, 1).applyQuaternion(rootQuat);
+    const stiffness = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(groundedStiffness, airStiffness, ragdollBlend), 40, armReach);
     const dragFactor = Math.max(0.0, 1.0 - damping * safeDt);
 
     for (let i = 0; i < this.count; i++) {
@@ -117,11 +123,20 @@ class SpringLimbChain {
       prev.copy(curr);
       curr.add(vel);
 
+      if (armReach > 0.001) {
+        // Forward, a bit down and slightly outward; the hand tips down more to "catch" the pad.
+        const down = i === this.count - 1 ? 0.9 : 0.35;
+        _v8.copy(fwdDir).addScaledVector(outwardDir, 0.3).y -= down;
+        _v8.normalize();
+        _v8.multiplyScalar(this.segLens[i]).add(headWorld);
+        restTipWorld.lerp(_v8, armReach);
+      }
+
       const springAlpha = 1.0 - Math.exp(-stiffness * safeDt);
       curr.lerp(restTipWorld, springAlpha);
 
       if (ragdollBlend > 0.01) {
-        const w = this.windWeights[i] * ragdollBlend;
+        const w = this.windWeights[i] * ragdollBlend * (1 - armReach);
         _v6.copy(bodyVelocity).multiplyScalar(-windDrag * w * safeDt);
         // Limbs only trail sideways/down from drag; never get blown upward.
         if (_v6.y > 0) _v6.y = 0;
@@ -406,6 +421,9 @@ export class FrogController {
     const velocity = state.velocity || _v1.set(0, 0, 0);
     const isAirborne = !!state.isAirborne;
     this.breatheTime += safeDt;
+    const reachTarget = isAirborne ? (state.landingReach || 0) : 0;
+    this.landingReach = THREE.MathUtils.lerp(this.landingReach || 0, reachTarget,
+      1.0 - Math.exp(-(reachTarget > (this.landingReach || 0) ? 18.0 : 6.0) * safeDt));
 
     const targetBlend = state.ragdollOverride !== undefined
       ? state.ragdollOverride
@@ -433,7 +451,7 @@ export class FrogController {
 
     this.root.updateMatrixWorld(true);
     for (const limb of this.limbs) {
-      limb.update(safeDt, this.root.quaternion, velocity, this.ragdollBlend, this.params, isAirborne);
+      limb.update(safeDt, this.root.quaternion, velocity, this.ragdollBlend, this.params, isAirborne, this.landingReach);
     }
   }
 
