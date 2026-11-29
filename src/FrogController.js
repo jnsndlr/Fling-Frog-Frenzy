@@ -7,6 +7,8 @@ const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
+const _m2 = new THREE.Matrix4();
+const _v6 = new THREE.Vector3();
 const _m3 = new THREE.Matrix3();
 
 /**
@@ -30,6 +32,9 @@ class SpringLimbChain {
     this.segLens = [];
     this.currTips = [];
     this.prevTips = [];
+    this.isArm = !!config.isArm;
+    this.prevParentMatrix = new THREE.Matrix4();
+    this.hasPrevParent = false;
 
     for (let i = 0; i < this.count; i++) {
       const b = bones[i];
@@ -55,9 +60,10 @@ class SpringLimbChain {
       this.bones[i + 1].getWorldPosition(this.currTips[i]);
       this.prevTips[i].copy(this.currTips[i]);
     }
+    this.hasPrevParent = false;
   }
 
-  update(dt, rootQuat, bodyVelocity, ragdollBlend, params) {
+  update(dt, rootQuat, bodyVelocity, ragdollBlend, params, isAirborne = true) {
     const safeDt = Math.min(dt, 0.033);
     const {
       groundedStiffness,
@@ -72,6 +78,22 @@ class SpringLimbChain {
       this.bones[i].quaternion.copy(this.restQuats[i]);
     }
     this.bones[0].parent?.updateMatrixWorld(true);
+
+    // While grounded (incl. slingshot pull-back), carry the simulated tips rigidly with the
+    // body so dragging/rotating the frog doesn't leave them lagging in world space — that
+    // lag was swinging the arms up over the head.
+    const parent = this.bones[0].parent;
+    if (parent) {
+      if (!isAirborne && this.hasPrevParent) {
+        _m2.copy(this.prevParentMatrix).invert().premultiply(parent.matrixWorld);
+        for (let i = 0; i < this.count; i++) {
+          this.currTips[i].applyMatrix4(_m2);
+          this.prevTips[i].applyMatrix4(_m2);
+        }
+      }
+      this.prevParentMatrix.copy(parent.matrixWorld);
+      this.hasPrevParent = true;
+    }
 
     const outwardDir = _v5.set(this.sideSign, 0, 0).applyQuaternion(rootQuat);
     const stiffness = THREE.MathUtils.lerp(groundedStiffness, airStiffness, ragdollBlend);
@@ -100,7 +122,16 @@ class SpringLimbChain {
 
       if (ragdollBlend > 0.01) {
         const w = this.windWeights[i] * ragdollBlend;
-        curr.addScaledVector(bodyVelocity, -windDrag * w * safeDt);
+        _v6.copy(bodyVelocity).multiplyScalar(-windDrag * w * safeDt);
+        // Limbs only trail sideways/down from drag; never get blown upward.
+        if (_v6.y > 0) _v6.y = 0;
+        // Grounded drag velocity comes from raw mouse movement and can spike; cap it so a
+        // fast drag can't fling limbs to the edge of their joint cones.
+        if (!isAirborne) {
+          const maxPush = this.segLens[i] * 0.35;
+          if (_v6.lengthSq() > maxPush * maxPush) _v6.setLength(maxPush);
+        }
+        curr.add(_v6);
         curr.y -= gravity * 0.22 * w * safeDt;
         curr.addScaledVector(outwardDir, outwardBias * ragdollBlend * safeDt);
       }
@@ -195,6 +226,7 @@ export class FrogController {
         {
           maxAngles: [THREE.MathUtils.degToRad(115), THREE.MathUtils.degToRad(120), THREE.MathUtils.degToRad(65)],
           windWeights: [0.85, 1.15, 1.35],
+          isArm: true,
         }
       ),
       new SpringLimbChain(
@@ -203,6 +235,7 @@ export class FrogController {
         {
           maxAngles: [THREE.MathUtils.degToRad(115), THREE.MathUtils.degToRad(120), THREE.MathUtils.degToRad(65)],
           windWeights: [0.85, 1.15, 1.35],
+          isArm: true,
         }
       ),
       new SpringLimbChain(
@@ -400,7 +433,7 @@ export class FrogController {
 
     this.root.updateMatrixWorld(true);
     for (const limb of this.limbs) {
-      limb.update(safeDt, this.root.quaternion, velocity, this.ragdollBlend, this.params);
+      limb.update(safeDt, this.root.quaternion, velocity, this.ragdollBlend, this.params, isAirborne);
     }
   }
 
