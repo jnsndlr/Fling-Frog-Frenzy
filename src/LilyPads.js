@@ -76,12 +76,25 @@ export class LilyPads {
       pad.sinkVel = 0;
       pad.sinking = false; // overloaded and on its way under
       pad.underTimer = 0;  // >0 while fully submerged (no riders allowed)
+      pad.swallowed = false; // eaten by the bass; regrows when underTimer runs out
+      pad.shrink = 1;      // visual scale 0..1 (0 = gone down the bass's throat)
       pad.dent = 0;        // current dent amount (m), springs toward load target
       pad.dentVel = 0;
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
     }
     this._buildMeshes();
     return this.pads;
+  }
+
+  /** The bass ate pad i: it's sucked away now and regrows after `regrowDelay` seconds. */
+  swallow(i, regrowDelay = 6) {
+    const pad = this.pads[i];
+    if (!pad) return;
+    pad.swallowed = true;
+    pad.sinking = false;
+    pad.sink = 0;
+    pad.sinkVel = 0;
+    pad.underTimer = regrowDelay;
   }
 
   /** Index of the pad whose disc contains world (x, z), or -1 for open water. */
@@ -168,8 +181,11 @@ export class LilyPads {
       const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
       pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
+      if (pad.swallowed) pad.shrink = Math.max(0, pad.shrink - dt * 3.0);
+      else if (pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
       if (pad.underTimer > 0) {
         pad.underTimer -= dt;
+        if (pad.underTimer <= 0 && pad.swallowed) { pad.swallowed = false; pad.shrink = 0.05; continue; }
         if (pad.underTimer <= 0) { pad.sinking = false; pad.sinkVel = -1.2; } // pop back up
         else continue;
       }
@@ -214,10 +230,12 @@ export class LilyPads {
       const t = time * 0.8 + pad.phase;
       const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
       pad.bob = bob;
-      p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob, pad.z);
+      // Swallowed pads get sucked up into the bass's mouth; regrowing ones unfurl in place.
+      const k = pad.shrink, lift = pad.swallowed ? (1 - k) * 1.2 : 0;
+      p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob + lift, pad.z);
       e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
       q.setFromEuler(e);
-      s.set(pad.r, 1, pad.r);
+      s.set(pad.r * Math.max(k, 1e-3), Math.max(k, 1e-3), pad.r * Math.max(k, 1e-3));
       m.compose(p, q, s);
       this.mesh.setMatrixAt(i, m);
     }

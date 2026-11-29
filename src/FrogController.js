@@ -11,7 +11,18 @@ const _m2 = new THREE.Matrix4();
 const _v6 = new THREE.Vector3();
 const _v7 = new THREE.Vector3();
 const _v8 = new THREE.Vector3();
+const _v9 = new THREE.Vector3();
+const _q2 = new THREE.Quaternion();
 const _m3 = new THREE.Matrix3();
+const _AXIS_X = new THREE.Vector3(1, 0, 0);
+const _AXIS_Y = new THREE.Vector3(0, 1, 0);
+const _AXIS_Z = new THREE.Vector3(0, 0, 1);
+const FLAIL_MAX_ANGLES = [
+  THREE.MathUtils.degToRad(155),
+  THREE.MathUtils.degToRad(140),
+  THREE.MathUtils.degToRad(95),
+];
+const FLAIL_STIFFNESS = [56, 42, 30];
 
 /**
  * Spring-Bone / Verlet Trailing Chain for a single frog limb.
@@ -65,7 +76,7 @@ class SpringLimbChain {
     this.hasPrevParent = false;
   }
 
-  update(dt, rootQuat, bodyVelocity, ragdollBlend, params, isAirborne = true, reach = 0) {
+  update(dt, rootQuat, bodyVelocity, ragdollBlend, params, isAirborne = true, reach = 0, flail = 0, flailPhase = 0) {
     const safeDt = Math.min(dt, 0.033);
     const {
       groundedStiffness,
@@ -98,12 +109,17 @@ class SpringLimbChain {
     }
 
     const outwardDir = _v5.set(this.sideSign, 0, 0).applyQuaternion(rootQuat);
-    // Landing reach (arms only): stretch hands forward & down toward the pad.
-    const armReach = this.isArm ? reach : 0;
+    // Landing reach & panic arm flail apply to front arms only.
+    const armFlail = this.isArm ? flail : 0;
+    const armReach = this.isArm ? reach * (1 - armFlail) : 0;
     const fwdDir = _v7.set(0, 0, 1).applyQuaternion(rootQuat);
-    const stiffness = THREE.MathUtils.lerp(
+    const upDir = _v9.set(0, 1, 0).applyQuaternion(rootQuat);
+    const baseStiffness = THREE.MathUtils.lerp(
       THREE.MathUtils.lerp(groundedStiffness, airStiffness, ragdollBlend), 40, armReach);
-    const dragFactor = Math.max(0.0, 1.0 - damping * safeDt);
+    const effDamping = THREE.MathUtils.lerp(damping, 9.5, armFlail);
+    const dragFactor = Math.max(0.0, 1.0 - effDamping * safeDt);
+    // Alternating left/right windmill phase (slight offset avoids robotic symmetry).
+    const armBasePhase = flailPhase + (this.sideSign > 0 ? 0 : Math.PI * 0.96);
 
     for (let i = 0; i < this.count; i++) {
       const bone = this.bones[i];
@@ -132,11 +148,49 @@ class SpringLimbChain {
         restTipWorld.lerp(_v8, armReach);
       }
 
+      if (armFlail > 0.001) {
+        // Frantic alternating overhead windmill with overlapping-action lag down the arm.
+        const segPhase = armBasePhase - i * 0.65;
+        const s = Math.sin(segPhase);
+        const c = Math.cos(segPhase);
+        const flutter = Math.sin(segPhase * 2.0 + this.sideSign * 0.5) * 0.22;
+
+        let outAmt, upAmt, fwdAmt;
+        if (i === 0) {
+          // Upper arm stays flared wide & high so silhouette reads clearly even from far out.
+          outAmt = 0.85 - 0.14 * s;
+          upAmt = 0.48 + 0.68 * s;
+          fwdAmt = 0.18 + 0.44 * c;
+        } else if (i === 1) {
+          // Forearm whips through a big oval arc with rapid flutter.
+          outAmt = 0.65 + 0.24 * c;
+          upAmt = 0.58 + 0.88 * s + flutter;
+          fwdAmt = 0.28 + 0.56 * c;
+        } else {
+          // Webbed hand slaps/waves at the end of the chain.
+          outAmt = 0.50 + 0.34 * c;
+          upAmt = 0.48 + 0.96 * s + flutter * 1.4;
+          fwdAmt = 0.32 + 0.62 * c;
+        }
+
+        _v8.set(0, 0, 0)
+          .addScaledVector(outwardDir, outAmt)
+          .addScaledVector(upDir, upAmt)
+          .addScaledVector(fwdDir, fwdAmt)
+          .normalize()
+          .multiplyScalar(this.segLens[i])
+          .add(headWorld);
+        restTipWorld.lerp(_v8, armFlail);
+      }
+
+      const stiffness = armFlail > 0.001
+        ? THREE.MathUtils.lerp(baseStiffness, FLAIL_STIFFNESS[i] ?? 36, armFlail)
+        : baseStiffness;
       const springAlpha = 1.0 - Math.exp(-stiffness * safeDt);
       curr.lerp(restTipWorld, springAlpha);
 
       if (ragdollBlend > 0.01) {
-        const w = this.windWeights[i] * ragdollBlend * (1 - armReach);
+        const w = this.windWeights[i] * ragdollBlend * (1 - armReach) * (1 - armFlail);
         _v6.copy(bodyVelocity).multiplyScalar(-windDrag * w * safeDt);
         // Limbs only trail sideways/down from drag; never get blown upward.
         if (_v6.y > 0) _v6.y = 0;
@@ -148,7 +202,7 @@ class SpringLimbChain {
         }
         curr.add(_v6);
         curr.y -= gravity * 0.22 * w * safeDt;
-        curr.addScaledVector(outwardDir, outwardBias * ragdollBlend * safeDt);
+        curr.addScaledVector(outwardDir, outwardBias * ragdollBlend * (1 - armFlail) * safeDt);
       }
 
       const aimDirWorld = _v4.subVectors(curr, headWorld);
@@ -158,7 +212,9 @@ class SpringLimbChain {
         aimDirWorld.normalize();
       }
 
-      const maxAng = this.maxAngles[i];
+      const maxAng = armFlail > 0.001
+        ? THREE.MathUtils.lerp(this.maxAngles[i], FLAIL_MAX_ANGLES[i] ?? this.maxAngles[i], armFlail)
+        : this.maxAngles[i];
       const dot = THREE.MathUtils.clamp(restDirWorld.dot(aimDirWorld), -1, 1);
       const ang = Math.acos(dot);
       if (ang > maxAng) {
@@ -176,7 +232,7 @@ class SpringLimbChain {
       const aimDirLocal = aimDirWorld.clone().applyMatrix3(_m3).normalize();
       _q1.setFromUnitVectors(this.restChildDirs[i], aimDirLocal);
 
-      if (ragdollBlend < 0.005 && vel.lengthSq() < 1e-5) {
+      if (ragdollBlend < 0.005 && armReach < 0.005 && armFlail < 0.005 && vel.lengthSq() < 1e-5) {
         bone.quaternion.copy(this.restQuats[i]);
       } else {
         bone.quaternion.copy(this.restQuats[i]).multiply(_q1);
@@ -284,6 +340,10 @@ export class FrogController {
     this.jawRestQuat = this.bones.Jaw.quaternion.clone();
     this.spineRestQuat = this.bones.Spine.quaternion.clone();
     this.headRestQuat = this.bones.Head.quaternion.clone();
+    this.shoulderRest = {
+      L: this.bones.Shoulder_L?.quaternion.clone(),
+      R: this.bones.Shoulder_R?.quaternion.clone(),
+    };
     this.lidRest = {
       Up_L: this.bones.Eyelid_Up_L.quaternion.clone(),
       Low_L: this.bones.Eyelid_Low_L.quaternion.clone(),
@@ -339,6 +399,9 @@ export class FrogController {
     };
 
     this.breatheTime = 0;
+    this.armFlail = 0.0;
+    this.armFlailSpeed = 1.0;
+    this.flailPhase = 0.0;
 
     // --- Mass / growth ---
     // Mass is the source of truth; size is derived (volume ∝ size³, so size = ∛(mass/base)).
@@ -408,13 +471,16 @@ export class FrogController {
   }
 
   snapLimbsToRest() {
+    this.armFlail = 0.0;
+    if (this.shoulderRest.L) this.bones.Shoulder_L.quaternion.copy(this.shoulderRest.L);
+    if (this.shoulderRest.R) this.bones.Shoulder_R.quaternion.copy(this.shoulderRest.R);
     for (const limb of this.limbs) limb.snapToRest();
   }
 
   /**
    * Update frog rig every frame after setting `root.position` and `root.quaternion`.
    * @param {number} dt Delta seconds
-   * @param {{ velocity?: THREE.Vector3, isAirborne?: boolean, ragdollOverride?: number }} state
+   * @param {{ velocity?: THREE.Vector3, isAirborne?: boolean, ragdollOverride?: number, landingReach?: number, armFlail?: number, armFlailSpeed?: number }} state
    */
   update(dt, state = {}) {
     const safeDt = Math.min(dt, 0.05);
@@ -424,6 +490,15 @@ export class FrogController {
     const reachTarget = isAirborne ? (state.landingReach || 0) : 0;
     this.landingReach = THREE.MathUtils.lerp(this.landingReach || 0, reachTarget,
       1.0 - Math.exp(-(reachTarget > (this.landingReach || 0) ? 18.0 : 6.0) * safeDt));
+
+    const flailTarget = THREE.MathUtils.clamp((state.armFlail || 0) * (1 - this.landingReach), 0, 1);
+    const flailEase = flailTarget > this.armFlail ? 18.0 : 8.0;
+    this.armFlail = THREE.MathUtils.lerp(this.armFlail, flailTarget, 1.0 - Math.exp(-flailEase * safeDt));
+    const speedTarget = Math.max(0.1, state.armFlailSpeed ?? 1.0);
+    this.armFlailSpeed = THREE.MathUtils.lerp(this.armFlailSpeed, speedTarget, 1.0 - Math.exp(-10.0 * safeDt));
+    if (this.armFlail > 0.002) {
+      this.flailPhase += safeDt * THREE.MathUtils.lerp(16.0, 24.0, this.armFlail) * this.armFlailSpeed;
+    }
 
     const targetBlend = state.ragdollOverride !== undefined
       ? state.ragdollOverride
@@ -435,15 +510,50 @@ export class FrogController {
       1.0 - Math.exp(-blendSpeed * safeDt)
     );
 
-    // Subtle idle breathing + flight arch
-    const breathe = Math.sin(this.breatheTime * 3.1) * (1.0 - this.ragdollBlend) * 0.025;
+    // Subtle idle breathing + flight arch + flail torso/head/shoulder motion
+    const breathe = Math.sin(this.breatheTime * 3.1) * (1.0 - this.ragdollBlend) * (1.0 - this.armFlail) * 0.025;
     const airArch = this.ragdollBlend * THREE.MathUtils.clamp(velocity.y * 0.025, -0.18, 0.22);
+    const f = this.armFlail;
+    const fp = this.flailPhase;
+    // Scale frantic head-shake/gasp with flail speed so slower mid-air flails stay playful.
+    const panic = THREE.MathUtils.clamp((this.armFlailSpeed - 0.3) / 0.7, 0.25, 1.0);
+
     this.bones.Spine.quaternion.copy(this.spineRestQuat).multiply(
-      _q1.setFromAxisAngle(new THREE.Vector3(1, 0, 0), breathe + airArch)
+      _q1.setFromAxisAngle(_AXIS_X, breathe + airArch + 0.10 * f * panic)
     );
+    if (f > 0.002) {
+      this.bones.Spine.quaternion
+        .multiply(_q2.setFromAxisAngle(_AXIS_Y, Math.sin(fp) * 0.11 * f))
+        .multiply(_q2.setFromAxisAngle(_AXIS_Z, Math.cos(fp) * 0.09 * f));
+    }
+
     this.bones.Head.quaternion.copy(this.headRestQuat).multiply(
-      _q1.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -breathe * 0.6 - airArch * 0.5)
+      _q1.setFromAxisAngle(_AXIS_X, -breathe * 0.6 - airArch * 0.5 + (0.06 + Math.sin(fp * 2.0) * 0.05) * f * panic)
     );
+    if (f > 0.002) {
+      this.bones.Head.quaternion
+        .multiply(_q2.setFromAxisAngle(_AXIS_Y, -Math.sin(fp) * 0.10 * f))
+        .multiply(_q2.setFromAxisAngle(_AXIS_Z, Math.sin(fp * 0.5) * 0.14 * f * panic));
+    }
+
+    // Alternating panicked shoulder shrugs (localX lifts both shoulders up; localZ swings fore/aft).
+    if (this.shoulderRest.L) {
+      this.bones.Shoulder_L.quaternion.copy(this.shoulderRest.L);
+      if (f > 0.002) {
+        this.bones.Shoulder_L.quaternion
+          .multiply(_q2.setFromAxisAngle(_AXIS_X, (0.24 + 0.16 * Math.sin(fp)) * f))
+          .multiply(_q2.setFromAxisAngle(_AXIS_Z, 0.14 * Math.cos(fp) * f));
+      }
+    }
+    if (this.shoulderRest.R) {
+      this.bones.Shoulder_R.quaternion.copy(this.shoulderRest.R);
+      if (f > 0.002) {
+        const fpR = fp + Math.PI * 0.96;
+        this.bones.Shoulder_R.quaternion
+          .multiply(_q2.setFromAxisAngle(_AXIS_X, (0.24 + 0.16 * Math.sin(fpR)) * f))
+          .multiply(_q2.setFromAxisAngle(_AXIS_Z, -0.14 * Math.cos(fpR) * f));
+      }
+    }
 
     this.root.updateMatrixWorld(true);
     this._updateTongueAndJaw(safeDt, isAirborne, velocity);
@@ -451,7 +561,17 @@ export class FrogController {
 
     this.root.updateMatrixWorld(true);
     for (const limb of this.limbs) {
-      limb.update(safeDt, this.root.quaternion, velocity, this.ragdollBlend, this.params, isAirborne, this.landingReach);
+      limb.update(
+        safeDt,
+        this.root.quaternion,
+        velocity,
+        this.ragdollBlend,
+        this.params,
+        isAirborne,
+        this.landingReach,
+        this.armFlail,
+        this.flailPhase
+      );
     }
   }
 
@@ -511,6 +631,9 @@ export class FrogController {
       } else {
         this.tongueAnim.active = false;
       }
+    } else if (this.armFlail > 0.05 && (!isAirborne || this.armFlailSpeed > 0.65)) {
+      // Panicked open-mouth gasp while flailing on a sinking pad or in the water!
+      animJaw = this.armFlail * (0.48 + 0.14 * Math.sin(this.flailPhase * 0.75));
     } else if (isAirborne && velocity.length() > 4.5) {
       animJaw = THREE.MathUtils.clamp((velocity.length() - 4.5) * 0.05, 0, 0.30);
     }

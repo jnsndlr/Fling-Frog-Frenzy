@@ -3,8 +3,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js?v=flail2';
 import { Pond } from './Pond.js?v=14';
-import { LilyPads } from './LilyPads.js?v=7';
+import { LilyPads } from './LilyPads.js?v=8';
 import { Splash } from './Splash.js?v=1';
+import { Bass } from './Bass.js?v=3';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -294,6 +295,9 @@ const frogState = {
   capturePad: -1, // pad the tongue has auto-grabbed mid-air (-1 = none)
   launchPad: -1,  // pad the current hop started from
   launchHSpeed: 0, // horizontal launch speed of the current hop (m/s)
+  idlePad: -1,    // pad the frog has been sitting on...
+  idleT: 0,       // ...and for how long (bass targets loiterers)
+  eaten: false,   // swallowed by the bass, waiting to respawn
 };
 
 // Optional scripted demo pull-back (triggered by "Demo Slingshot! (F)" button)
@@ -313,6 +317,27 @@ const loader = new GLTFLoader();
 Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsync(u).catch(err => {
   console.error('Failed to load ' + u, err); return null;
 }))).then(([rocks, grass]) => pond.populateBed({ rocks, grass }));
+let bass = null;
+loader.loadAsync('./bass.glb?v=1').then(gltf => {
+  bass = new Bass(gltf, pond);
+  scene.add(bass.root);
+  bass.onBreach = (x, z) => {
+    splash.emit(x, z, 2.5);
+    pond.addRipple(x, z, 0.25);
+  };
+  bass.onSwallow = (pad, x, z) => {
+    // Pad-and-all: the pad is sucked down; the spawn pad regrows fast so respawns have somewhere to land.
+    if (pad >= 0) lilyPads.swallow(pad, pad === 0 ? 1.2 : 6);
+    const onIt = pad >= 0 && frogState.padIndex === pad && !frogState.isAirborne && !frogState.inWater;
+    const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
+    if (!onIt && !inMouth) return; // frog escaped at the last second
+    frogState.eaten = true;
+    frogRoot.visible = false;
+    frogState.vel.set(0, 0, 0);
+    setTimeout(respawnFrog, 1600);
+  };
+  window.__bass = bass; // debug handle
+}).catch(err => console.error('Failed to load bass.glb', err));
 loader.load(
   './frog.glb?v=9',
   (gltf) => {
@@ -746,8 +771,9 @@ function animate() {
       }
       frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
       frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
-      if (frogState.waterT > WATER_RESPAWN_TIME) respawnFrog();
+      if (frogState.waterT > WATER_RESPAWN_TIME && !frogState.eaten) respawnFrog();
     }
+
 
     // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
     frogState.padIndex = lilyPads.updateLoads([{
@@ -767,6 +793,21 @@ function animate() {
       enterWater(0.5, false);
     }
     if (!frogState.isAirborne && !frogState.inWater) frogState.pos.y = lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
+
+    // Bass: a frog that lingers on one pad becomes a target.
+    if (frogState.padIndex >= 0 && frogState.padIndex === frogState.idlePad && !frogState.isAirborne) frogState.idleT += dt;
+    else { frogState.idlePad = frogState.padIndex; frogState.idleT = 0; }
+    if (frogState.eaten) {
+      // Inside the bass: keep the (hidden) frog parked so nothing else reacts to it.
+      frogState.padIndex = -1;
+      frogState.vel.set(0, 0, 0);
+    }
+    bass?.update(dt, {
+      pos: frogState.pos,
+      inWater: frogState.inWater && !frogState.eaten,
+      padIndex: frogState.eaten ? -1 : frogState.padIndex,
+      idleT: frogState.idleT,
+    }, lilyPads);
 
     // 4. Squash & stretch recovery when not pulling
     if (!frogState.isPulling) {
@@ -964,6 +1005,8 @@ function enterWater(strength, fx = true) {
 function respawnFrog() {
   const spawn = lilyPads.pads[0];
   frogState.inWater = false;
+  frogState.eaten = false;
+  if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;
   frogState.pos.set(spawn.x, 4, spawn.z);
   frogState.prevPos.copy(frogState.pos);
