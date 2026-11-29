@@ -1,0 +1,715 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { FrogController } from './FrogController.js?v=mass2';
+import { Pond } from './Pond.js?v=4';
+import { LilyPads } from './LilyPads.js?v=6';
+import { Splash } from './Splash.js?v=1';
+
+// ==============================================================================
+// FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
+// ==============================================================================
+
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9cc3c9');
+scene.fog = new THREE.Fog('#9cc3c9', 40, 260);
+
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 600);
+// Tuned framing (locked in from playtest): yaw is player-dragged, distance/pitch come from sliders.
+const CAMERA_DEFAULTS = { distance: 14.1, pitchDeg: 37.5, yawDeg: 112.2 };
+{
+  const p = THREE.MathUtils.degToRad(CAMERA_DEFAULTS.pitchDeg);
+  const y = THREE.MathUtils.degToRad(CAMERA_DEFAULTS.yawDeg);
+  const d = CAMERA_DEFAULTS.distance;
+  camera.position.set(Math.sin(y) * Math.cos(p) * d, 0.42 + Math.sin(p) * d, Math.cos(y) * Math.cos(p) * d);
+}
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.enableZoom = false;
+controls.enablePan = false;
+controls.target.set(0, 0.42, 0);
+
+// Distance & pitch are frozen to their sliders; dragging only changes yaw.
+function applyCameraSliders() {
+  const dist = parseFloat(document.getElementById('camDistance').value);
+  const pitch = parseFloat(document.getElementById('camPitch').value);
+  const polar = THREE.MathUtils.degToRad(90 - pitch);
+  controls.minDistance = controls.maxDistance = dist;
+  controls.minPolarAngle = controls.maxPolarAngle = polar;
+}
+applyCameraSliders();
+
+// Slider detents: tick marks at data-detents, and the thumb snaps to one when close.
+for (const el of document.querySelectorAll('input[type=range][data-detents]')) {
+  const detents = el.dataset.detents.split(',').map(Number);
+  const list = document.createElement('datalist');
+  list.id = el.id + 'Ticks';
+  for (const v of detents) list.appendChild(Object.assign(document.createElement('option'), { value: v }));
+  el.after(list);
+  el.setAttribute('list', list.id);
+  const snapRange = (parseFloat(el.max) - parseFloat(el.min)) * 0.025;
+  el.addEventListener('input', () => {
+    const v = parseFloat(el.value);
+    for (const d of detents) if (Math.abs(v - d) <= snapRange) { el.value = d; break; }
+  });
+}
+// Registered after the detent snap so the camera reads the snapped value.
+document.getElementById('camDistance').addEventListener('input', applyCameraSliders);
+document.getElementById('camPitch').addEventListener('input', applyCameraSliders);
+
+// --- Studio + Pond Lighting ---
+const hemi = new THREE.HemisphereLight('#cfe8ff', '#3d4a2a', 1.0);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight('#ffe9c4', 2.6);
+keyLight.position.set(4.5, 7.5, 5.0);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 1;
+keyLight.shadow.camera.far = 40;
+// Shadow box is small and follows the frog (see animate) so shadows stay crisp on a 200 m pond.
+const KEY_OFFSET = new THREE.Vector3(4.5, 7.5, 5.0);
+scene.add(keyLight.target);
+const d = 7.5;
+keyLight.shadow.camera.left = -d;
+keyLight.shadow.camera.right = d;
+keyLight.shadow.camera.top = d;
+keyLight.shadow.camera.bottom = -d;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight('#b7f0ff', 1.1);
+rimLight.position.set(-4.5, 3.8, -5.0);
+scene.add(rimLight);
+
+// --- Playable Arena Floor ---
+const ARENA_RADIUS = 100; // meters — pond is ~200 m across
+const pond = new Pond({ radius: ARENA_RADIUS, depth: 4, bankWidth: 40 });
+scene.add(pond.group);
+
+const lilyPads = new LilyPads(pond, { seed: 1 });
+scene.add(lilyPads.group);
+const splash = new Splash(pond.waterLevel);
+scene.add(splash.group);
+let padSeed = 1;
+function reshufflePads() {
+  padSeed = Math.floor(Math.random() * 1e6);
+  lilyPads.regenerate({ seed: padSeed, density: parseFloat(document.getElementById('padDensity').value) });
+}
+document.getElementById('btnReshuffle').addEventListener('click', reshufflePads);
+document.getElementById('padDensity').addEventListener('change', (e) => {
+  lilyPads.regenerate({ density: parseFloat(e.target.value) });
+});
+window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') reshufflePads(); });
+
+// Cute glowing sticky pad / peg where the frog's tongue sticks during slingshot pull-back!
+const anchorMarker = new THREE.Group();
+const anchorPeg = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.06, 0.085, 0.24, 20),
+  new THREE.MeshStandardMaterial({ color: '#694e32', roughness: 0.8 })
+);
+anchorPeg.position.y = 0.12;
+anchorPeg.castShadow = true;
+anchorMarker.add(anchorPeg);
+
+const anchorRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.11, 0.16, 28),
+  new THREE.MeshBasicMaterial({ color: '#ff8da1', side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+);
+anchorRing.rotation.x = -Math.PI / 2;
+anchorRing.position.y = 0.01;
+anchorMarker.add(anchorRing);
+anchorMarker.visible = false;
+scene.add(anchorMarker);
+
+// Floating glowing Firefly target (Spacebar to zap!)
+const flyGroup = new THREE.Group();
+const flyBody = new THREE.Mesh(
+  new THREE.SphereGeometry(0.065, 16, 12),
+  new THREE.MeshStandardMaterial({ color: '#ffe55c', emissive: '#ffae00', emissiveIntensity: 1.8, roughness: 0.2 })
+);
+flyGroup.add(flyBody);
+const flyLight = new THREE.PointLight('#ffcf33', 1.2, 2.2);
+flyGroup.add(flyLight);
+flyGroup.position.set(0.35, 0.72, 1.45);
+scene.add(flyGroup);
+
+// Slingshot launch trajectory preview arc
+const aimLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+const aimLineMat = new THREE.LineBasicMaterial({ color: '#a8f754', transparent: true, opacity: 0.85 });
+const aimLine = new THREE.Line(aimLineGeo, aimLineMat);
+aimLine.visible = false;
+scene.add(aimLine);
+
+// --- Frog Slingshot & Flight Physics State ---
+const MAX_PULL = 2.4;
+const frogState = {
+  pos: new THREE.Vector3(0, 0, 0),
+  prevPos: new THREE.Vector3(0, 0, 0),
+  vel: new THREE.Vector3(0, 0, 0),
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  isAirborne: false,
+  isPulling: false,
+  tongueAnchor: new THREE.Vector3(),
+  slingshotSnapTimer: 0, // keeps tongue pinned briefly right after release for juicy snap!
+  squashY: 1.0,
+  stretchZ: 1.0,
+  squashVel: 0.0,
+  timeScale: 1.0,
+  padIndex: -1, // pad the frog is resting on (-1 = airborne / water)
+  inWater: false, // splashed in and sinking
+  waterT: 0,      // seconds since water entry
+};
+
+// Optional scripted demo pull-back (triggered by "Demo Slingshot! (F)" button)
+const demoPull = {
+  active: false,
+  t: 0,
+  duration: 0.65,
+  anchor: new THREE.Vector3(),
+  pullDir: new THREE.Vector3(),
+  maxDist: 1.75,
+};
+
+let frogController = null;
+let frogRoot = null;
+
+const loader = new GLTFLoader();
+loader.load(
+  './frog.glb?v=9',
+  (gltf) => {
+    frogRoot = gltf.scene;
+    scene.add(frogRoot);
+    frogController = new FrogController(frogRoot);
+    document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
+    window.__frogReady = true;
+  },
+  undefined,
+  (err) => {
+    console.error('Failed to load frog.glb:', err);
+    document.getElementById('status').textContent = 'Error loading frog.glb (check console)';
+  }
+);
+
+// --- Interactive Tongue-Slingshot Drag Controls ---
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let isDragging = false;
+const dragAnchorWorld = new THREE.Vector3();
+
+function screenToGround(clientX, clientY, out) {
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  return raycaster.ray.intersectPlane(groundPlane, out);
+}
+
+function beginSlingshotPull(anchorXZ) {
+  demoPull.active = false;
+  frogState.isPulling = true;
+  frogState.isAirborne = false;
+  frogState.vel.set(0, 0, 0);
+  frogState.slingshotSnapTimer = 0;
+
+  // Anchor the sticky tongue tip right at the starting spot (height 0.24m on the peg!)
+  dragAnchorWorld.set(anchorXZ.x, 0.24, anchorXZ.z);
+  frogState.tongueAnchor.copy(dragAnchorWorld);
+
+  anchorMarker.position.set(anchorXZ.x, 0, anchorXZ.z);
+  anchorMarker.visible = true;
+  aimLine.visible = true;
+}
+
+function updateSlingshotPull(targetBodyXZ) {
+  // Vector from anchor -> pulled frog body
+  const offset = new THREE.Vector3(
+    targetBodyXZ.x - dragAnchorWorld.x,
+    0,
+    targetBodyXZ.z - dragAnchorWorld.z
+  );
+  const dist = offset.length();
+  if (dist > MAX_PULL) {
+    offset.multiplyScalar(MAX_PULL / dist);
+  }
+  const clampedDist = offset.length();
+
+  // Actually PULL THE FROG'S BODY BACKWARD while its tongue stays stuck at dragAnchorWorld!
+  frogState.pos.set(
+    dragAnchorWorld.x + offset.x,
+    0.04 + (clampedDist / MAX_PULL) * 0.14, // subtle tension lift off the ground as you pull taut!
+    dragAnchorWorld.z + offset.z
+  );
+
+  // Face the frog straight toward its anchored tongue!
+  if (clampedDist > 0.04) {
+    const towardAnchor = offset.clone().negate();
+    frogState.yaw = Math.atan2(towardAnchor.x, towardAnchor.z);
+    // Tilt nose slightly down/taut toward the sticky anchor
+    frogState.pitch = THREE.MathUtils.lerp(0, 0.14, clampedDist / MAX_PULL);
+  }
+
+  // Elastic tension squash/stretch on the frog body!
+  const tension01 = clampedDist / MAX_PULL;
+  frogState.squashY = THREE.MathUtils.lerp(1.0, 0.84, tension01);
+  frogState.stretchZ = THREE.MathUtils.lerp(1.0, 1.18, tension01);
+
+  // Pin tongue tip rigidly to dragAnchorWorld!
+  if (clampedDist > 0.08) {
+    frogController?.pinTongueTo(dragAnchorWorld);
+  }
+
+  // Update launch preview trajectory arc
+  const pullVec = new THREE.Vector3(dragAnchorWorld.x - frogState.pos.x, 0, dragAnchorWorld.z - frogState.pos.z);
+  if (pullVec.length() > 0.12) {
+    const launchVel = computeLaunchVelocity(pullVec);
+    const pts = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i * 0.042;
+      pts.push(new THREE.Vector3(
+        frogState.pos.x + launchVel.x * t,
+        Math.max(0.02, frogState.pos.y + launchVel.y * t - 0.5 * 16.0 * t * t),
+        frogState.pos.z + launchVel.z * t
+      ));
+    }
+    aimLine.geometry.setFromPoints(pts);
+    aimLine.visible = true;
+  } else {
+    aimLine.visible = false;
+  }
+}
+
+function releaseSlingshotPull() {
+  frogState.isPulling = false;
+  aimLine.visible = false;
+
+  const pullVec = new THREE.Vector3(
+    dragAnchorWorld.x - frogState.pos.x,
+    0,
+    dragAnchorWorld.z - frogState.pos.z
+  );
+
+  if (pullVec.length() > 0.18) {
+    launchFrog(computeLaunchVelocity(pullVec));
+    // Keep tongue taut for a split-second snap as the frog rockets toward the anchor, then retract!
+    frogState.slingshotSnapTimer = 0.075;
+  } else {
+    frogController?.releaseTongue();
+    anchorMarker.visible = false;
+    frogState.pos.y = 0;
+    frogState.squashY = 1.0;
+    frogState.stretchZ = 1.0;
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !frogRoot || !frogController || frogState.inWater) return;
+  const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
+  if (!hit) return;
+
+  if (hit.distanceTo(new THREE.Vector3(frogState.pos.x, 0, frogState.pos.z)) < 1.15) {
+    isDragging = true;
+    controls.enabled = false;
+    beginSlingshotPull(frogState.pos);
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!isDragging) return;
+  const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
+  if (!hit) return;
+  updateSlingshotPull(hit);
+});
+
+window.addEventListener('pointerup', () => {
+  if (!isDragging) return;
+  isDragging = false;
+  controls.enabled = true;
+  releaseSlingshotPull();
+});
+
+function computeLaunchVelocity(pullVec) {
+  const powerSlider = parseFloat(document.getElementById('flingPower').value);
+  const mag = Math.min(pullVec.length(), MAX_PULL);
+  const dir = pullVec.clone().normalize();
+  return new THREE.Vector3(
+    dir.x * mag * powerSlider * 2.55,
+    Math.max(3.8, mag * powerSlider * 2.5 + 2.2),
+    dir.z * mag * powerSlider * 2.55
+  );
+}
+
+function launchFrog(vel) {
+  frogState.vel.copy(vel);
+  frogState.isAirborne = true;
+  frogState.squashY = 1.18;
+  frogState.stretchZ = 1.12;
+  frogState.squashVel = 0;
+  const horizSpeed = Math.hypot(vel.x, vel.z);
+  if (horizSpeed > 0.2) {
+    frogState.yaw = Math.atan2(vel.x, vel.z);
+  }
+}
+
+/** Smoothly pulls the frog back with its tongue pinned, then releases to fling! */
+function startDemoSlingshot() {
+  if (!frogController || frogState.isPulling || frogState.inWater) return;
+  // Aim toward center of arena (with slight randomness) so pull-back stays cleanly on screen
+  const aimAngle = Math.atan2(-frogState.pos.x, -frogState.pos.z) + (Math.random() - 0.5) * 0.9;
+  demoPull.anchor.copy(frogState.pos);
+  // Pull OPPOSITE the aim direction!
+  demoPull.pullDir.set(-Math.sin(aimAngle), 0, -Math.cos(aimAngle));
+  demoPull.t = 0;
+  beginSlingshotPull(demoPull.anchor);
+  demoPull.active = true;
+}
+
+/** Instantly hold the frog pulled back in the slingshot pose (great for inspecting tension!). */
+function holdSlingshotPull(dist = 1.65) {
+  if (!frogController) return;
+  demoPull.active = false;
+  const anchor = new THREE.Vector3(0.4, 0, 0.5);
+  beginSlingshotPull(anchor);
+  updateSlingshotPull(new THREE.Vector3(anchor.x - 0.65 * dist, 0, anchor.z - 0.76 * dist));
+}
+
+function dartAtFly() {
+  if (!frogController || frogState.isPulling || frogState.inWater) return;
+  if (!frogState.isAirborne) {
+    const dx = flyGroup.position.x - frogState.pos.x;
+    const dz = flyGroup.position.z - frogState.pos.z;
+    frogState.yaw = Math.atan2(dx, dz);
+  }
+  frogController.dartTongue(flyGroup.position, () => {
+    frogController.eatBug();
+    const a = Math.random() * Math.PI * 2;
+    const r = 1.2 + Math.random() * 1.4;
+    flyGroup.position.set(
+      THREE.MathUtils.clamp(frogState.pos.x + Math.cos(a) * r, -3.8, 3.8),
+      0.55 + Math.random() * 0.55,
+      THREE.MathUtils.clamp(frogState.pos.z + Math.sin(a) * r, -3.8, 3.8)
+    );
+  });
+}
+
+window.__demoSlingshot = startDemoSlingshot;
+window.__holdSlingshotPull = holdSlingshotPull;
+window.__releaseSlingshot = releaseSlingshotPull;
+window.__dartTongue = dartAtFly;
+window.__setFrogMass = (m) => frogController?.setMass(m);
+const massSlider = document.getElementById('frogMass');
+massSlider.addEventListener('input', (e) => frogController?.setMass(parseFloat(e.target.value)));
+window.__setTimeScale = (s) => { frogState.timeScale = s; };
+
+// UI bindings
+document.getElementById('btnFling').addEventListener('click', startDemoSlingshot);
+document.getElementById('btnTongue').addEventListener('click', dartAtFly);
+document.getElementById('btnBlink').addEventListener('click', () => frogController?.blink());
+document.getElementById('btnSlowMo').addEventListener('click', (e) => {
+  frogState.timeScale = frogState.timeScale < 0.5 ? 1.0 : 0.25;
+  e.target.classList.toggle('active', frogState.timeScale < 0.5);
+});
+document.getElementById('btnReset').addEventListener('click', () => {
+  demoPull.active = false;
+  isDragging = false;
+  frogState.isPulling = false;
+  frogState.pos.set(0, 0, 0);
+  frogState.prevPos.set(0, 0, 0);
+  frogState.vel.set(0, 0, 0);
+  frogState.isAirborne = false;
+  frogState.inWater = false;
+  frogState.yaw = 0;
+  frogState.pitch = 0;
+  frogState.squashY = 1.0;
+  frogState.stretchZ = 1.0;
+  anchorMarker.visible = false;
+  aimLine.visible = false;
+  frogController?.releaseTongue();
+  if (frogRoot) {
+    frogRoot.position.set(0, 0, 0);
+    frogRoot.rotation.set(0, 0, 0);
+    frogRoot.scale.set(1, 1, 1);
+    frogController?.snapLimbsToRest();
+  }
+});
+
+document.getElementById('floppiness').addEventListener('input', (e) => {
+  if (!frogController) return;
+  const f = parseFloat(e.target.value);
+  frogController.params.windDrag = THREE.MathUtils.lerp(0.5, 2.8, f);
+  frogController.params.airStiffness = THREE.MathUtils.lerp(14.0, 2.2, f);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); dartAtFly(); }
+  if (e.code === 'KeyF') startDemoSlingshot();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- Main Loop ---
+const clock = new THREE.Clock();
+let flyOrbit = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const rawDt = Math.min(clock.getDelta(), 0.05);
+  const dt = rawDt * frogState.timeScale;
+  pond.update(clock.elapsedTime);
+
+  flyOrbit += dt * 2.4;
+  flyBody.position.y = Math.sin(flyOrbit) * 0.06;
+
+  if (frogRoot && frogController) {
+    frogState.prevPos.copy(frogState.pos);
+
+    // 1. Automated Demo Slingshot Pull-Back Sequence (if triggered via button / F)
+    if (demoPull.active) {
+      demoPull.t += dt;
+      const f = Math.min(1.0, demoPull.t / demoPull.duration);
+      const easeOut = 1.0 - Math.pow(1.0 - f, 2.2);
+      const targetXZ = demoPull.anchor.clone().addScaledVector(demoPull.pullDir, demoPull.maxDist * easeOut);
+      updateSlingshotPull(targetXZ);
+      if (demoPull.t >= demoPull.duration + 0.14) {
+        demoPull.active = false;
+        releaseSlingshotPull();
+      }
+    }
+
+    // 2. Slingshot snap timer (tongue stays taut briefly on launch, then whips back in!)
+    if (frogState.slingshotSnapTimer > 0) {
+      frogState.slingshotSnapTimer -= dt;
+      frogController.pinTongueTo(frogState.tongueAnchor);
+      if (frogState.slingshotSnapTimer <= 0) {
+        frogController.releaseTongue();
+        anchorMarker.visible = false;
+      }
+    }
+
+    // 3. Airborne Flight & Bouncy Ground Landing Physics
+    if (frogState.isAirborne) {
+      frogState.vel.y -= 16.0 * dt;
+      frogState.pos.addScaledVector(frogState.vel, dt);
+
+      const r = Math.hypot(frogState.pos.x, frogState.pos.z);
+      const limit = pond.radiusToward(frogState.pos.x, frogState.pos.z) - 0.55;
+      if (r > limit) {
+        const nx = frogState.pos.x / r;
+        const nz = frogState.pos.z / r;
+        frogState.pos.x = nx * limit;
+        frogState.pos.z = nz * limit;
+        const dot = frogState.vel.x * nx + frogState.vel.z * nz;
+        if (dot > 0) {
+          frogState.vel.x -= 1.65 * dot * nx;
+          frogState.vel.z -= 1.65 * dot * nz;
+        }
+      }
+
+      const hSpeed = Math.hypot(frogState.vel.x, frogState.vel.z);
+      const targetPitch = -Math.atan2(frogState.vel.y, Math.max(hSpeed, 2.5)) * 0.72;
+      frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, targetPitch, 1 - Math.exp(-10 * dt));
+
+      const landPad = lilyPads.padAt(frogState.pos.x, frogState.pos.z);
+      const groundY = lilyPads.surfaceY(landPad);
+      if (frogState.pos.y <= groundY) {
+        frogState.pos.y = groundY;
+        if (landPad < 0) {
+          // Missed every pad: splash scales with momentum (mass · entry speed).
+          enterWater(frogController.mass * frogState.vel.length() / 9);
+        } else {
+        lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
+        if (Math.abs(frogState.vel.y) > 3.2) {
+          frogState.vel.y = -frogState.vel.y * 0.36;
+          frogState.vel.x *= 0.58;
+          frogState.vel.z *= 0.58;
+          frogState.squashY = 0.74;
+        } else {
+          frogState.vel.set(0, 0, 0);
+          frogState.isAirborne = false;
+          frogState.squashY = 0.78;
+        }
+        }
+      }
+    } else if (!frogState.isPulling) {
+      frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0, 1 - Math.exp(-14 * dt));
+    }
+
+    // 3a. In the water: drag kills horizontal speed, frog sinks at a mass-scaled
+    // terminal speed, tips nose-down, then respawns by dropping onto the spawn pad.
+    if (frogState.inWater) {
+      frogState.waterT += dt;
+      const drag = Math.exp(-3.0 * dt);
+      frogState.vel.x *= drag;
+      frogState.vel.z *= drag;
+      const terminal = -(0.45 + 0.3 * frogController.size);
+      frogState.vel.y += (terminal - frogState.vel.y) * (1 - Math.exp(-4.0 * dt));
+      frogState.pos.addScaledVector(frogState.vel, dt);
+      frogState.pos.y = Math.max(frogState.pos.y, pond.waterLevel - 2.5);
+      frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
+      frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
+      if (frogState.waterT > WATER_RESPAWN_TIME) respawnFrog();
+    }
+
+    // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
+    frogState.padIndex = lilyPads.updateLoads([{
+      x: frogState.pos.x, z: frogState.pos.z,
+      mass: frogController.mass,
+      grounded: !frogState.isAirborne && !frogState.inWater,
+    }])[0];
+    const onPad = frogState.padIndex;
+    const sunkPads = lilyPads.step(dt);
+    for (const i of sunkPads) {
+      const p = lilyPads.pads[i];
+      splash.emit(p.x, p.z, p.r * 0.45);
+      pond.addRipple(p.x, p.z, 0.08);
+    }
+    if (sunkPads.includes(onPad)) {
+      frogState.padIndex = -1;
+      enterWater(0.5, false);
+    }
+    if (!frogState.isAirborne && !frogState.inWater) frogState.pos.y = lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
+
+    // 4. Squash & stretch recovery when not pulling
+    if (!frogState.isPulling) {
+      const springF = (1.0 - frogState.squashY) * 140.0;
+      frogState.squashVel = (frogState.squashVel + springF * dt) * Math.exp(-11.0 * dt);
+      frogState.squashY += frogState.squashVel * dt;
+      frogState.stretchZ = THREE.MathUtils.lerp(frogState.stretchZ, 1.0, 1 - Math.exp(-12 * dt));
+    }
+
+    const invSq = 1.0 / Math.sqrt(Math.max(0.5, frogState.squashY * frogState.stretchZ));
+    frogRoot.position.copy(frogState.pos);
+    frogRoot.rotation.set(frogState.pitch, frogState.yaw, frogState.roll, 'YXZ');
+    frogRoot.scale.set(invSq, frogState.squashY, frogState.stretchZ);
+
+    // Effective velocity for limbs: during pull-back, use actual drag velocity so limbs drag behind!
+    const limbVel = frogState.isAirborne
+      ? frogState.vel
+      : _tmpVel.subVectors(frogState.pos, frogState.prevPos).divideScalar(Math.max(dt, 0.001));
+
+    // During pull-back, blend a juicy 0.45 ragdoll drag so legs drag/brace backward!
+    const ragdollOverride = frogState.isPulling ? 0.55 : frogState.inWater ? 0.6 : undefined;
+
+    frogController.update(dt, {
+      velocity: limbVel,
+      isAirborne: frogState.isAirborne,
+      ragdollOverride,
+    });
+
+    // Camera frames midpoint between frog and tongue anchor while pulling back!
+    const lookTarget = frogState.isPulling
+      ? frogState.pos.clone().lerp(frogState.tongueAnchor, 0.35).add(new THREE.Vector3(0, 0.35, 0))
+      : new THREE.Vector3(frogState.pos.x, frogState.pos.y + 0.42, frogState.pos.z);
+
+    // Move camera along with the target so it follows the frog across the pond.
+    const prevTarget = controls.target.clone();
+    controls.target.lerp(lookTarget, 1 - Math.exp(-6 * rawDt));
+    camera.position.add(controls.target.clone().sub(prevTarget));
+
+    keyLight.target.position.copy(frogState.pos);
+    keyLight.position.copy(frogState.pos).add(KEY_OFFSET);
+  }
+
+  lilyPads.update(clock.elapsedTime);
+  splash.update(dt);
+  controls.update();
+  updateDebugReadout();
+  renderer.render(scene, camera);
+}
+
+const _tmpVel = new THREE.Vector3();
+
+const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
+
+/** Frog hits open water (missed a pad, or its pad sank). */
+function enterWater(strength, fx = true) {
+  if (frogState.inWater) return;
+  frogState.inWater = true;
+  frogState.isAirborne = false;
+  frogState.waterT = 0;
+  frogState.vel.x *= 0.3;
+  frogState.vel.z *= 0.3;
+  frogState.vel.y = Math.min(frogState.vel.y * 0.25, -0.6);
+  frogState.squashY = 0.8;
+  if (fx) splash.emit(frogState.pos.x, frogState.pos.z, strength);
+  pond.addRipple(frogState.pos.x, frogState.pos.z, 0.05 + 0.04 * Math.min(strength, 3));
+}
+
+/** Placeholder until rules decide (respawn / swim / elimination): drop onto the spawn pad. */
+function respawnFrog() {
+  const spawn = lilyPads.pads[0];
+  frogState.inWater = false;
+  frogState.isAirborne = true;
+  frogState.pos.set(spawn.x, 4, spawn.z);
+  frogState.prevPos.copy(frogState.pos);
+  frogState.vel.set(0, 0, 0);
+  frogState.pitch = 0;
+  frogState.roll = 0;
+}
+
+// --- Debug readout: live tuning numbers (camera framing + fling feel) ---
+const debugEl = document.getElementById('debug');
+const _camOffset = new THREE.Vector3();
+let debugValues = {};
+function updateDebugReadout() {
+  _camOffset.copy(camera.position).sub(controls.target);
+  const dist = _camOffset.length();
+  const horiz = Math.hypot(_camOffset.x, _camOffset.z);
+  const pitch = THREE.MathUtils.radToDeg(Math.atan2(_camOffset.y, horiz)); // degrees above horizon
+  const yaw = THREE.MathUtils.radToDeg(Math.atan2(_camOffset.x, _camOffset.z)); // around the frog
+  debugValues = {
+    cameraDistance: +dist.toFixed(2),
+    cameraPitchDeg: +pitch.toFixed(1),
+    cameraYawDeg: +yaw.toFixed(1),
+    cameraFovDeg: camera.fov,
+    slingshotPower: parseFloat(document.getElementById('flingPower').value),
+    limbFloppiness: parseFloat(document.getElementById('floppiness').value),
+    padSeed,
+    padDensity: lilyPads.opts.density,
+    padCount: lilyPads.pads.length,
+  };
+  const fc = frogController;
+  if (fc) {
+    // Keep the slider in sync when mass changes elsewhere (bugs, console).
+    if (document.activeElement !== massSlider) massSlider.value = fc.mass;
+    document.getElementById('frogMassVal').textContent = fc.mass.toFixed(2);
+  }
+  const pad = lilyPads.pads[frogState.padIndex];
+  const frogLine = fc
+    ? `\nFrog mass      ${fc.mass.toFixed(2)}  (size ${fc.size.toFixed(2)}, bugs ${fc.bugsEaten})` +
+      `\nOn pad         ${pad ? `#${frogState.padIndex}  load ${pad.load.toFixed(2)}/${pad.capacity.toFixed(2)} = ${(pad.loadRatio * 100).toFixed(0)}%  sink ${(pad.sink * 100).toFixed(1)}cm${pad.loadRatio > 1 ? '  OVERLOADED → under in ' + ((lilyPads.opts.sinkDepth - pad.sink) / Math.min(lilyPads.opts.sinkDepth / lilyPads.opts.minSinkTime, lilyPads.opts.baseSinkRate * Math.pow(pad.loadRatio - 1, lilyPads.opts.sinkExponent))).toFixed(1) + 's' : ''}` : (frogState.inWater ? `sinking (${frogState.waterT.toFixed(1)}s)` : frogState.isAirborne ? 'airborne' : 'water')}`
+    : '';
+  debugEl.textContent =
+    `Cam distance   ${dist.toFixed(2)} m\n` +
+    `Cam pitch      ${pitch.toFixed(1)}°  (above horizon)\n` +
+    `Cam yaw        ${yaw.toFixed(1)}°\n` +
+    `Cam FOV        ${camera.fov}°\n` +
+    `Sling power    ${debugValues.slingshotPower.toFixed(2)}\n` +
+    `Floppiness     ${debugValues.limbFloppiness.toFixed(2)}\n` +
+    `Pads           ${debugValues.padCount}  (seed ${padSeed}, density ${debugValues.padDensity.toFixed(2)})` + frogLine;
+}
+document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
+  navigator.clipboard?.writeText(JSON.stringify(debugValues, null, 2));
+  e.target.textContent = 'Copied!';
+  setTimeout(() => (e.target.textContent = 'Copy values'), 1200);
+});
+
+animate();

@@ -1,0 +1,634 @@
+import * as THREE from 'three';
+
+// ==============================================================================
+// LILY PADS — seeded, randomly sized pad field for the pond.
+//
+// Layout strategy (four passes, all in meters on the XZ plane):
+//   1. Trails    — a few wandering paths branch out from the spawn pad. Every
+//                  step is inside fling reach, so there's always a route across.
+//   2. Clumps    — a handful of tight huddles of 3–6 pads for brawl hot-spots.
+//   3. Fill      — blue-noise (Poisson-disk) scatter over the whole pond, so
+//                  coverage is even: no big empty lakes, no accidental piles.
+//   4. Stitching — any pad left out of reach of the rest gets a stepping-stone
+//                  pad dropped halfway toward its nearest neighbour.
+// The total count falls out of the passes (it varies per seed); `density`
+// scales the fill pass to push it up or down.
+// ==============================================================================
+
+const TAU = Math.PI * 2;
+
+export const PAD_DEFAULTS = {
+  seed: 1,
+  radiusMin: 1.725,    // pad radius range (m) → ~3.5–5.7 m across
+  radiusMax: 2.85,
+  gap: 1.2,            // minimum water between two pad rims (m)
+  reach: 13,           // max rim-to-rim hop a trail/stitch allows (fling is ~16 m)
+  trails: 3,
+  trailSteps: 9,
+  clumps: 7,
+  clumpMin: 3,
+  clumpMax: 6,
+  fillSpacing: 15,     // Poisson-disk centre spacing for the fill pass (m)
+  density: 1.0,        // 0.5–1.5: scales how many fill pads are kept
+  shoreMargin: 2.0,    // keep pad rims this far inside the shoreline
+  spawn: { x: 0, z: 0 },
+  // Buoyancy: a pad holds `capacityPerArea · r²` mass before it's overloaded.
+  // Tuned so a baseline frog (mass 1) sits at ~35% load on the smallest pad.
+  capacityPerArea: 1.0,
+  // Float physics (sink is metres BELOW the pad's floating height, + = down).
+  restSinkAtFull: 0.07,  // resting dip at 100% load; scales linearly below that
+  springK: 70,           // pad bob spring stiffness
+  springDamp: 9,         // pad bob damping
+  impactScale: 0.035,    // landing impulse → downward pad velocity (per mass·m/s / capacity)
+  sinkDepth: 0.4,        // sink at which a pad is fully under and drops its riders
+  baseSinkRate: 0.6,     // m/s at 2× overload (before exponent / cap)
+  sinkExponent: 1.5,     // rate = baseSinkRate · (L − 1)^exp
+  minSinkTime: 1.0,      // rate is capped so going under always takes ≥ this long
+  recoverRate: 0.5,      // m/s a sinking pad rises once unloaded
+  resurfaceDelay: 2.5,   // seconds a sunk pad stays under before popping back
+  // Bending (vertex-shader dent around each rider; up to 2 riders per pad).
+  bendDepth: 0.14,       // dent depth (m) at 100% load
+  bendK: 90,             // dent spring stiffness (wobble after landings)
+  bendDamp: 7,
+  bendImpact: 0.05,      // landing impulse → dent velocity
+};
+const MAX_CONTACTS = 2;
+
+export class LilyPads {
+  constructor(pond, opts = {}) {
+    this.pond = pond;
+    this.opts = { ...PAD_DEFAULTS, ...opts };
+    this.group = new THREE.Group();
+    this.group.name = 'LilyPads';
+    this.pads = [];
+    this.regenerate();
+  }
+
+  regenerate(overrides = {}) {
+    Object.assign(this.opts, overrides);
+    this.pads = generatePadLayout(this.pond, this.opts);
+    for (const pad of this.pads) {
+      pad.capacity = this.opts.capacityPerArea * pad.r * pad.r;
+      pad.load = 0;        // total mass resting on the pad this frame
+      pad.loadRatio = 0;   // load / capacity  (>1 = overloaded, will sink)
+      pad.contacts = [];   // [{ x, z, mass }] in pad-local space (for bending later)
+      pad.sink = 0;        // current dip below floating height (m)
+      pad.sinkVel = 0;
+      pad.sinking = false; // overloaded and on its way under
+      pad.underTimer = 0;  // >0 while fully submerged (no riders allowed)
+      pad.dent = 0;        // current dent amount (m), springs toward load target
+      pad.dentVel = 0;
+      pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
+    }
+    this._buildMeshes();
+    return this.pads;
+  }
+
+  /** Index of the pad whose disc contains world (x, z), or -1 for open water. */
+  padAt(x, z) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < this.pads.length; i++) {
+      const p = this.pads[i];
+      if (p.underTimer > 0) continue;
+      const d = Math.hypot(x - p.x, z - p.z);
+      if (d <= p.r && d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  /**
+   * Recompute every pad's load from the bodies resting on it.
+   * @param {{x:number, z:number, mass:number, grounded:boolean}[]} bodies
+   * @returns {number[]} pad index per body (-1 = in water / airborne)
+   */
+  updateLoads(bodies) {
+    for (const pad of this.pads) { pad.load = 0; pad.contacts.length = 0; }
+    const hits = bodies.map(b => {
+      if (!b.grounded) return -1;
+      const i = this.padAt(b.x, b.z);
+      if (i < 0) return -1;
+      const pad = this.pads[i];
+      pad.load += b.mass;
+      const dx = b.x - pad.x, dz = b.z - pad.z;
+      const c = Math.cos(pad.rot), s = Math.sin(pad.rot);
+      pad.contacts.push({ x: (dx * c - dz * s) / pad.r, z: (dx * s + dz * c) / pad.r, mass: b.mass });
+      return i;
+    });
+    for (const pad of this.pads) pad.loadRatio = pad.load / pad.capacity;
+    return hits;
+  }
+
+  /** A body landed on pad i: kick it down by momentum (mass · downward speed). */
+  impact(i, mass, downSpeed) {
+    const pad = this.pads[i];
+    if (!pad || pad.sinking) return;
+    const j = mass * Math.abs(downSpeed) / pad.capacity;
+    pad.sinkVel += j * this.opts.impactScale * 10;
+    pad.dentVel += j * this.opts.bendImpact * 10;
+  }
+
+  /** World y of pad i's top surface (where a rider's feet go). */
+  surfaceY(i) {
+    const pad = this.pads[i];
+    return pad ? this.pond.waterLevel - pad.sink : this.pond.waterLevel;
+  }
+
+  /** Surface y at world (x, z) on pad i, including the bend dent (mirrors BEND_GLSL). */
+  surfaceAt(i, x, z) {
+    const pad = this.pads[i];
+    if (!pad) return this.pond.waterLevel;
+    const dx = x - pad.x, dz = z - pad.z, c = Math.cos(pad.rot), s = Math.sin(pad.rot);
+    const px = (dx * c - dz * s) / pad.r, pz = (dx * s + dz * c) / pad.r;
+    const total = pad.bendPts.reduce((t, q) => t + q.mass, 0) || 1;
+    let y = 0;
+    for (const b of pad.bendPts.slice(0, MAX_CONTACTS)) {
+      const amt = pad.dent * (b.mass / total);
+      const ddx = px - b.x, ddz = pz - b.z;
+      y += amt * (-Math.exp(-(ddx * ddx + ddz * ddz) / 0.22) - (px * b.x + pz * b.z) * 0.35);
+    }
+    return this.surfaceY(i) + y;
+  }
+
+  /**
+   * Float physics. Stable pads (load ≤ capacity) spring toward a resting dip
+   * proportional to load. Overloaded pads sink at a rate that grows with
+   * overload, capped so going under always takes at least `minSinkTime`.
+   * Returns indices of pads that went fully under this step.
+   */
+  step(dt) {
+    const o = this.opts;
+    const maxRate = o.sinkDepth / o.minSinkTime;
+    const sunk = [];
+    for (let i = 0; i < this.pads.length; i++) {
+      const pad = this.pads[i];
+      // Dent spring: depth follows load, wobbles after impacts.
+      if (pad.contacts.length) pad.bendPts = pad.contacts.slice(0, MAX_CONTACTS).map(c => ({ ...c }));
+      const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
+      pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
+      pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
+      if (pad.underTimer > 0) {
+        pad.underTimer -= dt;
+        if (pad.underTimer <= 0) { pad.sinking = false; pad.sinkVel = -1.2; } // pop back up
+        else continue;
+      }
+      const L = pad.loadRatio;
+      if (L > 1) {
+        if (!pad.sinking) pad.sinkFrom = pad.sink; // cap measured from where sinking starts
+        pad.sinking = true;
+        const cap = Math.min(maxRate, (o.sinkDepth - pad.sinkFrom) / o.minSinkTime);
+        const rate = Math.min(cap, o.baseSinkRate * Math.pow(L - 1, o.sinkExponent));
+        pad.sink += rate * dt;
+        pad.sinkVel = rate;
+        if (pad.sink >= o.sinkDepth) {
+          pad.sink = o.sinkDepth;
+          pad.sinkVel = 0;
+          pad.underTimer = o.resurfaceDelay;
+          sunk.push(i);
+        }
+        continue;
+      }
+      if (pad.sinking) {
+        // Unloaded in time: rise back steadily until we're near the rest dip, then spring.
+        const target = o.restSinkAtFull * L;
+        pad.sink = Math.max(target, pad.sink - o.recoverRate * dt);
+        pad.sinkVel = 0;
+        if (pad.sink <= target + 0.01) pad.sinking = false;
+        continue;
+      }
+      const target = o.restSinkAtFull * L;
+      pad.sinkVel += (o.springK * (target - pad.sink) - o.springDamp * pad.sinkVel) * dt;
+      pad.sink += pad.sinkVel * dt;
+    }
+    return sunk;
+  }
+
+  /** Gentle bob so pads read as floating. */
+  update(time) {
+    if (!this.mesh) return;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const s = new THREE.Vector3(), p = new THREE.Vector3();
+    for (let i = 0; i < this.pads.length; i++) {
+      const pad = this.pads[i];
+      const t = time * 0.8 + pad.phase;
+      const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
+      p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob, pad.z);
+      e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
+      q.setFromEuler(e);
+      s.set(pad.r, 1, pad.r);
+      m.compose(p, q, s);
+      this.mesh.setMatrixAt(i, m);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+
+    // Per-instance bend contacts: (x, z, dentAmount) in unit pad space.
+    for (let k = 0; k < MAX_CONTACTS; k++) {
+      const attr = this.bendAttrs[k], a = attr.array;
+      for (let i = 0; i < this.pads.length; i++) {
+        const pad = this.pads[i], pts = pad.bendPts;
+        const c = pts[k];
+        if (!c) { a[i * 3 + 2] = 0; continue; }
+        const total = pts.reduce((t, q) => t + q.mass, 0) || 1;
+        a[i * 3] = c.x; a[i * 3 + 1] = c.z; a[i * 3 + 2] = pad.dent * (c.mass / total);
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  _buildMeshes() {
+    if (this.mesh) {
+      this.group.remove(this.mesh);
+      this.mesh.dispose();
+    }
+    const geo = padGeometry();
+    const mat = padMaterial();
+    const mesh = new THREE.InstancedMesh(geo, mat, this.pads.length);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 3;
+    // Per-pad paint seed (moves every brush mark) and a subtle tint multiplier.
+    const seeds = new Float32Array(this.pads.length);
+    const c = new THREE.Color();
+    this.pads.forEach((pad, i) => {
+      seeds[i] = (pad.phase / TAU) * 50;
+      const t = pad.tint;
+      c.setRGB(1 + t * 0.05, 1 + t * 0.03, 1 - t * 0.05);
+      mesh.setColorAt(i, c);
+    });
+    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    this.bendAttrs = [];
+    for (let k = 0; k < MAX_CONTACTS; k++) {
+      const attr = new THREE.InstancedBufferAttribute(new Float32Array(this.pads.length * 3), 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aBend' + k, attr);
+      this.bendAttrs.push(attr);
+    }
+    this.mesh = mesh;
+    this.group.add(mesh);
+    this.update(0);
+  }
+}
+
+// ---------------------------------------------------------------- geometry
+
+// Unit-radius pad: a flat disc with a wedge notch whose outer rim curls up a
+// little, like a real lily pad. Built as a polar grid so the curl is smooth.
+const CURL_START = 0.86;  // fraction of radius where the lip begins to lift
+const CURL_HEIGHT = 0.13; // lift at the very edge (m, unscaled by pad radius)
+const THICK = 0.06;
+
+function padGeometry() {
+  const notch = 0.42; // radians removed for the classic lily-pad slit
+  const segs = 64, rings = 10;
+  const edgeR = a => 1 + Math.sin(a * 5) * 0.025 + Math.sin(a * 11) * 0.012;
+  // ring spacing packed toward the rim so the curl has resolution
+  const ringT = j => { const u = j / rings; return 1 - (1 - u) * (1 - u); };
+  const lift = t => {
+    if (t <= CURL_START) return 0;
+    const u = (t - CURL_START) / (1 - CURL_START);
+    return CURL_HEIGHT * u * u;
+  };
+
+  const pos = [], idx = [];
+  const cols = segs + 1, perLayer = (rings + 1) * cols;
+  for (const layer of [0, 1]) { // 0 = top, 1 = bottom
+    for (let j = 0; j <= rings; j++) {
+      const t = ringT(j);
+      for (let i = 0; i <= segs; i++) {
+        const a = notch / 2 + (i / segs) * (TAU - notch);
+        const r = t * edgeR(a);
+        const y = lift(t) + (layer === 0 ? THICK : 0);
+        pos.push(Math.cos(a) * r, y, -Math.sin(a) * r);
+      }
+    }
+  }
+  const v = (layer, j, i) => layer * perLayer + j * cols + i;
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const a = v(0, j, i), b = v(0, j, i + 1), c = v(0, j + 1, i), d = v(0, j + 1, i + 1);
+      idx.push(a, c, b, b, c, d); // top faces up
+      const A = v(1, j, i), B = v(1, j, i + 1), C = v(1, j + 1, i), D = v(1, j + 1, i + 1);
+      idx.push(A, B, C, B, D, C); // bottom faces down
+    }
+  }
+  // outer rim wall
+  for (let i = 0; i < segs; i++) {
+    const a = v(0, rings, i), b = v(0, rings, i + 1), c = v(1, rings, i), d = v(1, rings, i + 1);
+    idx.push(a, c, b, b, c, d);
+  }
+  // notch walls (both straight edges of the slit)
+  for (let j = 0; j < rings; j++) {
+    for (const [i, flip] of [[0, false], [segs, true]]) {
+      const a = v(0, j, i), b = v(0, j + 1, i), c = v(1, j, i), d = v(1, j + 1, i);
+      if (flip) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ---------------------------------------------------------------- layout
+
+export function generatePadLayout(pond, o) {
+  const rand = mulberry32(o.seed * 9973 + 17);
+  const between = (a, b) => a + rand() * (b - a);
+  const pads = [];
+
+  const randRadius = () => between(o.radiusMin, o.radiusMax);
+  const insidePond = (x, z, r) => Math.hypot(x, z) + r + o.shoreMargin <= pond.radiusToward(x, z);
+  const fits = (x, z, r) =>
+    insidePond(x, z, r) && pads.every(p => Math.hypot(p.x - x, p.z - z) >= p.r + r + o.gap);
+  const add = (x, z, r, kind) => {
+    const pad = { x, z, r, kind, rot: rand() * TAU, phase: rand() * TAU, tint: rand() * 2 - 1 };
+    pads.push(pad);
+    return pad;
+  };
+
+  // --- 0. Spawn pad: big and dependable ---
+  const spawn = add(o.spawn.x, o.spawn.z, o.radiusMax, 'spawn');
+
+  // --- 1. Trails: wandering hops outward from spawn, each within reach ---
+  for (let t = 0; t < o.trails; t++) {
+    let cur = spawn;
+    let heading = (t / o.trails) * TAU + between(-0.5, 0.5);
+    for (let s = 0; s < o.trailSteps; s++) {
+      let placed = null;
+      for (let tries = 0; tries < 12 && !placed; tries++) {
+        const h = heading + between(-0.6, 0.6);
+        const r = randRadius();
+        const hop = between(o.reach * 0.45, o.reach); // rim-to-rim water to cross
+        const d = cur.r + r + hop;
+        const x = cur.x + Math.cos(h) * d, z = cur.z + Math.sin(h) * d;
+        if (fits(x, z, r)) { placed = add(x, z, r, 'trail'); heading = h; }
+      }
+      if (!placed) heading += Math.PI * 0.5; // hit the shore or a crowd: turn away
+      else cur = placed;
+    }
+  }
+
+  // --- 2. Clumps: tight huddles scattered around the pond ---
+  for (let k = 0; k < o.clumps; k++) {
+    let seed = null;
+    for (let tries = 0; tries < 40 && !seed; tries++) {
+      const a = rand() * TAU, d = Math.sqrt(rand()) * pond.radius * 0.85;
+      const r = randRadius(), x = Math.cos(a) * d, z = Math.sin(a) * d;
+      if (fits(x, z, r)) seed = add(x, z, r, 'clump');
+    }
+    if (!seed) continue;
+    const members = [seed];
+    const size = o.clumpMin + Math.floor(rand() * (o.clumpMax - o.clumpMin + 1));
+    for (let tries = 0; tries < size * 20 && members.length < size; tries++) {
+      const from = members[Math.floor(rand() * members.length)];
+      const r = randRadius(), a = rand() * TAU;
+      const d = from.r + r + o.gap * between(1.0, 1.6);
+      const x = from.x + Math.cos(a) * d, z = from.z + Math.sin(a) * d;
+      if (fits(x, z, r)) members.push(add(x, z, r, 'clump'));
+    }
+  }
+
+  // --- 3. Fill: Poisson-disk (Bridson) candidates, thinned by density ---
+  const keep = Math.min(1, Math.max(0, o.density * 0.75));
+  for (const pt of poissonDisk(pond, o.fillSpacing, rand)) {
+    if (rand() > keep) continue;
+    const r = randRadius();
+    if (fits(pt.x, pt.z, r)) add(pt.x, pt.z, r, 'fill');
+  }
+
+  // --- 4. Stitching: make sure every pad is reachable from spawn ---
+  stitch(pads, o, rand, fits, add, randRadius);
+
+  return pads;
+}
+
+// Reachability flood from spawn; any island gets a stepping-stone toward the
+// reached set. Repeats until everything connects (or no stone fits).
+function stitch(pads, o, rand, fits, add, randRadius) {
+  const hopOK = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r <= o.reach;
+  for (let pass = 0; pass < 60; pass++) {
+    const reached = new Set([0]);
+    const stack = [0];
+    while (stack.length) {
+      const i = stack.pop();
+      for (let j = 0; j < pads.length; j++) {
+        if (!reached.has(j) && hopOK(pads[i], pads[j])) { reached.add(j); stack.push(j); }
+      }
+    }
+    if (reached.size === pads.length) return;
+
+    // Closest (unreached, reached) pair — bridge the smallest gap first.
+    let best = null, bestD = Infinity;
+    for (let j = 0; j < pads.length; j++) {
+      if (reached.has(j)) continue;
+      for (const i of reached) {
+        const d = Math.hypot(pads[i].x - pads[j].x, pads[i].z - pads[j].z) - pads[i].r - pads[j].r;
+        if (d < bestD) { bestD = d; best = [pads[i], pads[j]]; }
+      }
+    }
+    const [a, b] = best;
+    let bridged = false;
+    for (let tries = 0; tries < 20 && !bridged; tries++) {
+      const r = randRadius();
+      const t = 0.5 + (rand() - 0.5) * 0.3;
+      const x = a.x + (b.x - a.x) * t + (rand() - 0.5) * 3;
+      const z = a.z + (b.z - a.z) * t + (rand() - 0.5) * 3;
+      if (fits(x, z, r)) { add(x, z, r, 'stitch'); bridged = true; }
+    }
+    if (!bridged) {
+      // Can't bridge (crowded or near shore): drop the stranded pad instead.
+      pads.splice(pads.indexOf(b), 1);
+    }
+  }
+}
+
+// Bridson's Poisson-disk sampling inside the wobbly shoreline.
+function poissonDisk(pond, spacing, rand) {
+  const R = pond.radius * 1.3;
+  const cell = spacing / Math.SQRT2;
+  const n = Math.ceil((2 * R) / cell);
+  const grid = new Array(n * n).fill(null);
+  const pts = [], active = [];
+  const gi = (x, z) => [Math.floor((x + R) / cell), Math.floor((z + R) / cell)];
+  const inside = (x, z) => Math.hypot(x, z) < pond.radiusToward(x, z);
+  const ok = (x, z) => {
+    if (!inside(x, z)) return false;
+    const [cx, cz] = gi(x, z);
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+      const X = cx + dx, Z = cz + dz;
+      if (X < 0 || Z < 0 || X >= n || Z >= n) continue;
+      const p = grid[Z * n + X];
+      if (p && Math.hypot(p.x - x, p.z - z) < spacing) return false;
+    }
+    return true;
+  };
+  const push = (x, z) => {
+    const p = { x, z }; pts.push(p); active.push(p);
+    const [cx, cz] = gi(x, z); grid[cz * n + cx] = p;
+  };
+  push((rand() - 0.5) * pond.radius, (rand() - 0.5) * pond.radius);
+  while (active.length) {
+    const idx = Math.floor(rand() * active.length);
+    const base = active[idx];
+    let found = false;
+    for (let k = 0; k < 30; k++) {
+      const a = rand() * TAU, d = spacing * (1 + rand());
+      const x = base.x + Math.cos(a) * d, z = base.z + Math.sin(a) * d;
+      if (ok(x, z)) { push(x, z); found = true; break; }
+    }
+    if (!found) active.splice(idx, 1);
+  }
+  // Shuffle so density thinning doesn't favour one side of the pond.
+  for (let i = pts.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pts[i], pts[j]] = [pts[j], pts[i]];
+  }
+  return pts;
+}
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------- paint
+// Painterly pad surface, adapted from Fling Frog's lilyPad.frag: radial vein
+// streaks + warped brush blotches + a broad light wash, posterised into flat
+// paint bands over a four-stop green ramp, with a dark stem core and a toned
+// rim. Painted in the pad's local (unit-radius) XZ plane, then lit as usual.
+export const PAD_PAINT = {
+  dark: '#37855e', mid: '#58a94c', light: '#86c040', hi: '#b0d64a',
+  core: '#3a8c52', rimCol: '#3a8a58',
+  streaks: 0.75, streakFreq: 3.6, blotch: 1.05, blotchFreq: 2.6, warp: 0.24,
+  levels: 6, soft: 0.2, grain: 0.04, lightAngle: -0.3, lightAmt: 0.7,
+  edgeDark: 0.15, edgeWidth: 0.04, coreSize: 0.14, bias: -0.05,
+};
+
+function padMaterial() {
+  const P = PAD_PAINT;
+  const col = h => new THREE.Color(h); // converted to linear for the shader
+  const uniforms = {
+    uDark: { value: col(P.dark) }, uMid: { value: col(P.mid) },
+    uLight: { value: col(P.light) }, uHi: { value: col(P.hi) },
+    uCore: { value: col(P.core) }, uRimCol: { value: col(P.rimCol) },
+    uStreaks: { value: P.streaks }, uStreakFreq: { value: P.streakFreq },
+    uBlotch: { value: P.blotch }, uBlotchFreq: { value: P.blotchFreq },
+    uWarp: { value: P.warp }, uLevels: { value: P.levels }, uSoft: { value: P.soft },
+    uGrain: { value: P.grain }, uLightAngle: { value: P.lightAngle },
+    uLightAmt: { value: P.lightAmt }, uEdgeDark: { value: P.edgeDark },
+    uEdgeWidth: { value: P.edgeWidth }, uCoreSize: { value: P.coreSize },
+    uBias: { value: P.bias },
+  };
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute float aSeed;
+varying vec2 vPadP;
+varying float vSeed;
+${BEND_GLSL}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+{
+  const float e = 0.02;
+  vec2 q = position.xz;
+  float hx = (padBend(q + vec2(e, 0.0)) - padBend(q - vec2(e, 0.0))) / (2.0 * e);
+  float hz = (padBend(q + vec2(0.0, e)) - padBend(q - vec2(0.0, e))) / (2.0 * e);
+  objectNormal = normalize(objectNormal + vec3(-hx, 0.0, -hz) * sign(objectNormal.y + 1e-3));
+}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+transformed.y += padBend(position.xz);
+vPadP = vec2(position.x, -position.z);
+vSeed = aSeed;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+${PAINT_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb *= paintPad(vPadP, vSeed);`);
+  };
+  mat.customProgramCacheKey = () => 'lilypad-paint-bend';
+  return mat;
+}
+
+// Pad-local bend field (unit radius; y in metres since instances keep y-scale 1).
+// Each contact c = (x, z, amount): a soft dent under the rider, the pad tilting
+// toward it, and the far rim lifting like a sheet being pressed on one side.
+const BEND_GLSL = /* glsl */ `
+attribute vec3 aBend0;
+attribute vec3 aBend1;
+float padBendOne(vec2 p, vec3 c) {
+  if (c.z == 0.0) return 0.0;
+  vec2 d = p - c.xy;
+  float dent = exp(-dot(d, d) / 0.22);
+  float off = length(c.xy);
+  float rp = length(p);
+  vec2 cdir = off > 1e-3 ? c.xy / off : vec2(0.0);
+  float far = max(0.0, -dot(rp > 1e-3 ? p / rp : vec2(0.0), cdir));
+  float rimLift = smoothstep(0.55, 1.0, rp) * far * min(1.0, off * 2.0) * 0.45;
+  float tilt = dot(p, c.xy) * 0.35;
+  return c.z * (-dent - tilt + rimLift);
+}
+float padBend(vec2 p) { return padBendOne(p, aBend0) + padBendOne(p, aBend1); }
+`;
+
+const PAINT_GLSL = /* glsl */ `
+varying vec2 vPadP;
+varying float vSeed;
+uniform vec3 uDark, uMid, uLight, uHi, uCore, uRimCol;
+uniform float uStreaks, uStreakFreq, uBlotch, uBlotchFreq, uWarp, uLevels, uSoft,
+  uGrain, uLightAngle, uLightAmt, uEdgeDark, uEdgeWidth, uCoreSize, uBias;
+
+float padHash(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float padNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float a = mix(mix(padHash(i), padHash(i + vec3(1,0,0)), u.x),
+                mix(padHash(i + vec3(0,1,0)), padHash(i + vec3(1,1,0)), u.x), u.y);
+  float b = mix(mix(padHash(i + vec3(0,0,1)), padHash(i + vec3(1,0,1)), u.x),
+                mix(padHash(i + vec3(0,1,1)), padHash(i + vec3(1,1,1)), u.x), u.y);
+  return mix(a, b, u.z);
+}
+float padFbm(vec3 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) { v += a * padNoise(p); p = p * 2.02 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
+  return v / 0.97;
+}
+float padPosterize(float v, float levels, float soft) {
+  float f = v * levels;
+  return (floor(f) + smoothstep(0.5 - soft, 0.5 + soft, fract(f))) / levels;
+}
+vec3 padRamp(float v) {
+  v = clamp(v, 0.0, 1.0);
+  vec3 c = mix(uDark, uMid, smoothstep(0.0, 0.36, v));
+  c = mix(c, uLight, smoothstep(0.36, 0.7, v));
+  return mix(c, uHi, smoothstep(0.7, 1.0, v));
+}
+vec3 paintPad(vec2 p, float seed) {
+  float s = seed * 7.31;
+  vec2 w = vec2(padFbm(vec3(p * 2.2, s + 1.0)), padFbm(vec3(p * 2.2 + 5.2, s + 2.0))) - 0.5;
+  vec2 pw = p + w * uWarp;
+  float rw = length(pw);
+  vec2 dir = pw / max(rw, 1e-4);
+  float st = (padFbm(vec3(dir * uStreakFreq, rw * 1.3 + s)) - 0.5) * smoothstep(0.04, 0.4, rw);
+  float bl = padFbm(vec3(pw * uBlotchFreq, s + 4.0)) - 0.5;
+  vec2 L = vec2(cos(uLightAngle), sin(uLightAngle));
+  float lit = dot(p, L) * 0.5;
+  float v = 0.5 + uBias + st * uStreaks + bl * uBlotch + lit * uLightAmt;
+  vec3 c = padRamp(padPosterize(clamp(v, 0.0, 0.999), uLevels, uSoft));
+  float coreN = padNoise(vec3(dir * 3.0, s + 8.0)) * 0.08;
+  c = mix(c, uCore, (1.0 - smoothstep(uCoreSize * 0.4, uCoreSize, rw + coreN)) * 0.85);
+  float edge = smoothstep(1.0 - uEdgeWidth * 2.0, 1.0, length(p));
+  c = mix(c, uRimCol, edge * uEdgeDark);
+  float g = padNoise(vec3(dir * 60.0, rw * 6.0 + s)) - 0.5;
+  g += (padNoise(vec3(p * 55.0, s + 3.0)) - 0.5) * 0.6;
+  return c * (1.0 + g * uGrain);
+}
+`;

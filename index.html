@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fling Frog Frenzy — Tongue Slingshot &amp; Spring-Limb Demo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      overflow: hidden;
+      background: #232028;
+      color: #eef3ec;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #scene { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    #scene:active { cursor: grabbing; }
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      background: rgba(24, 24, 30, 0.82);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(170, 230, 100, 0.22);
+      border-radius: 14px;
+      padding: 14px 16px;
+      width: 280px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+      user-select: none;
+    }
+    .hud h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #b7f24b;
+      margin-bottom: 4px;
+      letter-spacing: 0.2px;
+    }
+    #status {
+      font-size: 12px;
+      color: #b9c4bb;
+      margin-bottom: 12px;
+      line-height: 1.35;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    button {
+      background: #2f3b32;
+      color: #eef8e8;
+      border: 1px solid rgba(183, 242, 75, 0.28);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.08s;
+    }
+    button:hover { background: #3e5240; }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #5a9c28; border-color: #9bf048; color: #fff; }
+    button.primary:hover { background: #6cb832; }
+    button.active { background: #d1861b; border-color: #ffcb66; color: #fff; }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 9px;
+      font-size: 11px;
+      color: #c5d0c7;
+    }
+    input[type="range"] { width: 100%; accent-color: #8ee639; }
+    .tip {
+      font-size: 11px;
+      color: #8fa095;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      padding-top: 8px;
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="hud">
+    <h1>Fling Frog Frenzy</h1>
+    <div id="status">Loading frog.glb...</div>
+    <div class="btn-grid">
+      <button id="btnFling" class="primary">Slingshot! (F)</button>
+      <button id="btnTongue">Zap Fly (Space)</button>
+      <button id="btnSlowMo">Slow-Mo</button>
+      <button id="btnBlink">Blink</button>
+    </div>
+    <div class="slider-row">
+      <label for="flingPower">Slingshot Power</label>
+      <input id="flingPower" type="range" min="0.7" max="2.0" step="0.01" value="1.70" data-detents="1.0,1.25,1.5,1.7,2.0" />
+    </div>
+    <div class="slider-row">
+      <label for="floppiness">Limb Floppiness (Air Trail)</label>
+      <input id="floppiness" type="range" min="0" max="1" step="0.01" value="0.65" data-detents="0,0.25,0.5,0.65,0.75,1" />
+    </div>
+    <div class="slider-row">
+      <label for="frogMass">Frog Mass (testing) — <span id="frogMassVal">1.00</span></label>
+      <input id="frogMass" type="range" min="0.5" max="10" step="0.1" value="1.0" data-detents="1,3,5" />
+    </div>
+    <div class="slider-row">
+      <label for="camDistance">Camera Distance</label>
+      <input id="camDistance" type="range" min="3" max="40" step="0.1" value="14.1" data-detents="5,10,14.1,20,30" />
+    </div>
+    <div class="slider-row">
+      <label for="camPitch">Camera Pitch</label>
+      <input id="camPitch" type="range" min="5" max="85" step="0.5" value="37.5" data-detents="15,30,37.5,45,60" />
+    </div>
+    <div class="slider-row">
+      <label for="padDensity">Pad Density</label>
+      <input id="padDensity" type="range" min="0.3" max="1.5" step="0.05" value="1.0" data-detents="0.5,1.0,1.25" />
+    </div>
+    <button id="btnReshuffle" style="width:100%; margin-bottom:6px;">Reshuffle Pads (R)</button>
+    <button id="btnReset" style="width:100%; margin-top:2px;">Reset Position</button>
+    <pre id="debug" style="font:11px/1.5 ui-monospace,Menlo,monospace;color:#d8f5b0;background:rgba(0,0,0,0.35);border-radius:8px;padding:8px 10px;margin-top:10px;white-space:pre;"></pre>
+    <button id="btnCopyDebug" style="width:100%; margin-top:6px;">Copy values</button>
+    <div class="tip"><strong>How to fling:</strong> Grab the frog and pull it back—its tongue stays stuck to the peg like a slingshot! Release to launch and watch its legs trail behind.</div>
+  </div>
+  <script type="module" src="./src/main.js?v=17"></script>
+</body>
+</html>
