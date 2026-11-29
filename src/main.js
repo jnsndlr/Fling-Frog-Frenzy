@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js?v=mass2';
 import { Pond } from './Pond.js?v=4';
-import { LilyPads } from './LilyPads.js?v=6';
+import { LilyPads } from './LilyPads.js?v=7';
 import { Splash } from './Splash.js?v=1';
 
 // ==============================================================================
@@ -25,7 +25,7 @@ scene.fog = new THREE.Fog('#9cc3c9', 40, 260);
 
 const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 600);
 // Tuned framing (locked in from playtest): yaw is player-dragged, distance/pitch come from sliders.
-const CAMERA_DEFAULTS = { distance: 14.1, pitchDeg: 37.5, yawDeg: 112.2 };
+const CAMERA_DEFAULTS = { distance: 30, pitchDeg: 37.5, yawDeg: 112.2 };
 {
   const p = THREE.MathUtils.degToRad(CAMERA_DEFAULTS.pitchDeg);
   const y = THREE.MathUtils.degToRad(CAMERA_DEFAULTS.yawDeg);
@@ -152,8 +152,49 @@ const aimLine = new THREE.Line(aimLineGeo, aimLineMat);
 aimLine.visible = false;
 scene.add(aimLine);
 
+// Landing marker: ring where the predicted arc touches down (green = pad, red = water).
+const landMarkerMat = new THREE.MeshBasicMaterial({ color: '#a8f754', side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false });
+const landMarker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), landMarkerMat);
+landMarker.rotation.x = -Math.PI / 2;
+landMarker.renderOrder = 2;
+landMarker.visible = false;
+scene.add(landMarker);
+
+/**
+ * Step the same flight physics as animate() (gravity, pond-edge bounce, pad/water touchdown)
+ * so the preview arc ends exactly where the frog will land.
+ */
+function predictLanding(start, vel0) {
+  const p = start.clone(), v = vel0.clone(), pts = [p.clone()];
+  const h = 1 / 120;
+  let padIndex = -1;
+  for (let i = 0; i < 600; i++) {
+    v.y -= GRAVITY * h;
+    p.addScaledVector(v, h);
+    const r = Math.hypot(p.x, p.z);
+    const limit = pond.radiusToward(p.x, p.z) - 0.55;
+    if (r > limit) {
+      const nx = p.x / r, nz = p.z / r;
+      p.x = nx * limit; p.z = nz * limit;
+      const dot = v.x * nx + v.z * nz;
+      if (dot > 0) { v.x -= 1.65 * dot * nx; v.z -= 1.65 * dot * nz; }
+    }
+    if (i % 4 === 0) pts.push(p.clone());
+    padIndex = lilyPads.padAt(p.x, p.z, LAND_MARGIN);
+    const groundY = lilyPads.surfaceY(padIndex);
+    if (v.y < 0 && p.y <= groundY) { p.y = groundY; break; }
+  }
+  pts.push(p.clone());
+  return { pts, landing: p, padIndex };
+}
+
 // --- Frog Slingshot & Flight Physics State ---
-const MAX_PULL = 2.4;
+const MAX_PULL = 4.8; // 2x drag travel for finer power control (launch scales by PULL_POWER_SCALE)
+const PULL_POWER_SCALE = 0.5;
+const GRAVITY = 16.0;
+// Landing forgiveness: touching down this far outside a pad's rim still counts, and the
+// frog is pulled onto the pad so it doesn't clip off the edge.
+const LAND_MARGIN = 0.4;
 const frogState = {
   pos: new THREE.Vector3(0, 0, 0),
   prevPos: new THREE.Vector3(0, 0, 0),
@@ -277,25 +318,24 @@ function updateSlingshotPull(targetBodyXZ) {
   const pullVec = new THREE.Vector3(dragAnchorWorld.x - frogState.pos.x, 0, dragAnchorWorld.z - frogState.pos.z);
   if (pullVec.length() > 0.12) {
     const launchVel = computeLaunchVelocity(pullVec);
-    const pts = [];
-    for (let i = 0; i <= 20; i++) {
-      const t = i * 0.042;
-      pts.push(new THREE.Vector3(
-        frogState.pos.x + launchVel.x * t,
-        Math.max(0.02, frogState.pos.y + launchVel.y * t - 0.5 * 16.0 * t * t),
-        frogState.pos.z + launchVel.z * t
-      ));
-    }
-    aimLine.geometry.setFromPoints(pts);
+    const { pts, landing, padIndex } = predictLanding(frogState.pos, launchVel);
+    landMarker.position.set(landing.x, landing.y + 0.015, landing.z);
+    landMarkerMat.color.set(padIndex >= 0 ? '#a8f754' : '#ff5a4f');
+    aimLineMat.color.set(padIndex >= 0 ? '#a8f754' : '#ff8a7a');
+    landMarker.visible = true;
+    aimLine.geometry.dispose();
+    aimLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     aimLine.visible = true;
   } else {
     aimLine.visible = false;
+    landMarker.visible = false;
   }
 }
 
 function releaseSlingshotPull() {
   frogState.isPulling = false;
   aimLine.visible = false;
+  landMarker.visible = false;
 
   const pullVec = new THREE.Vector3(
     dragAnchorWorld.x - frogState.pos.x,
@@ -344,7 +384,7 @@ window.addEventListener('pointerup', () => {
 
 function computeLaunchVelocity(pullVec) {
   const powerSlider = parseFloat(document.getElementById('flingPower').value);
-  const mag = Math.min(pullVec.length(), MAX_PULL);
+  const mag = Math.min(pullVec.length(), MAX_PULL) * PULL_POWER_SCALE;
   const dir = pullVec.clone().normalize();
   return new THREE.Vector3(
     dir.x * mag * powerSlider * 2.55,
@@ -506,7 +546,7 @@ function animate() {
 
     // 3. Airborne Flight & Bouncy Ground Landing Physics
     if (frogState.isAirborne) {
-      frogState.vel.y -= 16.0 * dt;
+      frogState.vel.y -= GRAVITY * dt;
       frogState.pos.addScaledVector(frogState.vel, dt);
 
       const r = Math.hypot(frogState.pos.x, frogState.pos.z);
@@ -527,7 +567,7 @@ function animate() {
       const targetPitch = -Math.atan2(frogState.vel.y, Math.max(hSpeed, 2.5)) * 0.72;
       frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, targetPitch, 1 - Math.exp(-10 * dt));
 
-      const landPad = lilyPads.padAt(frogState.pos.x, frogState.pos.z);
+      const landPad = lilyPads.padAt(frogState.pos.x, frogState.pos.z, LAND_MARGIN);
       const groundY = lilyPads.surfaceY(landPad);
       if (frogState.pos.y <= groundY) {
         frogState.pos.y = groundY;
@@ -535,17 +575,21 @@ function animate() {
           // Missed every pad: splash scales with momentum (mass · entry speed).
           enterWater(frogController.mass * frogState.vel.length() / 9);
         } else {
-        lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
-        if (Math.abs(frogState.vel.y) > 3.2) {
-          frogState.vel.y = -frogState.vel.y * 0.36;
-          frogState.vel.x *= 0.58;
-          frogState.vel.z *= 0.58;
-          frogState.squashY = 0.74;
-        } else {
-          frogState.vel.set(0, 0, 0);
-          frogState.isAirborne = false;
-          frogState.squashY = 0.78;
+        // Sticky landing: the frog always grabs the pad it hits, no bounce-off.
+        // Impact speed only drives the squash and the pad's dip.
+        // Pull a rim landing inward so the frog sits fully on the pad.
+        const lp = lilyPads.pads[landPad];
+        const ex = frogState.pos.x - lp.x, ez = frogState.pos.z - lp.z;
+        const ed = Math.hypot(ex, ez), maxD = lp.r * 0.8;
+        if (ed > maxD) {
+          frogState.pos.x = lp.x + ex / ed * maxD;
+          frogState.pos.z = lp.z + ez / ed * maxD;
         }
+        lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
+        const impact = Math.min(Math.abs(frogState.vel.y) / 10, 1);
+        frogState.vel.set(0, 0, 0);
+        frogState.isAirborne = false;
+        frogState.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
         }
       }
     } else if (!frogState.isPulling) {

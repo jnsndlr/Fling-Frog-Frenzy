@@ -41,6 +41,14 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 | Performance | bundled/compressed assets, instanced pads and bugs, 60 fps target on integrated GPU |
 | Visual fidelity | water shader with boil/lava states, steam/ember particles, three palettes |
 
+## Pad and water rules (decided 2026-11-29)
+- **Sinking:** the frog respawns. Later this costs bugs: the frog burps them up in an air bubble and they fly loose around the map again.
+- **Overloaded pads recover** if the frog hops off before the pad fully sinks. Past a point of no return the pad rips and goes under, but the frog still gets a **0.5 s grace window** to hop off.
+- **One frog per pad.** Two frogs on one pad is not a supported state.
+- **The grace window starts when the pad starts sinking,** not on landing.
+- **Hopping methods to A/B test next:** (a) auto-grab, where the tongue snaps to a nearby pad if the frog is close enough and slow enough; (b) manual grab, where you mouse over a pad or press Space to tongue it.
+- **Landings stick:** touching a pad always holds the frog (no bounce-off). The fling preview shows the full arc and a landing ring: green for a pad, red for water.
+
 ## Schedule (today is Sun 2026-11-29, 19 days)
 | Dates | Milestone |
 |---|---|

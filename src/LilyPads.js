@@ -85,13 +85,13 @@ export class LilyPads {
   }
 
   /** Index of the pad whose disc contains world (x, z), or -1 for open water. */
-  padAt(x, z) {
+  padAt(x, z, margin = 0) {
     let best = -1, bestD = Infinity;
     for (let i = 0; i < this.pads.length; i++) {
       const p = this.pads[i];
       if (p.underTimer > 0) continue;
       const d = Math.hypot(x - p.x, z - p.z);
-      if (d <= p.r && d < bestD) { best = i; bestD = d; }
+      if (d <= p.r + margin && d - p.r < bestD) { best = i; bestD = d - p.r; }
     }
     return best;
   }
