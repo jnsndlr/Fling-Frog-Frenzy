@@ -41,9 +41,14 @@ controls.enablePan = false;
 controls.target.set(0, 0.42, 0);
 
 // Distance & pitch are frozen to their sliders; dragging only changes yaw.
+// Aim pull-back: when you aim toward the camera, it eases higher and further out
+// so you can see where you're shooting. Eased 0..1 amount, applied in animate.
+let aimPullback = 0;
+const AIM_PULLBACK_PITCH_DEG = 15;
+const AIM_PULLBACK_DIST = 10;
 function applyCameraSliders() {
-  const dist = parseFloat(document.getElementById('camDistance').value);
-  const pitch = parseFloat(document.getElementById('camPitch').value);
+  const dist = parseFloat(document.getElementById('camDistance').value) + aimPullback * AIM_PULLBACK_DIST;
+  const pitch = Math.min(85, parseFloat(document.getElementById('camPitch').value) + aimPullback * AIM_PULLBACK_PITCH_DEG);
   const polar = THREE.MathUtils.degToRad(90 - pitch);
   controls.minDistance = controls.maxDistance = dist;
   controls.minPolarAngle = controls.maxPolarAngle = polar;
@@ -70,7 +75,7 @@ document.getElementById('camPitch').addEventListener('input', applyCameraSliders
 
 // Follow-behind camera (experimental toggle).
 const camFollowEl = document.getElementById('camFollow');
-const camFollowAimEl = document.getElementById('camFollowAim');
+const camAimPullbackEl = document.getElementById('camAimPullback');
 const camFollowSpeedEl = document.getElementById('camFollowSpeed');
 camFollowSpeedEl.addEventListener('input', () => {
   document.getElementById('camFollowVal').textContent = parseFloat(camFollowSpeedEl.value).toFixed(1);
@@ -225,6 +230,8 @@ const CAPTURE = {
   steer: 18.0,      // how hard the tongue reels the frog toward its landing point (1/s)
   pull: 30.0,       // extra yank along the tongue toward the pad (m/s²): snappier, shorter fall
   maxReelSpeed: 24, // cap on reeled horizontal speed (m/s)
+  flyoverRadii: 1.0, // within this many pad radii of a pad's rim (any side, while descending) grabs it at ANY speed
+  homeMaxLaunch: 2.0, // rescue-grabbing the pad you launched from needs a launch slower than this (m/s horizontal)
 };
 const frogState = {
   pos: new THREE.Vector3(0, 0, 0),
@@ -245,6 +252,8 @@ const frogState = {
   inWater: false, // splashed in and sinking
   waterT: 0,      // seconds since water entry
   capturePad: -1, // pad the tongue has auto-grabbed mid-air (-1 = none)
+  launchPad: -1,  // pad the current hop started from
+  launchHSpeed: 0, // horizontal launch speed of the current hop (m/s)
 };
 
 // Optional scripted demo pull-back (triggered by "Demo Slingshot! (F)" button)
@@ -286,17 +295,24 @@ const dragAnchorWorld = new THREE.Vector3();
 // cursor heads back toward the anchor, power starts dropping (no dead zone to retrace).
 const pullSlack = new THREE.Vector3();
 
+// While aiming with pull-back on, the drag is read through a frozen copy of the camera
+// taken at grab time, so the camera easing out doesn't shift the aim under a still mouse.
+const aimCamera = new THREE.PerspectiveCamera();
+let useAimCamera = false;
+
 function screenToGround(clientX, clientY, out) {
   const ndc = new THREE.Vector2(
     (clientX / window.innerWidth) * 2 - 1,
     -(clientY / window.innerHeight) * 2 + 1
   );
-  raycaster.setFromCamera(ndc, camera);
+  raycaster.setFromCamera(ndc, useAimCamera ? aimCamera : camera);
   return raycaster.ray.intersectPlane(groundPlane, out);
 }
 
 function beginSlingshotPull(anchorXZ) {
   demoPull.active = false;
+  // Remember the pad we're on now: pulling back drags the frog off it, so padIndex is -1 at release.
+  frogState.launchPad = frogState.padIndex;
   frogState.isPulling = true;
   frogState.isAirborne = false;
   frogState.vel.set(0, 0, 0);
@@ -403,6 +419,12 @@ canvas.addEventListener('pointerdown', (e) => {
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
     // its 'end' never fires, so clear the orbit flag here or follow-cam stays paused.
     userOrbiting = false;
+    useAimCamera = camAimPullbackEl.checked;
+    if (useAimCamera) {
+      camera.updateMatrixWorld();
+      aimCamera.copy(camera);
+      aimCamera.updateMatrixWorld();
+    }
     beginSlingshotPull(frogState.pos);
   }
 });
@@ -427,6 +449,7 @@ canvas.addEventListener('pointermove', (e) => {
 window.addEventListener('pointerup', () => {
   if (!isDragging) return;
   isDragging = false;
+  useAimCamera = false;
   controls.enabled = true;
   releaseSlingshotPull();
 });
@@ -446,6 +469,7 @@ function computeLaunchVelocity(pullVec) {
 }
 
 function launchFrog(vel) {
+  frogState.launchHSpeed = Math.hypot(vel.x, vel.z);
   frogState.vel.copy(vel);
   frogState.isAirborne = true;
   frogState.squashY = 1.18;
@@ -736,17 +760,27 @@ function animate() {
     controls.target.lerp(lookTarget, 1 - Math.exp(-6 * rawDt));
     camera.position.add(controls.target.clone().sub(prevTarget));
 
+    // Aim pull-back: scale by how much the shot points at the camera (frog faces its
+    // launch direction) and by how far you've pulled.
+    let pullbackGoal = 0;
+    if (frogState.isPulling && camAimPullbackEl.checked) {
+      const fx = Math.sin(frogState.yaw), fz = Math.cos(frogState.yaw);
+      const cx = camera.position.x - frogState.pos.x, cz = camera.position.z - frogState.pos.z;
+      const towardCam = Math.max(0, (fx * cx + fz * cz) / (Math.hypot(cx, cz) || 1));
+      const pull01 = Math.min(1, Math.hypot(frogState.pos.x - frogState.tongueAnchor.x,
+        frogState.pos.z - frogState.tongueAnchor.z) / MAX_PULL);
+      pullbackGoal = towardCam * pull01;
+    }
+    const prevPullback = aimPullback;
+    aimPullback += (pullbackGoal - aimPullback) * (1 - Math.exp(-3 * rawDt));
+    if (Math.abs(aimPullback - prevPullback) > 1e-4) applyCameraSliders();
+
     // Follow-behind: softly swing the camera's yaw to sit behind the frog's facing.
     // Paused while pulling back (frog faces the anchor) and while the player orbits.
-    // While aiming, the frog faces the tongue anchor and launches the opposite way,
-    // so "behind the shot" is the anchor side: goal azimuth = frog yaw (no +PI).
-    // Ignore tiny pulls, where the aim direction is noisy.
-    const aimFollow = frogState.isPulling && camFollowAimEl.checked &&
-      Math.hypot(frogState.pos.x - frogState.tongueAnchor.x, frogState.pos.z - frogState.tongueAnchor.z) > 0.4;
-    if (camFollowEl.checked && (!frogState.isPulling || aimFollow) && !userOrbiting) {
+    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting) {
       _followOffset.copy(camera.position).sub(controls.target);
       const curAz = Math.atan2(_followOffset.x, _followOffset.z);
-      const goalAz = frogState.yaw + (frogState.isPulling ? 0 : Math.PI); // frog forward is (sin yaw, cos yaw)
+      const goalAz = frogState.yaw + Math.PI; // behind the frog; frog forward is (sin yaw, cos yaw), and it launches the way it faces
       const delta = Math.atan2(Math.sin(goalAz - curAz), Math.cos(goalAz - curAz));
       const k = parseFloat(camFollowSpeedEl.value);
       _followOffset.applyAxisAngle(_UP, delta * (1 - Math.exp(-k * rawDt)));
@@ -787,15 +821,22 @@ function updatePadCapture(dt) {
     // Lock on: an arc already headed for a pad always tongues that pad's center.
     let best = predictLanding(fs.pos, fs.vel).padIndex;
     // Rescue grab: arc misses, but a slow frog can still tongue a nearby pad.
-    if (best < 0 && Math.hypot(fs.vel.x, fs.vel.z) <= CAPTURE.maxHSpeed) {
-      let bestGap = CAPTURE.reach;
+    // Flyover grab: skimming close over a pad grabs it even when flying fast.
+    if (best < 0) {
+      const slow = Math.hypot(fs.vel.x, fs.vel.z) <= CAPTURE.maxHSpeed;
+      let best01 = Infinity;
       for (let i = 0; i < lilyPads.pads.length; i++) {
         const p = lilyPads.pads[i];
         if (p.underTimer > 0) continue;
+        // Don't snap back to the launch pad unless the hop was a near-zero-power flop.
+        if (i === fs.launchPad && fs.launchHSpeed > CAPTURE.homeMaxLaunch) continue;
         const h = fs.pos.y - lilyPads.surfaceY(i);
         if (h < 0 || h > CAPTURE.maxHeight) continue;
         const gap = Math.hypot(fs.pos.x - p.x, fs.pos.z - p.z) - p.r;
-        if (gap < bestGap) { best = i; bestGap = gap; }
+        // Tongue reach scales with the pad: within 1 radius of its rim, front/back/side.
+        const reach = slow ? Math.max(CAPTURE.reach, p.r * CAPTURE.flyoverRadii) : p.r * CAPTURE.flyoverRadii;
+        const gap01 = gap / reach; // pick the pad that's closest relative to its reach
+        if (gap01 <= 1 && gap01 < best01) { best = i; best01 = gap01; }
       }
     }
     if (best < 0) return;
