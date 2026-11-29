@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FrogController } from './FrogController.js?v=mass2';
-import { Pond } from './Pond.js?v=4';
+import { FrogController } from './FrogController.js?v=flail2';
+import { Pond } from './Pond.js?v=14';
 import { LilyPads } from './LilyPads.js?v=7';
 import { Splash } from './Splash.js?v=1';
 
@@ -95,9 +95,10 @@ keyLight.position.set(4.5, 7.5, 5.0);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.camera.near = 1;
-keyLight.shadow.camera.far = 40;
-// Shadow box is small and follows the frog (see animate) so shadows stay crisp on a 200 m pond.
-const KEY_OFFSET = new THREE.Vector3(4.5, 7.5, 5.0);
+keyLight.shadow.camera.far = 300;
+// Shadow box is refit every frame to the water area the camera can see (see fitShadowToView),
+// plus a margin, so a visible shadow is never clipped by the box edge.
+const KEY_OFFSET = new THREE.Vector3(4.5, 7.5, 5.0).normalize().multiplyScalar(120);
 scene.add(keyLight.target);
 const d = 7.5;
 keyLight.shadow.camera.left = -d;
@@ -107,13 +108,51 @@ keyLight.shadow.camera.bottom = -d;
 keyLight.shadow.bias = -0.0005;
 scene.add(keyLight);
 
+// Fit the key light's ortho shadow box to the camera's visible water footprint.
+const SHADOW_MARGIN = 4;      // m: covers pad radius + how far shadows land from casters
+const SHADOW_MAX_RANGE = 90;  // m: cap for rays that run toward the horizon
+const _ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
+const _ray = new THREE.Vector3(), _pt = new THREE.Vector3(), _ctr = new THREE.Vector3();
+const _lightView = new THREE.Matrix4(), _pts = [];
+function fitShadowToView() {
+  camera.updateMatrixWorld();
+  _pts.length = 0;
+  _ctr.set(0, 0, 0);
+  for (const [x, y] of _ndc) {
+    _ray.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+    let t = _ray.y < -1e-4 ? -camera.position.y / _ray.y : SHADOW_MAX_RANGE;
+    t = Math.min(t, SHADOW_MAX_RANGE);
+    const p = camera.position.clone().addScaledVector(_ray, t);
+    p.y = 0;
+    _pts.push(p);
+    _ctr.add(p);
+  }
+  _ctr.divideScalar(_pts.length);
+  keyLight.target.position.copy(_ctr);
+  keyLight.position.copy(_ctr).add(KEY_OFFSET);
+  keyLight.target.updateMatrixWorld();
+  keyLight.updateMatrixWorld();
+  _lightView.lookAt(keyLight.position, _ctr, THREE.Object3D.DEFAULT_UP);
+  _lightView.setPosition(keyLight.position).invert();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of _pts) {
+    _pt.copy(p).applyMatrix4(_lightView);
+    minX = Math.min(minX, _pt.x); maxX = Math.max(maxX, _pt.x);
+    minY = Math.min(minY, _pt.y); maxY = Math.max(maxY, _pt.y);
+  }
+  const sc = keyLight.shadow.camera;
+  sc.left = minX - SHADOW_MARGIN; sc.right = maxX + SHADOW_MARGIN;
+  sc.bottom = minY - SHADOW_MARGIN; sc.top = maxY + SHADOW_MARGIN;
+  sc.updateProjectionMatrix();
+}
+
 const rimLight = new THREE.DirectionalLight('#b7f0ff', 1.1);
 rimLight.position.set(-4.5, 3.8, -5.0);
 scene.add(rimLight);
 
 // --- Playable Arena Floor ---
 const ARENA_RADIUS = 80; // meters — pond is ~160 m across
-const pond = new Pond({ radius: ARENA_RADIUS, depth: 4, bankWidth: 32 });
+const pond = new Pond({ radius: ARENA_RADIUS, depth: 16, bankWidth: 32 });
 scene.add(pond.group);
 
 const lilyPads = new LilyPads(pond, { seed: 1 });
@@ -251,6 +290,7 @@ const frogState = {
   padIndex: -1, // pad the frog is resting on (-1 = airborne / water)
   inWater: false, // splashed in and sinking
   waterT: 0,      // seconds since water entry
+  flailOverride: 0, // optional manual/debug arm-flail preview (0..1)
   capturePad: -1, // pad the tongue has auto-grabbed mid-air (-1 = none)
   launchPad: -1,  // pad the current hop started from
   launchHSpeed: 0, // horizontal launch speed of the current hop (m/s)
@@ -270,11 +310,15 @@ let frogController = null;
 let frogRoot = null;
 
 const loader = new GLTFLoader();
+Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsync(u).catch(err => {
+  console.error('Failed to load ' + u, err); return null;
+}))).then(([rocks, grass]) => pond.populateBed({ rocks, grass }));
 loader.load(
   './frog.glb?v=9',
   (gltf) => {
     frogRoot = gltf.scene;
     scene.add(frogRoot);
+    pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
@@ -530,11 +574,18 @@ window.__setFrogMass = (m) => frogController?.setMass(m);
 const massSlider = document.getElementById('frogMass');
 massSlider.addEventListener('input', (e) => frogController?.setMass(parseFloat(e.target.value)));
 window.__setTimeScale = (s) => { frogState.timeScale = s; };
+window.__setArmFlail = (v) => {
+  frogState.flailOverride = THREE.MathUtils.clamp(Number(v) || 0, 0, 1);
+  document.getElementById('btnFlail')?.classList.toggle('active', frogState.flailOverride > 0);
+};
 
 // UI bindings
 document.getElementById('btnFling').addEventListener('click', startDemoSlingshot);
 document.getElementById('btnTongue').addEventListener('click', dartAtFly);
 document.getElementById('btnBlink').addEventListener('click', () => frogController?.blink());
+document.getElementById('btnFlail')?.addEventListener('click', () => {
+  window.__setArmFlail(frogState.flailOverride > 0 ? 0 : 1);
+});
 document.getElementById('btnSlowMo').addEventListener('click', (e) => {
   frogState.timeScale = frogState.timeScale < 0.5 ? 1.0 : 0.25;
   e.target.classList.toggle('active', frogState.timeScale < 0.5);
@@ -548,6 +599,7 @@ document.getElementById('btnReset').addEventListener('click', () => {
   frogState.vel.set(0, 0, 0);
   frogState.isAirborne = false;
   frogState.inWater = false;
+  window.__setArmFlail(0);
   frogState.yaw = 0;
   frogState.pitch = 0;
   frogState.squashY = 1.0;
@@ -685,7 +737,13 @@ function animate() {
       const terminal = -(0.45 + 0.3 * frogController.size);
       frogState.vel.y += (terminal - frogState.vel.y) * (1 - Math.exp(-4.0 * dt));
       frogState.pos.addScaledVector(frogState.vel, dt);
-      frogState.pos.y = Math.max(frogState.pos.y, pond.waterLevel - 2.5);
+      {
+        // Rest on the local bed (shallow water) instead of sinking through it out of sight.
+        const u = Math.hypot(frogState.pos.x, frogState.pos.z) / pond.radiusToward(frogState.pos.x, frogState.pos.z);
+        const bedY = pond.floorAt(Math.min(1, u)) + 0.08 * frogController.size;
+        frogState.pos.y = Math.max(frogState.pos.y, bedY, pond.waterLevel - 2.5);
+        if (frogState.pos.y <= bedY + 1e-3) frogState.vel.y = Math.max(0, frogState.vel.y);
+      }
       frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
       frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
       if (frogState.waterT > WATER_RESPAWN_TIME) respawnFrog();
@@ -743,10 +801,34 @@ function animate() {
       }
     }
 
+    // Arm flail: fast panic when drowning or on an overloaded sinking pad; slower windmill in flight.
+    let armFlail = 0;
+    let armFlailSpeed = 1.0;
+    if (frogState.inWater) {
+      armFlail = 1.0;
+      armFlailSpeed = 1.0;
+    } else if (frogState.isAirborne) {
+      armFlail = 0.78 * (1 - landingReach);
+      armFlailSpeed = 0.45;
+    } else if (frogState.padIndex >= 0) {
+      const pad = lilyPads.pads[frogState.padIndex];
+      if (pad && pad.sinking && pad.loadRatio > 1) {
+        const sink01 = THREE.MathUtils.clamp(pad.sink / lilyPads.opts.sinkDepth, 0, 1);
+        armFlail = THREE.MathUtils.lerp(0.6, 1.0, sink01);
+        armFlailSpeed = 1.0;
+      }
+    }
+    if (frogState.flailOverride > armFlail) {
+      armFlail = frogState.flailOverride;
+      armFlailSpeed = 1.0;
+    }
+
     frogController.update(dt, {
       velocity: limbVel,
       isAirborne: frogState.isAirborne,
       landingReach,
+      armFlail,
+      armFlailSpeed,
       ragdollOverride,
     });
 
@@ -787,8 +869,7 @@ function animate() {
       camera.position.copy(controls.target).add(_followOffset);
     }
 
-    keyLight.target.position.copy(frogState.pos);
-    keyLight.position.copy(frogState.pos).add(KEY_OFFSET);
+    fitShadowToView();
   }
 
   lilyPads.update(clock.elapsedTime);

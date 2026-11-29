@@ -9,29 +9,159 @@ import * as THREE from 'three';
 const TAU = Math.PI * 2;
 
 const MAX_RIPPLES = 8;
+// Basin drops to full depth by this normalised radius (shallows = the band beyond it).
+const SHELF_IN = 0.5;
 
-// Splash ripples as per-pixel normal perturbation: each ripple is a travelling
-// ring wave packet (x, z, startTime, amp) that spreads out and fades.
-const RIPPLE_GLSL = /* glsl */ `
+// ==============================================================================
+// WATER SHADER — ported from Fling-Frog's pondWater.frag. The water is opaque:
+// instead of blending over the basin mesh it looks *through* the surface at a
+// procedural pond bed (same depth profile as floorAt), so we get:
+//   1. surface slope from crossing travelling waves (+ splash ripples),
+//   2. refraction: the bed lookup shifts by that slope, more in deep water,
+//   3. light on the bed: drifting dappled sun + a wobbly caustic net,
+//   4. the water column: teal absorption, then fog into the deep colour,
+//   5. the surface: fresnel sky, broken glints, sparse whitecaps.
+// Units are metres (Fling-Frog px / 22.5). The result feeds MeshStandardMaterial
+// as diffuse, so frog / pad shadows still land on the water.
+// ==============================================================================
+const WATER_GLSL = /* glsl */ `
 uniform vec4 uRipples[${MAX_RIPPLES}];
 uniform float uRippleTime;
+uniform float uPondR;
+uniform vec3 uHarm[4];          // (k, amp, phase) outline harmonics
+uniform float uShelfIn;         // floorAt shelf start (normalised radius)
+uniform float uDepth;           // deepest point below the surface (m)
 varying vec3 vRipWorld;
-vec3 rippleNormalWorld(vec2 p, out float foam) {
-  vec2 g = vec2(0.0);
-  foam = 0.0;
-  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
-    vec4 r = uRipples[i];
-    float age = uRippleTime - r.z;
-    if (r.w <= 0.0 || age < 0.0 || age > 4.0) continue;
-    vec2 dv = p - r.xy;
-    float d = max(length(dv), 1e-3);
-    float front = age * 3.2;
-    float env = exp(-(d - front) * (d - front) / 1.4) * exp(-age * 1.0) / (1.0 + d * 0.25);
-    float ph = (d - front) * 5.0;
-    g += (dv / d) * (-r.w * env * 5.0 * sin(ph));
-    foam += r.w * env * max(0.0, cos(ph));
+
+#define WATER_TINT    vec3(0.40, 0.84, 0.88)
+#define WATER_DEEP    vec3(0.03, 0.31, 0.39)
+#define SUN_WARM      vec3(1.00, 1.00, 0.84)
+#define SUN_COOL      vec3(0.64, 0.82, 0.92)
+#define SKY_TINT      vec3(0.60, 0.88, 0.88)
+#define DEPTH_FOG     2.4
+#define FOG_MAX       0.97
+#define WATER_HAZE    0.03
+#define REFRACT_M     0.75
+#define CAUSTIC_CELL  4.2
+#define CAUSTIC_GAIN  0.75
+#define GLINT_GAIN    0.35
+#define CAP_GAIN      0.30
+#define CAP_COVER     0.55
+
+float wHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+vec2 wHash2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
+float wNoise(vec2 p){
+  vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
+  return mix(mix(wHash(i),wHash(i+vec2(1,0)),u.x), mix(wHash(i+vec2(0,1)),wHash(i+vec2(1,1)),u.x), u.y);
+}
+
+float shoreR(vec2 p){
+  float th=atan(p.y,p.x), s=1.0;
+  for(int i=0;i<4;i++) s+=uHarm[i].y*sin(uHarm[i].x*th+uHarm[i].z);
+  return uPondR*s;
+}
+// 0 at the shore .. 1 at the deep flat bottom (matches Pond.floorAt).
+float depthAt(vec2 p){
+  float u=length(p)/shoreR(p);
+  return 1.0-smoothstep(uShelfIn,1.0,u);
+}
+vec2 wave(vec2 p, vec2 dir, float len, float speed, float amp, float t){
+  float k=6.2831/len; return dir*(amp*cos(k*dot(dir,p)-speed*k*t));
+}
+vec2 waveDomain(vec2 p, float t){
+  return p+1.8*vec2(wNoise(p/11.5+t*0.05), wNoise(p/11.5+7.3-t*0.05));
+}
+vec2 surfaceSlope(vec2 p, float t){
+  vec2 q=waveDomain(p,t);
+  vec2 s=wave(q,vec2(0.80,0.60),9.3,0.98,0.34,t);
+  s+=wave(q,vec2(-0.45,0.89),6.0,0.80,0.26,t);
+  s+=wave(q,vec2(0.97,-0.24),3.7,0.62,0.20,t);
+  s+=wave(q,vec2(-0.70,-0.71),2.3,0.49,0.14,t);
+  return s;
+}
+float crestFoam(vec2 q, vec2 dir, float len, float speed, float t, float seed){
+  float k=6.2831/len, ph=k*dot(dir,q)-speed*k*t, h=sin(ph);
+  float crest=smoothstep(0.9,0.99,h)+0.4*smoothstep(0.7,0.93,h)*step(0.0,cos(ph));
+  vec2 along=vec2(-dir.y,dir.x);
+  vec2 np=vec2(dot(q,along)/0.98,(dot(q,dir)-speed*t)/0.53)+seed;
+  return crest*smoothstep(0.56,0.8,wNoise(np)*0.65+wNoise(np*2.7+3.1)*0.35);
+}
+float whitecaps(vec2 p, float t){
+  vec2 q=waveDomain(p,t)+2.4*(vec2(wNoise(p/4.9+t*0.07),wNoise(p/4.9+2.9-t*0.06))-0.5);
+  float gust=smoothstep(1.0-CAP_COVER,1.0-CAP_COVER+0.3,wNoise(p/31.0+vec2(t*0.025,-t*0.015)));
+  if(gust<=0.0) return 0.0;
+  float f=crestFoam(q,vec2(0.80,0.60),9.3,0.98,t,0.0)+crestFoam(q,vec2(-0.45,0.89),6.0,0.80,t,5.3)*0.6;
+  return min(f,1.0)*(0.55+0.45*wNoise(p/0.2+vec2(t*0.8,0.0)))*gust;
+}
+float cellEdge(vec2 p, float t){
+  vec2 i=floor(p), f=fract(p); float d1=8.0, d2=8.0;
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+    vec2 g=vec2(x,y), o=0.5+0.42*sin(t+6.2831*wHash2(i+g)), r=g+o-f; float d=dot(r,r);
+    if(d<d1){d2=d1;d1=d;} else if(d<d2){d2=d;}
   }
-  return normalize(vec3(-g.x, 1.0, -g.y));
+  return sqrt(d2)-sqrt(d1);
+}
+float caustic(vec2 world, float t){
+  vec2 p=world/CAUSTIC_CELL;
+  vec2 w=vec2(wNoise(p*0.55+t*0.10),wNoise(p*0.55+4.1-t*0.09));
+  w+=0.5*vec2(wNoise(p*1.3-t*0.14),wNoise(p*1.3+9.7+t*0.12));
+  p+=(w-0.75)*1.1;
+  float e1=cellEdge(p,t*0.55), e2=cellEdge(p*1.45+3.7,t*0.75+2.0);
+  float wv=0.08+0.12*w.x;
+  float c1=1.0-smoothstep(0.0,wv,e1), c2=1.0-smoothstep(0.0,wv*0.8,e2);
+  return c1*0.65+c2*0.4+c1*c2*0.9;
+}
+// Splash ripples: travelling ring packets that tilt the surface.
+void ripples(vec2 p, inout vec2 slope, inout float foam){
+  for(int i=0;i<${MAX_RIPPLES};i++){
+    vec4 r=uRipples[i]; float age=uRippleTime-r.z;
+    if(r.w<=0.0||age<0.0||age>4.0) continue;
+    vec2 dv=p-r.xy; float d=max(length(dv),1e-3), front=age*3.2;
+    float env=exp(-(d-front)*(d-front)/1.4)*exp(-age)/(1.0+d*0.25);
+    float ph=(d-front)*5.0;
+    slope+=(dv/d)*(r.w*env*9.0*sin(ph));
+    foam+=r.w*env*max(0.0,cos(ph));
+  }
+}
+
+// Returns water colour (rgb) + coverage (a). The water is alpha-blended over the
+// real basin mesh: shallow water is nearly clear, deep water nearly opaque.
+vec4 pondWater(vec2 world, vec3 viewDir, float t, out vec2 slope, out float sparkle){
+  slope=surfaceSlope(world,t);
+  float foam=0.0;
+  ripples(world,slope,foam);
+
+  // Absorption by real metres of water: clear shallows, murky depths.
+  float depthM=depthAt(world)*uDepth;
+  vec3 col=mix(WATER_TINT,WATER_DEEP,1.0-exp(-depthM*0.18));
+  col*=mix(1.0,0.6,1.0-exp(-depthM*0.05));      // darkens on into the deep
+  float alpha=mix(0.10,0.93,1.0-exp(-depthM*0.11));
+
+  // Fresnel sky: more reflection (and less see-through) at grazing angles.
+  float fres=0.07+0.45*pow(1.0-abs(viewDir.y),4.0);
+  col=mix(col,SKY_TINT,fres);
+  alpha=mix(alpha,1.0,fres);
+
+  float facing=dot(slope,normalize(vec2(-0.35,-0.94)));
+  float glint=smoothstep(0.30,0.55,facing)*smoothstep(0.72,0.9,wNoise(world/1.0+vec2(t*0.6,-t*0.4)));
+  sparkle=glint*GLINT_GAIN;
+  float cap=clamp(whitecaps(world,t)*CAP_GAIN+foam*2.0,0.0,0.85);
+  col=mix(col,vec3(0.90,0.98,0.97),cap);
+  alpha=max(alpha,cap);
+  alpha=max(alpha,sparkle);
+
+  // Shade under the bank.
+  float dC=length(world);
+  col*=mix(1.0,0.86,smoothstep(shoreR(world)-6.0,shoreR(world)+1.0,dC));
+  return vec4(col,alpha);
+}
+
+// Light reaching the bed: drifting sun dapple + caustic net (used by the basin).
+vec3 bedLight(vec2 world, float t){
+  vec2 slope=surfaceSlope(world,t);
+  float sun=smoothstep(0.25,0.8,wNoise(world/25.0+vec2(t*0.018,t*0.011))*0.75+wNoise(world/9.3-vec2(t*0.03,0.0))*0.35);
+  float c=caustic(world+slope*0.45,t)*(0.35+0.9*sun);
+  return vec3(1.0,0.98,0.82)*c*CAUSTIC_GAIN;
 }
 `;
 
@@ -56,6 +186,9 @@ export class Pond {
       { k: 2, a: 0.07 }, { k: 3, a: 0.05 }, { k: 5, a: 0.025 }, { k: 7, a: 0.012 },
     ].map(h => ({ ...h, a: h.a * (0.7 + rand() * 0.6), phase: rand() * TAU }));
 
+    this.rippleUniforms = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
+    this.rippleTime = { value: 0 };
+    this._rippleNext = 0;
     this._buildBasin();
     this._buildBank();
     this._buildWater();
@@ -76,7 +209,7 @@ export class Pond {
   /** Basin floor height at normalized radius u (0 = centre, 1 = shore). */
   floorAt(u) {
     // Flat-ish bottom easing up into a sloped shelf near the shore.
-    const shelf = 1 - smoothstep(0.35, 1.0, u);
+    const shelf = 1 - smoothstep(SHELF_IN, 1.0, u);
     return this.waterLevel - 0.04 - this.depth * shelf;
   }
 
@@ -85,6 +218,42 @@ export class Pond {
     const slot = this.rippleUniforms[this._rippleNext];
     this._rippleNext = (this._rippleNext + 1) % MAX_RIPPLES;
     slot.set(x, z, this._time ?? 0, amp);
+  }
+
+  /**
+   * Let an object show through the water when it dips below the surface:
+   * it draws after the water and fades into the water colour with depth,
+   * the water surface blends over it, and it tints toward the deep colour.
+   */
+  addSubmersible(root) {
+    const level = this.waterLevel;
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) {
+        if (m.userData.submersible) continue;
+        m.userData.submersible = true;
+        const prev = m.onBeforeCompile;
+        m.onBeforeCompile = (sh, r) => {
+          prev?.call(m, sh, r);
+          if (sh.vertexShader.includes('vSubY')) return;
+          sh.uniforms.uWaterY = { value: level };
+          sh.vertexShader = sh.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying float vSubY;')
+            .replace('#include <project_vertex>', '#include <project_vertex>\nvSubY = (modelMatrix * vec4(transformed, 1.0)).y;');
+          sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vSubY;\nuniform float uWaterY;')
+            .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+  float sub = max(uWaterY - vSubY, 0.0);
+  if (sub > 0.0) {
+    // The blended water surface adds the rest of the absorption on top.
+    vec3 shallowTint = gl_FragColor.rgb * vec3(0.75, 0.92, 0.92);
+    gl_FragColor.rgb = mix(shallowTint, vec3(0.05, 0.27, 0.32), 1.0 - exp(-sub * sub * 0.35));
+  }`);
+        };
+        m.customProgramCacheKey = () => 'submersible-' + m.uuid;
+        m.needsUpdate = true;
+      }
+    });
   }
 
   update(time) {
@@ -102,7 +271,7 @@ export class Pond {
       pos.setY(i, y);
     }
     pos.needsUpdate = true;
-    this.waterGeo.computeVertexNormals();
+    this.waterGeo.computeVertexNormals(); // cheap enough; keeps swell shading
     this.causticLight.intensity = 0.55 + Math.sin(time * 1.3) * 0.08;
   }
 
@@ -137,22 +306,139 @@ export class Pond {
   }
 
   _buildBasin() {
-    const deep = new THREE.Color('#0f2a2a');
-    const shallow = new THREE.Color('#5b6b45');
-    const geo = this._polarGrid(48, 256, (u, t) => {
-      const R = this.radiusAt(t) * u;
-      return new THREE.Vector3(Math.cos(t) * R, this.floorAt(u), Math.sin(t) * R);
+    const deep = new THREE.Color('#1d2a22');
+    const mid = new THREE.Color('#3b4a2c');
+    const sand = new THREE.Color('#8a7f55');
+    // Rings are packed toward the shore so the steep shelf stays smooth.
+    const geo = this._polarGrid(72, 256, (u, t) => {
+      const uu = Math.sqrt(u);
+      const R = this.radiusAt(t) * uu;
+      return new THREE.Vector3(Math.cos(t) * R, this.floorAt(uu), Math.sin(t) * R);
     }, (u, t, p, c) => {
-      c.copy(deep).lerp(shallow, smoothstep(0.3, 1.0, u));
-      // Mottled silt so the bed doesn't read as flat colour.
-      const n = Math.sin(p.x * 0.31 + Math.sin(p.z * 0.23)) * Math.sin(p.z * 0.27 - p.x * 0.08);
-      c.multiplyScalar(0.88 + n * 0.1);
+      const uu = Math.sqrt(u);
+      c.copy(deep).lerp(mid, smoothstep(SHELF_IN, SHELF_IN + 0.3, uu)).lerp(sand, smoothstep(SHELF_IN, 1.0, uu));
+      const n = Math.sin(p.x * 0.31 + Math.sin(p.z * 0.23)) * Math.sin(p.z * 0.27 - p.x * 0.08)
+        + 0.5 * Math.sin(p.x * 1.7 - p.z * 1.3) * Math.sin(p.z * 2.1 + p.x * 0.6);
+      c.multiplyScalar(0.85 + n * 0.1);
     });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+    this._addCaustics(mat, 'pond-basin-v2');
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.name = 'PondBasin';
     this.group.add(mesh);
+  }
+
+  /** Sun dapple + caustic net on anything under the water, fading with depth. */
+  _addCaustics(mat, key) {
+    const harm = this.harmonics.map(h => new THREE.Vector3(h.k, h.a, h.phase));
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (sh, r) => {
+      prev?.call(mat, sh, r);
+      Object.assign(sh.uniforms, {
+        uRipples: { value: this.rippleUniforms },
+        uRippleTime: this.rippleTime,
+        uPondR: { value: this.radius },
+        uHarm: { value: harm },
+        uShelfIn: { value: SHELF_IN },
+        uDepth: { value: this.depth },
+        uWaterY: { value: this.waterLevel },
+      });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRipWorld;')
+        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+  #ifdef USE_INSTANCING
+    vRipWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+  #else
+    vRipWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  #endif`);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + WATER_GLSL + '\nuniform float uWaterY;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  {
+    float sub = max(uWaterY - vRipWorld.y, 0.0);
+    float reach = exp(-sub * 0.45) * smoothstep(0.0, 0.15, sub);
+    totalEmissiveRadiance += diffuseColor.rgb * bedLight(vRipWorld.xz, uRippleTime) * reach * 0.9;
+  }`);
+    };
+    mat.customProgramCacheKey = () => key;
+  }
+
+  /**
+   * Scatter the rock / pebble and eelgrass kits (GLB libraries whose root
+   * nodes are the variants) across the bed as instanced meshes.
+   */
+  populateBed({ rocks, grass, seed = 11 } = {}) {
+    const rand = mulberry32(seed);
+    const variants = gltf => {
+      const out = [];
+      gltf.scene.traverse(o => { if (o.isMesh) out.push(o); });
+      return out;
+    };
+    // Rejection-sample a bed position within the [uMin, uMax] radius band.
+    const place = (uMin, uMax) => {
+      const t = rand() * TAU;
+      const u = Math.sqrt(uMin * uMin + rand() * (uMax * uMax - uMin * uMin));
+      const R = this.radiusAt(t) * u;
+      return { x: Math.cos(t) * R, z: Math.sin(t) * R, y: this.floorAt(u), u };
+    };
+    const scatter = (mesh, count, uMin, uMax, sMin, sMax, sink, sway) => {
+      const geo = mesh.geometry;
+      const mat = mesh.material.clone();
+      if (sway) this._addSway(mat);
+      else this._addCaustics(mat, 'bed-' + mesh.name);
+      const im = new THREE.InstancedMesh(geo, mat, count);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      const sc = new THREE.Vector3(), pos = new THREE.Vector3();
+      for (let i = 0; i < count; i++) {
+        const p = place(uMin, uMax);
+        const k = sMin + rand() * (sMax - sMin);
+        e.set((rand() - 0.5) * 0.25, rand() * TAU, (rand() - 0.5) * 0.25);
+        q.setFromEuler(e);
+        sc.set(k * (0.85 + rand() * 0.3), k * (0.8 + rand() * 0.4), k * (0.85 + rand() * 0.3));
+        pos.set(p.x, p.y - sink * k, p.z);
+        im.setMatrixAt(i, m.compose(pos, q, sc));
+      }
+      im.castShadow = !sway;
+      im.receiveShadow = true;
+      im.name = 'Bed_' + mesh.name;
+      this.group.add(im);
+    };
+    if (rocks) {
+      for (const v of variants(rocks)) {
+        if (v.name.startsWith('Pebble')) scatter(v, 40, 0.80, 0.99, 0.5, 1.2, 0.05, false);
+        else scatter(v, 10, 0.3, 0.97, 0.8, 2.2, 0.15, false);
+      }
+    }
+    if (grass) {
+      // Meadows in the mid-depths and up onto the shelf.
+      for (const v of variants(grass)) scatter(v, 70, 0.45, 0.95, 1.2, 2.6, 0.02, true);
+    }
+  }
+
+  /** Eelgrass: sway in the current (vertex bend grows with height) + caustics. */
+  _addSway(mat) {
+    mat.side = THREE.DoubleSide;
+    this._addCaustics(mat, 'bed-grass');
+    const caustic = mat.onBeforeCompile;
+    mat.onBeforeCompile = (sh, r) => {
+      caustic(sh, r);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uRippleTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+  {
+    vec3 ip = vec3(0.0);
+    #ifdef USE_INSTANCING
+      ip = instanceMatrix[3].xyz;
+    #endif
+    float h = max(transformed.y, 0.0);
+    float ph = uRippleTime * 0.9 + ip.x * 0.35 + ip.z * 0.27;
+    float bend = h * h * 0.35;
+    transformed.x += bend * sin(ph);
+    transformed.z += bend * 0.6 * sin(ph * 0.73 + 1.7);
+  }`);
+    };
+    mat.customProgramCacheKey = () => 'bed-grass-sway';
   }
 
   _buildBank() {
@@ -181,41 +467,42 @@ export class Pond {
       return new THREE.Vector3(Math.cos(t) * R, 0, Math.sin(t) * R);
     });
     this.waterBase = Float32Array.from(this.waterGeo.attributes.position.array);
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: '#2f6f6a',
-      roughness: 0.08,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.62,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.12,
-      depthWrite: false,
-    });
-    this.rippleUniforms = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
-    this.rippleTime = { value: 0 };
-    this._rippleNext = 0;
+    const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, metalness: 0.0 });
+    const harm = this.harmonics.map(h => new THREE.Vector3(h.k, h.a, h.phase));
     mat.onBeforeCompile = shader => {
-      shader.uniforms.uRipples = { value: this.rippleUniforms };
-      shader.uniforms.uRippleTime = this.rippleTime;
+      Object.assign(shader.uniforms, {
+        uRipples: { value: this.rippleUniforms },
+        uRippleTime: this.rippleTime,
+        uPondR: { value: this.radius },
+        uHarm: { value: harm },
+        uShelfIn: { value: SHELF_IN },
+        uDepth: { value: this.depth },
+      });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vRipWorld;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRipWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + RIPPLE_GLSL)
+        .replace('#include <common>', '#include <common>\n' + WATER_GLSL)
+        .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
+  vec2 wSlope; float wSparkle;
+  vec3 wView = normalize(vRipWorld - cameraPosition);
+  vec4 wAll = pondWater(vRipWorld.xz, wView, uRippleTime, wSlope, wSparkle);
+  vec3 wCol = wAll.rgb;
+  // Lighting multiplies this back up; divide out roughly so the look matches the 2D tuning.
+  vec4 diffuseColor = vec4(wCol * 0.42, wAll.a);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-{
-  float foam;
-  vec3 rn = rippleNormalWorld(vRipWorld.xz, foam);
-  vec3 tilt = (viewMatrix * vec4(rn.x, 0.0, rn.z, 0.0)).xyz;
-  normal = normalize(normal + tilt);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.97, 0.94), clamp(foam * 2.5, 0.0, 0.5));
-  diffuseColor.a = max(diffuseColor.a, clamp(foam * 3.0, 0.0, 0.9));
-}`);
+  normal = normalize(normal + (viewMatrix * vec4(-wSlope.x * 0.35, 0.0, -wSlope.y * 0.35, 0.0)).xyz);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance += wCol * 0.18 + vec3(0.85, 0.97, 1.0) * wSparkle;`);
     };
-    mat.customProgramCacheKey = () => 'pond-water-ripples';
+    mat.customProgramCacheKey = () => 'pond-water-v3';
     const mesh = new THREE.Mesh(this.waterGeo, mat);
     mesh.position.y = this.waterLevel;
     mesh.receiveShadow = true;
+    // Transparent pass: everything opaque (bed, rocks, weed, frog, pads) is
+    // already drawn, so the water blends over whatever is underneath it.
+    mat.transparent = true;
+    mat.depthWrite = false;
     mesh.renderOrder = 2;
     mesh.name = 'PondWater';
     this.water = mesh;
