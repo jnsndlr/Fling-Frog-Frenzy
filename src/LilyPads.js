@@ -240,13 +240,20 @@ export class LilyPads {
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
       const t = time * 0.8 + pad.phase;
-      const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
-      pad.bob = bob;
+      let bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
+      // Ride the water swell so waves never poke through the pad.
+      const swell = this.pond.swellAt ? this.pond.swellAt(pad.x, pad.z) : 0;
+      const [sx, sz] = this.pond.swellSlope ? this.pond.swellSlope(pad.x, pad.z) : [0, 0];
+      pad.bob = bob + swell;
+      bob += swell;
       // Swallowed pads get sucked up into the bass's mouth; regrowing ones unfurl in place.
       const k = pad.shrink, lift = pad.swallowed ? (pad.lift || 0) : 0;
       p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob + lift, pad.z);
       e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
       q.setFromEuler(e);
+      // World-space tilt to lie flat on the swell surface.
+      e.set(-Math.atan(sz), 0, Math.atan(sx));
+      q.premultiply(new THREE.Quaternion().setFromEuler(e));
       s.set(pad.r * Math.max(k, 1e-3), Math.max(k, 1e-3), pad.r * Math.max(k, 1e-3));
       m.compose(p, q, s);
       this.mesh.setMatrixAt(i, m);

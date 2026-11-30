@@ -256,6 +256,18 @@ export class Pond {
     });
   }
 
+  /** Swell height (relative to waterLevel) at local x,z; shared with floating things. */
+  swellAt(x, z, time = this._time || 0) {
+    return Math.sin(x * 0.25 + time * 0.9) * 0.05 +
+      Math.sin(z * 0.31 - time * 1.1 + x * 0.08) * 0.04;
+  }
+
+  /** Swell slope [dy/dx, dy/dz] at x,z. */
+  swellSlope(x, z, time = this._time || 0) {
+    const b = Math.cos(z * 0.31 - time * 1.1 + x * 0.08) * 0.04;
+    return [Math.cos(x * 0.25 + time * 0.9) * 0.05 * 0.25 + b * 0.08, b * 0.31];
+  }
+
   update(time) {
     this._time = time;
     this.rippleTime.value = time;
@@ -265,10 +277,7 @@ export class Pond {
     const base = this.waterBase;
     for (let i = 0; i < pos.count; i++) {
       const x = base[i * 3], z = base[i * 3 + 2];
-      const y =
-        Math.sin(x * 0.25 + time * 0.9) * 0.05 +
-        Math.sin(z * 0.31 - time * 1.1 + x * 0.08) * 0.04;
-      pos.setY(i, y);
+      pos.setY(i, this.swellAt(x, z, time));
     }
     pos.needsUpdate = true;
     this.waterGeo.computeVertexNormals(); // cheap enough; keeps swell shading
