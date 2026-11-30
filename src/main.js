@@ -3,9 +3,11 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js?v=flail2';
 import { Pond } from './Pond.js?v=14';
-import { LilyPads } from './LilyPads.js?v=8';
+import { LilyPads } from './LilyPads.js?v=12';
 import { Splash } from './Splash.js?v=1';
-import { Bass } from './Bass.js?v=3';
+import { Bass } from './Bass.js?v=17';
+import { Bubbles } from './Bubbles.js?v=2';
+import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -160,6 +162,11 @@ const lilyPads = new LilyPads(pond, { seed: 1 });
 scene.add(lilyPads.group);
 const splash = new Splash(pond.waterLevel);
 scene.add(splash.group);
+const bubbles = new Bubbles(pond);
+scene.add(bubbles.group);
+// Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+let camShake = 0; // metres of shake, decays fast
 let padSeed = 1;
 function reshufflePads() {
   padSeed = Math.floor(Math.random() * 1e6);
@@ -321,22 +328,37 @@ let bass = null;
 loader.loadAsync('./bass.glb?v=1').then(gltf => {
   bass = new Bass(gltf, pond);
   scene.add(bass.root);
-  bass.onBreach = (x, z) => {
-    splash.emit(x, z, 2.5);
-    pond.addRipple(x, z, 0.25);
+  bass.viewer = camera;
+  bass.onWarn = (pad, x, z, secs) => {
+    bubbles.boil(x, z, lilyPads.pads[pad]?.r ?? 2, secs);
+    heartbeat(secs);
   };
-  bass.onSwallow = (pad, x, z) => {
-    // Pad-and-all: the pad is sucked down; the spawn pad regrows fast so respawns have somewhere to land.
-    if (pad >= 0) lilyPads.swallow(pad, pad === 0 ? 1.2 : 6);
+  bass.onWarnCancel = () => { bubbles.stop(); stopHeartbeat(); };
+  bass.onBreach = (x, z) => {
+    // Violent strike: big burst, heavy ripple, boom, camera kick.
+    bubbles.stop();
+    strikeBoom();
+    splash.emit(x, z, 5);
+    pond.addRipple(x, z, 0.45);
+    camShake = 0.45;
+  };
+  bass.onClose = (pad, x, z) => {
+    // Jaw shut on the dumpling: the pad's gone; the frog goes with it if it was still aboard.
     const onIt = pad >= 0 && frogState.padIndex === pad && !frogState.isAirborne && !frogState.inWater;
     const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
-    if (!onIt && !inMouth) return; // frog escaped at the last second
+    if (pad >= 0) lilyPads.hide(pad);
+    if (!onIt && !inMouth) return; // escaped at the last second
     frogState.eaten = true;
-    frogRoot.visible = false;
+    frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
-    setTimeout(respawnFrog, 1600);
+    frogRoot.visible = false;
   };
-  window.__bass = bass; // debug handle
+  bass.onDone = (pad) => {
+    // Bass is back under: regrow the pad, then drop the frog back in once it's there.
+    if (pad >= 0) lilyPads.release(pad, 0.6);
+    if (frogState.eaten) frogState.respawnT = 1.4;
+  };
+  window.__bass = bass; window.__pads = lilyPads; // debug handles
 }).catch(err => console.error('Failed to load bass.glb', err));
 loader.load(
   './frog.glb?v=9',
@@ -798,6 +820,11 @@ function animate() {
     if (frogState.padIndex >= 0 && frogState.padIndex === frogState.idlePad && !frogState.isAirborne) frogState.idleT += dt;
     else { frogState.idlePad = frogState.padIndex; frogState.idleT = 0; }
     if (frogState.eaten) {
+      // Game-time timer (so slow-mo slows it too).
+      frogState.respawnT -= dt;
+      if (frogState.respawnT <= 0) respawnFrog();
+    }
+    if (frogState.eaten) {
       // Inside the bass: keep the (hidden) frog parked so nothing else reacts to it.
       frogState.padIndex = -1;
       frogState.vel.set(0, 0, 0);
@@ -915,9 +942,20 @@ function animate() {
 
   lilyPads.update(clock.elapsedTime);
   splash.update(dt);
+  bubbles.update(dt);
   controls.update();
   updateDebugReadout();
+  // Camera kick: jitter for this frame only, so OrbitControls never sees the offset.
+  let shook = null;
+  if (camShake > 0.005) {
+    shook = camera.position.clone();
+    camera.position.x += (Math.random() - 0.5) * camShake;
+    camera.position.y += (Math.random() - 0.5) * camShake;
+    camera.position.z += (Math.random() - 0.5) * camShake;
+    camShake *= Math.exp(-9 * rawDt);
+  }
   renderer.render(scene, camera);
+  if (shook) camera.position.copy(shook);
 }
 
 const _tmpVel = new THREE.Vector3();

@@ -78,6 +78,7 @@ export class LilyPads {
       pad.underTimer = 0;  // >0 while fully submerged (no riders allowed)
       pad.swallowed = false; // eaten by the bass; regrows when underTimer runs out
       pad.shrink = 1;      // visual scale 0..1 (0 = gone down the bass's throat)
+      pad.fold = 0;        // 0 = flat disc, 1 = closed dumpling pouch (wrapped around its rider)
       pad.dent = 0;        // current dent amount (m), springs toward load target
       pad.dentVel = 0;
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
@@ -86,15 +87,25 @@ export class LilyPads {
     return this.pads;
   }
 
-  /** The bass ate pad i: it's sucked away now and regrows after `regrowDelay` seconds. */
-  swallow(i, regrowDelay = 6) {
+  /**
+   * The bass is coming for pad i. While `swallowed`, the bass drives pad.fold / .shrink / .lift
+   * directly; the pad stays solid (riders keep standing) until hide(i) when the jaw shuts.
+   */
+  markSwallowing(i) {
     const pad = this.pads[i];
     if (!pad) return;
     pad.swallowed = true;
-    pad.sinking = false;
-    pad.sink = 0;
-    pad.sinkVel = 0;
-    pad.underTimer = regrowDelay;
+    pad.fold = 0; pad.shrink = 1; pad.lift = 0;
+  }
+  /** Jaw shut: the pad is gone (no riders) until release(). */
+  hide(i) { const pad = this.pads[i]; if (pad) pad.underTimer = Infinity; }
+  /** Bass is back under: regrow pad i after `delay` seconds. */
+  release(i, delay = 1) {
+    const pad = this.pads[i];
+    if (!pad) return;
+    pad.sinking = false; pad.sink = 0; pad.sinkVel = 0;
+    pad.shrink = 0;
+    pad.underTimer = delay;
   }
 
   /** Index of the pad whose disc contains world (x, z), or -1 for open water. */
@@ -145,7 +156,7 @@ export class LilyPads {
     const pad = this.pads[i];
     if (!pad) return this.pond.waterLevel;
     // Must match the mesh placement in update(): base offset + top-layer thickness + bob.
-    return this.pond.waterLevel + 0.03 + THICK - pad.sink + (pad.bob || 0);
+    return this.pond.waterLevel + 0.03 + THICK - pad.sink + (pad.bob || 0) + (pad.swallowed ? pad.lift || 0 : 0);
   }
 
   /** Surface y at world (x, z) on pad i, including the bend dent (mirrors BEND_GLSL). */
@@ -181,8 +192,9 @@ export class LilyPads {
       const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
       pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
-      if (pad.swallowed) pad.shrink = Math.max(0, pad.shrink - dt * 3.0);
-      else if (pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
+      // While swallowed the bass drives fold/shrink/lift; afterwards the pad unfurls back in place.
+      if (!pad.swallowed && pad.fold > 0) pad.fold = 0;
+      if (!pad.swallowed && pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
       if (pad.underTimer > 0) {
         pad.underTimer -= dt;
         if (pad.underTimer <= 0 && pad.swallowed) { pad.swallowed = false; pad.shrink = 0.05; continue; }
@@ -231,7 +243,7 @@ export class LilyPads {
       const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
       pad.bob = bob;
       // Swallowed pads get sucked up into the bass's mouth; regrowing ones unfurl in place.
-      const k = pad.shrink, lift = pad.swallowed ? (1 - k) * 1.2 : 0;
+      const k = pad.shrink, lift = pad.swallowed ? (pad.lift || 0) : 0;
       p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob + lift, pad.z);
       e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
       q.setFromEuler(e);
@@ -240,6 +252,15 @@ export class LilyPads {
       this.mesh.setMatrixAt(i, m);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    {
+      const a = this.foldAttr.array;
+      for (let i = 0; i < this.pads.length; i++) {
+        const f = this.pads[i].fold;
+        a[i * 2] = f * f * (3 - 2 * f); // smoothstep: eases into and out of the wrap
+        a[i * 2 + 1] = this.pads[i].r;
+      }
+      this.foldAttr.needsUpdate = true;
+    }
 
     // Per-instance bend contacts: (x, z, dentAmount) in unit pad space.
     for (let k = 0; k < MAX_CONTACTS; k++) {
@@ -276,6 +297,9 @@ export class LilyPads {
       mesh.setColorAt(i, c);
     });
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    this.foldAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.pads.length * 2), 2);
+    this.foldAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aFold', this.foldAttr);
     this.bendAttrs = [];
     for (let k = 0; k < MAX_CONTACTS; k++) {
       const attr = new THREE.InstancedBufferAttribute(new Float32Array(this.pads.length * 3), 3);
@@ -560,9 +584,16 @@ ${BEND_GLSL}`)
   float hx = (padBend(q + vec2(e, 0.0)) - padBend(q - vec2(e, 0.0))) / (2.0 * e);
   float hz = (padBend(q + vec2(0.0, e)) - padBend(q - vec2(0.0, e))) / (2.0 * e);
   objectNormal = normalize(objectNormal + vec3(-hx, 0.0, -hz) * sign(objectNormal.y + 1e-3));
+  if (aFold.x > 1e-3) {
+    vec3 fn;
+    padFold(position, fn);
+    // Instances scale xz by the pad radius, so pre-divide to keep the world normal right.
+    objectNormal = normalize(vec3(fn.x / aFold.y, fn.y, fn.z / aFold.y)) * sign(objectNormal.y + 1e-3);
+  }
 }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-transformed.y += padBend(position.xz);
+transformed.y += padBend(position.xz) * (1.0 - aFold.x);
+if (aFold.x > 1e-3) { vec3 fn; transformed = padFold(transformed, fn); }
 vPadP = vec2(position.x, -position.z);
 vSeed = aSeed;`);
     shader.fragmentShader = shader.fragmentShader
@@ -594,6 +625,26 @@ float padBendOne(vec2 p, vec3 c) {
   return c.z * (-dent - tilt + rimLift);
 }
 float padBend(vec2 p) { return padBendOne(p, aBend0) + padBendOne(p, aBend1); }
+
+// Dumpling wrap. aFold = (amount 0..1, pad radius m). The disc is bent onto a sphere
+// (arc length along each spoke preserved), so at amount 1 the rim gathers into a knot
+// over the rider; pleats and a twist toward the rim sell the pinched-wrapper look.
+// Works in metres (local xz × radius), returns local space; n = top-face normal.
+attribute vec2 aFold;
+vec3 padFold(vec3 p, out vec3 n) {
+  float f = aFold.x, R = aFold.y;
+  vec2 q = p.xz * R;
+  float r = length(q), u = r / R;
+  float th = atan(q.y, q.x) + f * f * 0.9 * u * u;     // twist the gathered top
+  float k = f * 2.85 / R;                               // curvature: closes to ~163°
+  float phi = r * k, a = 1.0 / k;
+  vec3 dir = vec3(cos(th), 0.0, sin(th));
+  n = normalize(-dir * sin(phi) + vec3(0.0, cos(phi), 0.0));
+  vec3 s = dir * a * sin(phi) + vec3(0.0, a * (1.0 - cos(phi)), 0.0);
+  float pleat = sin(th * 13.0) * smoothstep(0.35, 1.0, u) * f * 0.09 * R;
+  s += n * (p.y + pleat);
+  return vec3(s.x / R, s.y, s.z / R);
+}
 `;
 
 const PAINT_GLSL = /* glsl */ `

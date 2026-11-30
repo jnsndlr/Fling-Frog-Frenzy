@@ -3,34 +3,49 @@ import * as THREE from 'three';
 // ==============================================================================
 // Bass — first enemy. A pond monster big enough to swallow a frog AND its lily pad whole.
 //
-//   lurk    — cruises deep near the frog, a faint shadow.
-//   approach→ circle — the frog has sat on one pad too long: the bass swims to it and
-//             circles it once just under the surface, dorsal fin cutting the water (telegraph).
-//   ambush  — dives under the pad, then erupts nose-up through it and gulps pad + frog.
-//   (A frog that falls in open water gets ambushed at once, no telegraph.)
+//   lurk     — cruises deep near the frog, a faint shadow.
+//   stalk    — the frog has sat on one pad too long: the bass sprints in deep, out of sight,
+//              to a strike spot right under the pad.
+//   warn     — 0.5 s: the water boils around the pad and a heartbeat speeds up.
+//   ambush   — one continuous move, all keyed off a single timeline so nothing pops:
+//              glide under the pad → rise, jaw opening → mouth breaks the surface wide open
+//              → the pad wraps into a dumpling around the frog, inside the open mouth
+//              → jaw snaps shut on the pouch → hold a beat → ease back down.
+//   (A frog that falls in open water gets the same ambush at once, no lap.)
 //
-// Model: bass.glb (clips "Swim", "Gulp"; faces +Z, origin at belly; ~2.7 m long unscaled).
+// Model: bass.glb (clips "Swim", "Gulp"; faces +Z, origin at belly; 1.04 × 1.7 × 2.68 m unscaled).
+// Gulp clip jaw (measured): opens 0.38→0.50 s, wide until 0.75 s, shut by 0.88 s, rests to 1.375 s.
 // ==============================================================================
 
 export const BASS_TUNE = {
-  scale: 3.3,           // ~9 m long: frog (~1.2 m) and a pad (up to ~5.7 m) both fit down the gullet
+  scale: 4.0,           // ~10.7 m long: a whole pad (up to ~5.7 m) fits in the gape
   idleLimit: 5.0,       // seconds a frog may sit on one pad before it becomes a target
   lurkSpeed: 2.5,
-  lurkOrbit: 14,        // lurking circle radius around the frog
-  approachSpeed: 7,
-  circleSpeed: 7,       // one lap ≈ 2π(r+gap)/speed ≈ 4–5 s of warning
-  circleGap: 2.5,       // circle radius = pad radius + gap
-  chargeSpeed: 10,
+  lurkOrbit: 16,        // lurking circle radius around the frog
+  approachSpeed: 14,    // deep sprint to under the pad
+  warn: 0.5,            // bubbles + heartbeat before the strike
+  waterHuntRange: 25,   // m: only goes for a frog in open water if it's this close (no teleporting)
+  minStrikeDepth: 0.95, // × body height of water needed under a target (no clipping the bed)
+  bubbleLead: 0.3,      // bubbles/sound start this long before the bass reaches its strike spot
   turnRate: 2.6,        // rad/s
-  finDepth: 0.08,       // fraction of body height left above water while circling (fin shows)
-  rise: 0.55,           // s: dive-under → breach
-  hang: 0.9,            // s: mouth open above the surface
-  sink: 0.9,            // s: slide back under
-  pitchUp: 1.15,        // rad nose-up at the breach
-  mouthLocal: new THREE.Vector3(0, 0.95, 1.25), // mouth point in unscaled model space
+  pitchUp: 1.4,         // rad nose-up at the surface (near vertical: the gape opens to the sky)
+  mouthLocal: new THREE.Vector3(0, 0.79, 1.8), // just past the lips (jaw tips ≈ z 1.2, y 0.68–0.89), unscaled
+  // Ambush timeline (s). `peak` = mouth reaches the surface, wide open.
+  glide: 0.08,          // slip in under the pad (0.3 for a frog in open water)
+  rise: 0.11,           // under the pad → peak
+  wrap: 0.07,           // pad folds into a dumpling inside the open mouth (from peak - 0.1)
+  close: 0.05,          // jaw snaps shut, pouch goes down the hatch
+  linger: 0.1,          // head stays up, mouth shut
+  jawBoost: 1.8,        // exaggerate the Gulp clip's jaw swing (1 = as authored)
+  sink: 0.6,            // ease back under
 };
 const T = BASS_TUNE;
 const MODEL_H = 1.7;    // unscaled model height
+// Gulp clip key times.
+const CLIP_OPEN = 0.5, CLIP_HOLD_END = 0.72, CLIP_SHUT = 0.9;
+
+const smooth = k => { k = THREE.MathUtils.clamp(k, 0, 1); return k * k * (3 - 2 * k); };
+const lerp = THREE.MathUtils.lerp;
 
 export class Bass {
   constructor(gltf, pond) {
@@ -47,8 +62,15 @@ export class Bass {
     this.gulp = this.mixer.clipAction(clip('Gulp'));
     this.gulp.setLoop(THREE.LoopOnce, 1);
     this.gulp.clampWhenFinished = true;
+    this.gulpLen = clip('Gulp').duration;
 
-    this.pos = new THREE.Vector3(20, this._deepY(20, 20), 20);
+    // Jaw rig: lower jaw Bone_005 (tip Bone_004), upper jaw Bone_003 (tip Bone_002).
+    const bone = n => this.root.getObjectByName(n);
+    this.jaws = ['Bone_005', 'Bone_003'].map(n => ({ b: bone(n), rest: bone(n).quaternion.clone() }));
+    this.lipLo = bone('Bone_004');
+    this.lipHi = bone('Bone_002');
+
+    this.pos = new THREE.Vector3(25, this._deepY(25, 25), 25);
     this.yaw = 0;
     this.pitch = 0;
     this.state = 'lurk';
@@ -60,8 +82,11 @@ export class Bass {
     this.ripT = 0;
 
     // Hooks set by the game.
-    this.onBreach = null;   // (x, z) mouth breaks the surface: splash
-    this.onSwallow = null;  // (padIndex, x, z) mouth snaps shut on the pad (-1 = open water)
+    this.onBreach = null;  // (x, z)              mouth breaks the surface
+    this.onClose = null;   // (padIndex, x, z)    jaw shuts on the pouch (-1 = open water)
+    this.onWarn = null;       // (padIndex, x, z, seconds) strike incoming: bubbles + heartbeat
+    this.onWarnCancel = null; // frog got away during the warning
+    this.onDone = null;    // (padIndex)          back under; safe to regrow the pad
   }
 
   get height() { return MODEL_H * T.scale; }
@@ -69,131 +94,259 @@ export class Bass {
     const u = Math.hypot(x, z) / this.pond.radiusToward(x, z);
     return this.pond.floorAt(Math.min(1, u));
   }
-  _deepY(x, z) { return this._bedY(x, z) + 0.15; }
-  _finY() { return this.pond.waterLevel - this.height * (1 - T.finDepth); }
+  _deepY(x, z) { return Math.max(this._bedY(x, z) + 0.3, this.pond.waterLevel - this.height - 5); }
 
-  /**
-   * frog: { pos, inWater, padIndex, idleT }, pads: LilyPads
-   */
+  /** frog: { pos, inWater, padIndex, idleT }, pads: LilyPads */
   update(dt, frog, pads) {
+    this._pads = pads;
     this.mixer.update(dt);
+    if (this.state === 'ambush') this._boostJaw();
     this.t += dt;
-    const wl = this.pond.waterLevel;
 
     switch (this.state) {
       case 'lurk': {
-        if (frog.inWater) { this._startAmbush(-1, frog.pos.x, frog.pos.z, 0); break; }
-        if (frog.padIndex >= 0 && frog.idleT > T.idleLimit) {
+        this.pitch = lerp(this.pitch, 0, 1 - Math.exp(-3 * dt));
+        if (frog.inWater) { if (this._canHunt(frog.pos.x, frog.pos.z, true)) this._huntWater(frog); break; }
+        if (frog.padIndex >= 0 && frog.idleT > T.idleLimit && this._canHunt(frog.pos.x, frog.pos.z, false)) {
           const p = pads.pads[frog.padIndex];
           this.target = { pad: frog.padIndex, x: p.x, z: p.z, r: p.r };
-          this._go('approach');
+          this.warned = false;
+          this._go('stalk');
           break;
         }
         this.orbitT += dt * T.lurkSpeed / T.lurkOrbit;
         this._steer(frog.pos.x + Math.cos(this.orbitT) * T.lurkOrbit,
           frog.pos.z + Math.sin(this.orbitT) * T.lurkOrbit, T.lurkSpeed, dt);
-        this._depth(this._deepY(this.pos.x, this.pos.z), dt, 1.5);
+        this._depth(this._deepY(this.pos.x, this.pos.z), dt, 1.0);
         this.swim.timeScale = 0.8;
         break;
       }
-      case 'approach': {
-        if (this._lostTarget(frog)) break;
-        const R = this.target.r + T.circleGap;
-        const dx = this.pos.x - this.target.x, dz = this.pos.z - this.target.z;
-        const ang = Math.atan2(dz, dx);
-        // Aim at a point a little ahead on the circle so it merges smoothly into the lap.
-        this._steer(this.target.x + Math.cos(ang + 0.5) * R, this.target.z + Math.sin(ang + 0.5) * R, T.approachSpeed, dt);
-        this._depth(this._finY(), dt, 1.2);
+      case 'stalk': {
+        // Sneak in deep (out of sight) to a spot right under the pad, already lined up to strike.
+        if (this._lostTarget(frog)) { if (this.warned) this.onWarnCancel?.(); break; }
+        const a = this._prep();
+        const dx = a.x - this.pos.x, dy = a.y - this.pos.y, dz = a.z - this.pos.z;
+        const d = Math.hypot(dx, dy, dz), step = Math.min(d, T.approachSpeed * dt);
+        if (d > 1e-3) { this.pos.x += dx / d * step; this.pos.y += dy / d * step; this.pos.z += dz / d * step; }
+        if (Math.hypot(dx, dz) > 0.5) this.yaw += Math.atan2(Math.sin(Math.atan2(dx, dz) - this.yaw), Math.cos(Math.atan2(dx, dz) - this.yaw)) * (1 - Math.exp(-4 * dt));
         this.swim.timeScale = 1.6;
-        if (Math.abs(Math.hypot(dx, dz) - R) < 1.5) {
-          this.circleAngle = ang;
-          this.circleSwept = 0;
-          this._go('circle');
+        // Start the boil a beat early, so it's already going as the bass settles in.
+        if (!this.warned && d < 1.5 + T.approachSpeed * T.bubbleLead) {
+          this.warned = true;
+          this.onWarn?.(this.target.pad, this.target.x, this.target.z, T.warn + (d - 1.5) / T.approachSpeed);
+        }
+        if (d < 1.5) {
+          // Open-water frog: no warning, just strike.
+          if (this.target.pad < 0) this._startAmbush(-1, this.target.x, this.target.z, T.glide);
+          else this._go('warn');
         }
         break;
       }
-      case 'circle': {
-        if (this._lostTarget(frog)) break;
-        const R = this.target.r + T.circleGap;
-        const dA = T.circleSpeed / R * dt;
-        this.circleAngle += dA;
-        this.circleSwept += dA;
-        const nx = this.target.x + Math.cos(this.circleAngle) * R;
-        const nz = this.target.z + Math.sin(this.circleAngle) * R;
-        this.yaw = Math.atan2(nx - this.pos.x, nz - this.pos.z);
-        this.pos.x = nx; this.pos.z = nz;
-        this._depth(this._finY(), dt, 3);
-        this.swim.timeScale = 1.8;
-        this.ripT -= dt;
-        if (this.ripT <= 0) { this.ripT = 0.12; this.pond.addRipple(nx, nz, 0.05); }
-        if (this.circleSwept >= Math.PI * 2) this._startAmbush(this.target.pad, this.target.x, this.target.z, 0.5);
+      case 'warn': {
+        // 0.5 s of bubbles + heartbeat (driven by the game) while it coils under the pad.
+        if (this._lostTarget(frog)) { this.onWarnCancel?.(); break; }
+        const k = smooth(this.t / T.warn);
+        const a = this._prep();
+        this.pos.lerp(a, 1 - Math.exp(-8 * dt));
+        this.pitch = lerp(this.pitch, a.pitch, k);
+        this.yaw += Math.atan2(Math.sin(a.yaw - this.yaw), Math.cos(a.yaw - this.yaw)) * (1 - Math.exp(-10 * dt));
+        this.swim.timeScale = 1 + 2 * k;
+        if (this.t >= T.warn) this._startAmbush(this.target.pad, this.target.x, this.target.z, T.glide);
         break;
       }
-      case 'ambush': this._ambush(dt, wl); break;
+      case 'ambush': this._ambush(pads); break;
     }
     this._apply();
   }
 
+  /** Is (x, z) fair game? Deep enough to rise from, and (for open water) close enough to reach believably. */
+  _canHunt(x, z, water) {
+    if (this._bedY(x, z) > this.pond.waterLevel - this.height * T.minStrikeDepth) return false;
+    return !water || Math.hypot(x - this.pos.x, z - this.pos.z) <= T.waterHuntRange;
+  }
+  _huntWater(frog) {
+    this.target = { pad: -1, x: frog.pos.x, z: frog.pos.z, r: 0 };
+    this.warned = true; // no bubbles/sound for an open-water strike
+    this._go('stalk');
+  }
+
+  /** Strike-ready pose under the target pad: deep, nose tipped up, jaw facing the camera. */
+  _prep() {
+    const { x, z } = this.target, wl = this.pond.waterLevel;
+    const yaw = this.viewer ? Math.atan2(this.viewer.position.x - x, this.viewer.position.z - z) : this.yaw;
+    const pitch = T.pitchUp * 0.75, saved = this.yaw;
+    this.yaw = yaw;
+    const p = this._bodyFor(x, this._strikeY(), z, pitch, _prep);
+    this.yaw = saved;
+    p.yaw = yaw; p.pitch = pitch;
+    return p;
+  }
+  _strikeY() { return this.pond.waterLevel - this.height * 0.55; }
+
   /** Frog hopped away mid-telegraph: give up and go back to lurking. */
   _lostTarget(frog) {
-    if (frog.inWater) { this._startAmbush(-1, frog.pos.x, frog.pos.z, 0); return true; }
+    if (this.target.pad < 0) {
+      // Hunting a frog in open water: lost once it's out (respawned).
+      if (frog.inWater) { this.target.x = frog.pos.x; this.target.z = frog.pos.z; return false; }
+      this._go('lurk');
+      return true;
+    }
+    if (frog.inWater) {
+      // Pad target fell in: switch to hunting it in the water if it's close and deep enough.
+      if (this._canHunt(frog.pos.x, frog.pos.z, true)) this._huntWater(frog); else this._go('lurk');
+      return true;
+    }
     if (frog.padIndex === this.target.pad) return false;
     this._go('lurk');
     return true;
   }
 
-  _startAmbush(pad, x, z, dive) {
+  _startAmbush(pad, x, z, glide) {
     this.target = { pad, x, z, r: 0 };
-    this.ambushFrom = this.pos.clone();
-    this.ambushDive = dive; // extra seconds to slip under the pad first
-    this.swallowed = false;
-    this.breached = false;
+    const wl = this.pond.waterLevel;
+    this.amb = {
+      glide,
+      fromPos: this.pos.clone(),
+      fromPitch: this.pitch,
+      startMouthY: this._strikeY(),
+      startPitch: T.pitchUp * 0.75,
+      peakY: wl + 1.6,               // jaws carry the pad up clear of the water
+      fromYaw: this.yaw,
+      // Face the open jaw toward the camera so the head never hides the pouch.
+      toYaw: this.viewer ? Math.atan2(this.viewer.position.x - x, this.viewer.position.z - z) : this.yaw,
+      breached: false, closed: false,
+    };
+    // Timeline marks (relative to ambush start).
+    const a = this.amb;
+    a.peak = glide + T.rise;
+    a.wrapStart = a.peak - 0.07; // fold is already under way as the lips reach the pad
+    a.closeStart = a.wrapStart + T.wrap;
+    a.closeEnd = a.closeStart + T.close;
+    a.sinkStart = a.closeEnd + T.linger;
+    a.end = a.sinkStart + T.sink;
+    // Jaw opens on the way up so it's wide before the surface.
+    // Jaw is already gaping before the lips reach the pad.
+    a.clipStart = Math.max(0, a.glide - 0.06);
+    if (pad >= 0) {
+      // Pad stays solid (the frog keeps standing on it) until the jaw shuts.
+      this._pads?.markSwallowing(pad);
+    }
     this._go('ambush');
   }
 
-  _ambush(dt, wl) {
-    const t = this.t, dive = this.ambushDive, tr = dive + T.rise, th = tr + T.hang, ts = th + T.sink;
-    const mouth = new THREE.Vector3();
-    let pitch;
-    if (t < dive) {
-      // Slip down and in under the pad.
-      const k = t / dive;
-      mouth.set(THREE.MathUtils.lerp(this.ambushFrom.x, this.target.x, k), 0, THREE.MathUtils.lerp(this.ambushFrom.z, this.target.z, k));
-      mouth.y = wl - this.height * 0.9;
-      pitch = -0.2 * k;
-    } else if (t < tr) {
-      // Explode upward, nose to the sky.
-      const k = (t - dive) / T.rise, e = 1 - Math.pow(1 - k, 3);
-      mouth.set(this.target.x, THREE.MathUtils.lerp(wl - this.height * 0.9, wl + this.height * 0.3, e), this.target.z);
-      pitch = THREE.MathUtils.lerp(-0.2, T.pitchUp, e);
-      if (!this.breached && mouth.y > wl - 0.3) { this.breached = true; this.onBreach?.(this.target.x, this.target.z); }
-      if (k > 0.35 && !this.gulpStarted) {
-        this.gulpStarted = true;
-        this.swim.fadeOut(0.1);
-        this.gulp.reset().fadeIn(0.08).play();
-      }
-    } else if (t < th) {
-      mouth.set(this.target.x, wl + this.height * 0.3, this.target.z);
-      pitch = T.pitchUp;
-      if (!this.swallowed) { this.swallowed = true; this.onSwallow?.(this.target.pad, this.target.x, this.target.z); }
-    } else if (t < ts) {
-      const k = (t - th) / T.sink, e = k * k;
-      mouth.set(this.target.x, THREE.MathUtils.lerp(wl + this.height * 0.3, wl - this.height * 1.2, e), this.target.z);
-      pitch = THREE.MathUtils.lerp(T.pitchUp, -0.3, e);
-    } else {
-      this.gulpStarted = false;
-      this.gulp.fadeOut(0.3);
-      this.swim.reset().fadeIn(0.3).play();
-      this.pitch = 0;
-      this.pos.y = Math.max(this.pos.y, this._deepY(this.pos.x, this.pos.z));
-      this._go('lurk');
-      return;
+  /** Gulp clip time for ambush time t: open on the rise, hold wide through the wrap, snap shut. */
+  _clipTime(t) {
+    const a = this.amb;
+    if (t < a.clipStart) return 0;
+    if (t < a.wrapStart) return lerp(0, CLIP_OPEN, (t - a.clipStart) / (a.wrapStart - a.clipStart));
+    if (t < a.closeStart) return lerp(CLIP_OPEN, CLIP_HOLD_END, (t - a.wrapStart) / (a.closeStart - a.wrapStart));
+    if (t < a.closeEnd) return lerp(CLIP_HOLD_END, CLIP_SHUT, (t - a.closeStart) / T.close);
+    return Math.min(this.gulpLen, lerp(CLIP_SHUT, this.gulpLen, (t - a.closeEnd) / (a.end - a.closeEnd)));
+  }
+
+  _bodyFor(mx, my, mz, pitch, out) {
+    const off = T.mouthLocal.clone().multiplyScalar(T.scale).applyEuler(new THREE.Euler(-pitch, this.yaw, 0, 'YXZ'));
+    return out.set(mx - off.x, my - off.y, mz - off.z);
+  }
+
+  _ambush(padsObj) {
+    const a = this.amb, t = this.t, wl = this.pond.waterLevel;
+    const { x, z, pad } = this.target;
+    const P = pad >= 0 && padsObj ? padsObj.pads[pad] : null;
+
+    // Blend from swim into the (hand-timed) gulp clip.
+    if (t >= a.clipStart && !a.clipOn) {
+      a.clipOn = true;
+      this.gulp.reset().play();
+      this.gulp.paused = true;
+      this.gulp.fadeIn(0.05);
+      this.swim.fadeOut(0.08);
     }
-    this.pitch = pitch;
-    // Place the body so its mouth sits at `mouth`.
-    const off = T.mouthLocal.clone().multiplyScalar(T.scale)
-      .applyEuler(new THREE.Euler(-this.pitch, this.yaw, 0, 'YXZ'));
-    this.pos.copy(mouth).sub(off);
+    if (a.clipOn) this.gulp.time = this._clipTime(t);
+
+    if (t < a.glide) {
+      // Glide body-first from wherever it was into the pre-rise pose — no snap.
+      const k = smooth(t / a.glide);
+      const end = this._bodyFor(x, a.startMouthY, z, a.startPitch, _v);
+      this.pos.lerpVectors(a.fromPos, end, k);
+      this.pitch = lerp(a.fromPitch, a.startPitch, k);
+      this.yaw = a.fromYaw + Math.atan2(Math.sin(a.toYaw - a.fromYaw), Math.cos(a.toYaw - a.fromYaw)) * k;
+      this.swim.timeScale = 1.8;
+    } else {
+      let my, pitch;
+      if (t < a.peak) {
+        const k = (t - a.glide) / T.rise, e = 1 - Math.pow(1 - k, 1.6);
+        my = lerp(a.startMouthY, a.peakY, e);
+        pitch = lerp(a.startPitch, T.pitchUp, e);
+      } else if (t < a.sinkStart) {
+        // Up at the surface: a little bob as the jaw shuts.
+        const c = smooth((t - a.closeStart) / T.close);
+        my = a.peakY + Math.sin(c * Math.PI) * 0.15;
+        pitch = T.pitchUp;
+      } else {
+        const k = smooth((t - a.sinkStart) / T.sink);
+        my = lerp(a.peakY, wl - this.height * 0.9, k);
+        pitch = lerp(T.pitchUp, 0, k);
+      }
+      this.pitch = pitch;
+      a.my = my;
+      this._bodyFor(x, my, z, pitch, this.pos);
+      if (!a.breached && my > wl - 0.4) { a.breached = true; this.onBreach?.(x, z); }
+    }
+
+    // Drive the pad: wrap inside the open mouth, then vanish down the throat as the jaw shuts.
+    if (P) {
+      // Fold is keyed to the mouth's height, not a timer: the pad is already a closed
+      // dumpling by the time the jaws are 0.6 m under, so they never poke through it.
+      P.fold = a.my === undefined ? 0 : smooth((a.my - (wl - 3.0)) / 2.4);
+      const c = smooth((t - a.closeStart) / (T.close * 1.2));
+      P.shrink = 1 - c;
+      // Rides up on the lips, then drops down the throat.
+      P.lift = Math.max(0, (a.my ?? -1e9) - wl) - c * 1.4;
+    }
+    // Snap the real gape (midpoint between the lip bones) onto the dumpling, so the pouch
+    // always sits right between the jaws whatever the clip / pitch / scale does.
+    {
+      let gy;
+      if (P) {
+        const pouchR = (P.r / 2.85) * P.fold * P.shrink;   // closed-pouch radius (matches padFold)
+        // Track the carried height (not the down-the-throat drop, or the head would dive with it).
+        // Below the surface the gape just follows the rise (no early tug up to the pad);
+        // above it, the gape grips the pouch's lower half.
+        const my = a.my ?? a.startMouthY;
+        gy = my < wl ? my : wl + 0.03 + (my - wl) + pouchR * 0.45;
+      } else gy = a.my ?? a.startMouthY;
+      const w = t < a.glide ? smooth(t / a.glide) : 1;    // ease the correction in during the glide
+      this._apply();
+      this.root.updateMatrixWorld(true);
+      const lo = this.lipLo.getWorldPosition(_v), hi = this.lipHi.getWorldPosition(_v2);
+      const mid = lo.add(hi).multiplyScalar(0.5);
+      this.pos.x += (x - mid.x) * w;
+      this.pos.y += (gy - mid.y) * w;
+      this.pos.z += (z - mid.z) * w;
+    }
+    if (!a.closed && t >= a.closeStart + T.close * 0.4) { a.closed = true; this.onClose?.(pad, x, z); }
+
+    if (t >= a.end) {
+      this.gulp.fadeOut(0.4);
+      this.swim.reset().fadeIn(0.4).play();
+      this.onDone?.(pad);
+      this._go('lurk');
+    }
+  }
+
+  /** Scale each jaw bone's swing away from its rest pose by jawBoost (wider gape). */
+  _boostJaw() {
+    for (const j of this.jaws) {
+      _q.copy(j.rest).invert().multiply(j.b.quaternion);       // delta from rest
+      if (_q.w < 0) { _q.x *= -1; _q.y *= -1; _q.z *= -1; _q.w *= -1; }
+      const ang = 2 * Math.acos(Math.min(1, _q.w));
+      if (ang < 1e-4) continue;
+      const sn = Math.sin(ang / 2);
+      _ax.set(_q.x / sn, _q.y / sn, _q.z / sn);
+      _q.setFromAxisAngle(_ax, ang * T.jawBoost);
+      j.b.quaternion.copy(j.rest).multiply(_q);
+    }
   }
 
   _go(state) { this.state = state; this.t = 0; }
@@ -219,3 +372,7 @@ export class Bass {
     this.root.rotation.set(-this.pitch, this.yaw, 0);
   }
 }
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _ax = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _prep = new THREE.Vector3();
