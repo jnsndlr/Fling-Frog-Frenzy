@@ -6,6 +6,7 @@ import { Pond } from './Pond.js?v=14';
 import { LilyPads } from './LilyPads.js?v=12';
 import { Splash } from './Splash.js?v=1';
 import { Bass } from './Bass.js?v=17';
+import { Hawk } from './Hawk.js?v=12';
 import { Bubbles } from './Bubbles.js?v=2';
 import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
 
@@ -360,6 +361,29 @@ loader.loadAsync('./bass.glb?v=1').then(gltf => {
   };
   window.__bass = bass; window.__pads = lilyPads; // debug handles
 }).catch(err => console.error('Failed to load bass.glb', err));
+let hawk = null;
+loader.loadAsync('./hawk.glb?v=1').then(gltf => {
+  hawk = new Hawk(gltf, pond);
+  hawk.light = keyLight;
+  scene.add(hawk.root, hawk.shadow, hawk.skyShadow, ...hawk.ghosts);
+  hawk.onStrike = (x, z) => {
+    splash.emit(x, z, 2.5);
+    pond.addRipple(x, z, 0.2);
+    camShake = 0.25;
+  };
+  hawk.onGrab = () => {
+    // Snatched: the frog rides in the talons until the hawk is off-screen.
+    frogState.eaten = true;
+    frogState.carried = true;
+    frogState.grabSpot = frogState.pos.clone(); // camera stays here and watches the hawk leave
+    frogState.respawnT = Infinity;
+    frogState.vel.set(0, 0, 0);
+  };
+  hawk.onDone = (caught) => {
+    if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
+  };
+  window.__hawk = hawk;
+}).catch(err => console.error('Failed to load hawk.glb', err));
 loader.load(
   './frog.glb?v=9',
   (gltf) => {
@@ -835,6 +859,17 @@ function animate() {
       padIndex: frogState.eaten ? -1 : frogState.padIndex,
       idleT: frogState.idleT,
     }, lilyPads);
+    hawk?.update(dt, {
+      pos: frogState.pos,
+      padIndex: frogState.padIndex,
+      grounded: !frogState.isAirborne && !frogState.inWater,
+      available: !frogState.eaten && !frogState.inWater,
+    }, lilyPads, bass ? bass.state !== 'lurk' : false);
+    if (frogState.carried && hawk) {
+      hawk.talons(frogState.pos);
+      frogState.pos.y -= 0.3;
+      frogState.prevPos.copy(frogState.pos);
+    }
 
     // 4. Squash & stretch recovery when not pulling
     if (!frogState.isPulling) {
@@ -901,7 +936,9 @@ function animate() {
     });
 
     // Camera frames midpoint between frog and tongue anchor while pulling back!
-    const lookTarget = frogState.isPulling
+    const lookTarget = frogState.carried && frogState.grabSpot
+      ? new THREE.Vector3(frogState.grabSpot.x, frogState.grabSpot.y + 0.42, frogState.grabSpot.z)
+      : frogState.isPulling
       ? frogState.pos.clone().lerp(frogState.tongueAnchor, 0.35).add(new THREE.Vector3(0, 0.35, 0))
       : new THREE.Vector3(frogState.pos.x, frogState.pos.y + 0.42, frogState.pos.z);
 
@@ -927,7 +964,7 @@ function animate() {
 
     // Follow-behind: softly swing the camera's yaw to sit behind the frog's facing.
     // Paused while pulling back (frog faces the anchor) and while the player orbits.
-    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting) {
+    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting && !frogState.carried) {
       _followOffset.copy(camera.position).sub(controls.target);
       const curAz = Math.atan2(_followOffset.x, _followOffset.z);
       const goalAz = frogState.yaw + Math.PI; // behind the frog; frog forward is (sin yaw, cos yaw), and it launches the way it faces
@@ -954,6 +991,7 @@ function animate() {
     camera.position.z += (Math.random() - 0.5) * camShake;
     camShake *= Math.exp(-9 * rawDt);
   }
+  hawk?.renderShadow(renderer);
   renderer.render(scene, camera);
   if (shook) camera.position.copy(shook);
 }
@@ -1044,6 +1082,7 @@ function respawnFrog() {
   const spawn = lilyPads.pads[0];
   frogState.inWater = false;
   frogState.eaten = false;
+  frogState.carried = false;
   if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;
   frogState.pos.set(spawn.x, 4, spawn.z);
