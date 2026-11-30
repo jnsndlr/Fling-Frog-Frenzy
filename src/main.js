@@ -337,7 +337,6 @@ const CAPTURE = {
   pull: 30.0,       // extra yank along the tongue toward the pad (m/s²): snappier, shorter fall
   maxReelSpeed: 24, // cap on reeled horizontal speed (m/s)
   flyoverRadii: 1.0, // within this many pad radii of a pad's rim (any side, while descending) grabs it at ANY speed
-  homeMaxLaunch: 2.0, // rescue-grabbing the pad you launched from needs a launch slower than this (m/s horizontal)
 };
 const frogState = {
   pos: new THREE.Vector3(0, 0, 0),
@@ -1107,6 +1106,8 @@ function updatePadCapture(dt) {
     if (fs.vel.y >= CAPTURE.apexVy) return;
     // Lock on: an arc already headed for a pad always tongues that pad's center.
     let best = predictLanding(fs.pos, fs.vel).padIndex;
+    // A real fling must never be reeled back to the pad it left (big pads catch short arcs).
+    if (best === fs.launchPad) best = -1;
     // Rescue grab: arc misses, but a slow frog can still tongue a nearby pad.
     // Flyover grab: skimming close over a pad grabs it even when flying fast.
     if (best < 0) {
@@ -1115,8 +1116,8 @@ function updatePadCapture(dt) {
       for (let i = 0; i < lilyPads.pads.length; i++) {
         const p = lilyPads.pads[i];
         if (p.underTimer > 0) continue;
-        // Don't snap back to the launch pad unless the hop was a near-zero-power flop.
-        if (i === fs.launchPad && fs.launchHSpeed > CAPTURE.homeMaxLaunch) continue;
+        // Never snap back to the launch pad: any fling should leave it.
+        if (i === fs.launchPad) continue;
         const h = fs.pos.y - lilyPads.surfaceY(i);
         if (h < 0 || h > CAPTURE.maxHeight) continue;
         const gap = Math.hypot(fs.pos.x - p.x, fs.pos.z - p.z) - p.r;
