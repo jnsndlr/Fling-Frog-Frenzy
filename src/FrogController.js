@@ -200,6 +200,21 @@ class SpringLimbChain {
           const maxPush = this.segLens[i] * 0.35;
           if (_v6.lengthSq() > maxPush * maxPush) _v6.setLength(maxPush);
         }
+        if (this.isArm && isAirborne) {
+          // Arms trail a bit harder and flail loosely in flight: wobble across out/up/fwd
+          // with lag down the chain so it reads as floppy, not a windmill.
+          _v6.multiplyScalar(1.35);
+          const t = performance.now() * 0.001;
+          const ph = t * 13.0 + (this.sideSign > 0 ? 0 : 2.1) - i * 0.8;
+          const amp = this.segLens[i] * (0.55 + 0.25 * i)
+            * ragdollBlend * (1 - armFlail) * (1 - armReach);
+          _v8.set(0, 0, 0)
+            .addScaledVector(upDir, Math.sin(ph) * amp)
+            // Biased outward so the arms flare away from the body and read clearly.
+            .addScaledVector(outwardDir, (0.7 + Math.sin(ph * 1.7 + 0.9) * 0.6) * amp)
+            .addScaledVector(fwdDir, Math.cos(ph * 0.8) * amp * 0.4);
+          curr.addScaledVector(_v8, Math.min(1, safeDt * 10));
+        }
         curr.add(_v6);
         curr.y -= gravity * 0.22 * w * safeDt;
         curr.addScaledVector(outwardDir, outwardBias * ragdollBlend * (1 - armFlail) * safeDt);
@@ -350,6 +365,7 @@ export class FrogController {
       Up_R: this.bones.Eyelid_Up_R.quaternion.clone(),
       Low_R: this.bones.Eyelid_Low_R.quaternion.clone(),
     };
+    this._initGooglyEyes();
 
     // Tongue rest data in Jaw local space
     this.tongueBones = [];
@@ -497,7 +513,7 @@ export class FrogController {
     const speedTarget = Math.max(0.1, state.armFlailSpeed ?? 1.0);
     this.armFlailSpeed = THREE.MathUtils.lerp(this.armFlailSpeed, speedTarget, 1.0 - Math.exp(-10.0 * safeDt));
     if (this.armFlail > 0.002) {
-      this.flailPhase += safeDt * THREE.MathUtils.lerp(16.0, 24.0, this.armFlail) * this.armFlailSpeed;
+      this.flailPhase += safeDt * THREE.MathUtils.lerp(8.0, 12.0, this.armFlail) * this.armFlailSpeed;
     }
 
     const targetBlend = state.ragdollOverride !== undefined
@@ -558,6 +574,7 @@ export class FrogController {
     this.root.updateMatrixWorld(true);
     this._updateTongueAndJaw(safeDt, isAirborne, velocity);
     this._updateBlink(safeDt);
+    this._updateGooglyEyes(safeDt);
 
     this.root.updateMatrixWorld(true);
     for (const limb of this.limbs) {
@@ -739,5 +756,135 @@ export class FrogController {
     this.bones.Eyelid_Low_L.quaternion.copy(this.lidRest.Low_L).multiply(_q1.setFromAxisAngle(axisX, lidAngle));
     this.bones.Eyelid_Up_R.quaternion.copy(this.lidRest.Up_R).multiply(_q1.setFromAxisAngle(axisX, -lidAngle));
     this.bones.Eyelid_Low_R.quaternion.copy(this.lidRest.Low_R).multiply(_q1.setFromAxisAngle(axisX, lidAngle));
+  }
+
+  // ---- Slingshot "googly eye" bulge -------------------------------------------------
+  _initGooglyEyes() {
+    this.eyeCharge = 0;
+    this.pullStrength = 0;
+    this.dartTimer = 0;
+    this.dartSide = 1;
+    this.eyeChargeVel = 0;
+    this.googly = [];
+    this.root.updateMatrixWorld(true);
+    const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
+    const sideBones = { L: ['Eye_L', 'Eyelid_Up_L', 'Eyelid_Low_L'], R: ['Eye_R', 'Eyelid_Up_R', 'Eyelid_Low_R'] };
+    for (const side of ['L', 'R']) {
+      const eyeBone = this.bones[`Eye_${side}`];
+      if (!eyeBone) continue;
+      let radius = 0.07;
+      const mesh = this.root.getObjectByName(`Frog_Eye_${side}`);
+      if (mesh?.geometry) {
+        mesh.geometry.computeBoundingSphere();
+        radius = mesh.geometry.boundingSphere.radius;
+      }
+      // Frog-forward (+Z in model space) expressed in the eye bone's local frame.
+      const boneQ = eyeBone.getWorldQuaternion(new THREE.Quaternion());
+      const fwdLocal = new THREE.Vector3(0, 0, 1).applyQuaternion(rootQ).applyQuaternion(boneQ.invert()).normalize();
+
+      const group = new THREE.Group();
+      // Front cap only (faces +Z, rotated to frog-forward) so the back of the eye never pokes out.
+      // Same size as the real eyeball so the (scaled) lids sit over it exactly as at rest.
+      const scleraGeo = new THREE.SphereGeometry(radius * 0.995, 32, 24);
+      const sclera = new THREE.Mesh(
+        scleraGeo,
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, transparent: true, opacity: 0 })
+      );
+      const pupil = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.5, 20, 12),
+        new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.15, transparent: true, opacity: 0 })
+      );
+      pupil.scale.set(1, 1, 0.35);
+      group.add(sclera, pupil);
+      group.visible = false;
+      eyeBone.add(group);
+
+      this.googly.push({
+        bones: sideBones[side].map((n) => this.bones[n]).filter(Boolean),
+        restScales: sideBones[side].map((n) => this.bones[n]?.scale.clone()).filter(Boolean),
+        eyeBone, group, sclera, pupil, radius, fwdLocal,
+        offset: new THREE.Vector3(), offsetVel: new THREE.Vector3(),
+        prevPos: null, prevVel: new THREE.Vector3(),
+      });
+    }
+  }
+
+  /** 0..1 slingshot tension; drives how far the eyes bulge. */
+  setPullStrength(t) {
+    this.pullStrength = THREE.MathUtils.clamp(t, 0, 1);
+  }
+
+  _updateGooglyEyes(dt) {
+    if (!this.googly?.length) return;
+    // Springy charge so the bulge overshoots/pops when grabbed and released.
+    const target = this.tonguePin.active ? Math.max(0.15, this.pullStrength) : 0;
+    if (!this.tonguePin.active) this.pullStrength = 0;
+    this.eyeChargeVel += ((target - this.eyeCharge) * 260 - this.eyeChargeVel * 18) * dt;
+    this.eyeCharge = Math.max(0, this.eyeCharge + this.eyeChargeVel * dt);
+    const c = this.eyeCharge;
+    const show = Math.min(1, c * 4.0);
+    // Near max pull: pupils nervously glance side to side.
+    const frantic = THREE.MathUtils.smoothstep(this.pullStrength, 0.75, 0.95) * (this.tonguePin.active ? 1 : 0);
+    this.dartTimer -= dt;
+    if (frantic > 0 && this.dartTimer <= 0) {
+      this.dartSide = -this.dartSide;
+      this.dartTimer = 0.35 + Math.random() * 0.3;
+    }
+
+    for (const g of this.googly) {
+      const s = 1 + 0.75 * c;
+      g.bones.forEach((b, i) => b.scale.copy(g.restScales[i]).multiplyScalar(s));
+      g.group.visible = show > 0.02;
+      g.sclera.material.opacity = show;
+      g.pupil.material.opacity = show;
+
+      g.eyeBone.updateWorldMatrix(true, false);
+      const center = g.eyeBone.getWorldPosition(_v1);
+      const eyeQ = g.eyeBone.getWorldQuaternion(_q2);
+      const fwd = _v2.copy(g.fwdLocal).applyQuaternion(eyeQ);
+      const R = g.radius * s;
+
+      // Eye's world acceleration -> pseudo-force on the loose pupil (inertia), plus gravity.
+      if (!g.prevPos) g.prevPos = center.clone();
+      const vel = _v3.subVectors(center, g.prevPos).divideScalar(Math.max(dt, 1e-4));
+      const acc = _v4.subVectors(vel, g.prevVel).divideScalar(Math.max(dt, 1e-4));
+      if (acc.length() > 400) acc.setLength(400);
+      g.prevPos.copy(center);
+      g.prevVel.copy(vel);
+
+      const force = _v5.set(0, -9.8 * 2.0, 0).sub(acc.multiplyScalar(0.6));
+      force.addScaledVector(fwd, -force.dot(fwd)); // keep in eye-face tangent plane
+      // Unit-less offset (1 = rim of the eye face)
+      g.offsetVel.addScaledVector(force, dt / Math.max(R, 1e-3) * 0.12);
+      g.offsetVel.addScaledVector(g.offset, -14 * dt); // faint centering
+      g.offsetVel.multiplyScalar(Math.exp(-2.5 * dt));
+      g.offset.addScaledVector(g.offsetVel, dt);
+      g.offset.addScaledVector(fwd, -g.offset.dot(fwd));
+      if (frantic > 0) {
+        // Snap toward a left/right target (frog-side axis), with a slight downward glare.
+        const side = _v6.set(1, 0, 0).applyQuaternion(this.root.getWorldQuaternion(_q1)).multiplyScalar(this.dartSide * 0.5);
+        side.y += 0.12; // glance up-and-around, nervous rather than glaring
+        side.addScaledVector(fwd, -side.dot(fwd));
+        const k = 1 - Math.exp(-9 * dt * frantic);
+        g.offset.lerp(side, k);
+        g.offsetVel.multiplyScalar(1 - k);
+      }
+      const maxO = 0.62;
+      const len = g.offset.length();
+      if (len > maxO) {
+        const n = _v6.copy(g.offset).divideScalar(len);
+        g.offset.copy(n).multiplyScalar(maxO);
+        const vn = g.offsetVel.dot(n);
+        if (vn > 0) g.offsetVel.addScaledVector(n, -1.6 * vn); // bouncy rattle off the rim
+      }
+
+      // Pupil rides the sclera surface.
+      const dir = _v7.copy(fwd).add(g.offset).normalize();
+      const worldPos = _v8.copy(center).addScaledVector(dir, R * 0.93);
+      g.group.updateWorldMatrix(true, false);
+      g.pupil.position.copy(g.group.worldToLocal(worldPos.clone()));
+      const localDir = _v9.copy(dir).applyQuaternion(g.group.getWorldQuaternion(new THREE.Quaternion()).invert());
+      g.pupil.quaternion.setFromUnitVectors(_AXIS_Z, localDir.normalize());
+    }
   }
 }

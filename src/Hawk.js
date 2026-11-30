@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
+import { HawkPath, PATH_TUNE } from './HawkPath.js?v=1';
 
 // ==============================================================================
 // Hawk — second enemy. The bass comes up from below; the hawk drops in from above.
@@ -134,6 +135,9 @@ export class Hawk {
     this.shadow.renderOrder = 5;
     this.shadow.visible = false;
 
+    // Strafe band projected on the water along the swoop line (ported from Fling-Frog).
+    this.path = new HawkPath();
+
     // Hooks set by the game.
     this.onWarn = null;     // (padIndex, seconds) shadow is down: dive incoming
     this.onCancel = null;   // attack called off (frog eaten by the bass etc.)
@@ -182,7 +186,10 @@ export class Hawk {
           this.entry = new THREE.Vector3(x - this.entryDir.x * T.approachDist,
             pads.surfaceY(pad) + T.approachHeight, z - this.entryDir.z * T.approachDist);
           this.markFrom = this.pos.clone();
+          this.pathW = r + T.grabR;
+          this.path.place(x, z, this.entryDir.x, this.entryDir.z, this.pathW, this.pond.waterLevel + 0.2);
         }
+        this.path.update(dt, { lining: true, k, time: this.t });
         const e = smooth(k);
         _v.lerpVectors(this.markFrom, this.entry, e);
         _v.y = lerp(this.markFrom.y, this.entry.y, smooth(k * 1.3));
@@ -212,6 +219,7 @@ export class Hawk {
         const EPS = 0.06, nrm = Math.sqrt(1 + EPS * EPS) - EPS;
         const f = (Math.sqrt(u * u + EPS * EPS) - EPS) / nrm, df = u / Math.sqrt(u * u + EPS * EPS) / nrm;
         _v.set(x + S.dir.x * S.L * u, S.ty + S.H * f, z + S.dir.z * S.L * u);
+        this.path.update(dt, { lining: false, along: PATH_TUNE.runUp * this.pathW + S.L * u, time: this.t });
         this._feetAt(_v);
         // Body follows the path tangent: nose down coming in, nose up going out.
         this.yaw = this._turn(this.yaw, Math.atan2(S.dir.x, S.dir.z), dt, 8);
@@ -229,9 +237,21 @@ export class Hawk {
         if (prevS < 0.5 && S.s >= 0.5) {
           this.shadow.visible = false;
           this.onStrike?.(x, z);
-          const hd = Math.hypot(frog.pos.x - x, frog.pos.z - z);
-          this.carrying = frog.available && hd < r + T.grabR && frog.pos.y < S.ty + T.grabH;
-          if (this.carrying) this.onGrab?.();
+        }
+        // Anywhere in the red band counts: the frog is taken the moment the talons sweep
+        // past its spot along the line, if it's inside the band's width and low enough.
+        if (!this.carrying && frog.available) {
+          const fx = frog.pos.x - x, fz = frog.pos.z - z;
+          const along = fx * S.dir.x + fz * S.dir.z;            // m past the pad, along the dive
+          const side = Math.abs(fx * S.dir.z - fz * S.dir.x);    // m off the centre line
+          const w = this.pathW;
+          const prevAlong = S.L * (2 * prevS - 1), curAlong = S.L * u;
+          if (along > prevAlong && along <= curAlong && side < w
+              && along > -PATH_TUNE.runUp * w && along < PATH_TUNE.overshoot * w
+              && frog.pos.y < S.ty + T.grabH) {
+            this.carrying = true;
+            this.onGrab?.();
+          }
         }
         if (S.s >= 1) {
           // Exit velocity = path tangent at u=1, carried on into the climb.
@@ -243,6 +263,7 @@ export class Hawk {
       case 'climb': {
         // Coast out on the swoop's momentum, levelling off.
         const k = this.t / T.climb;
+        this.path.hide();
         this.vel.y = lerp(this.vel.y, this.carrying ? 6 : 1, 1 - Math.exp(-1.5 * dt));
         this.pos.addScaledVector(this.vel, dt);
         this.pitch = lerp(this.pitch, Math.atan2(this.vel.y, Math.hypot(this.vel.x, this.vel.z)) * 0.8, 1 - Math.exp(-4 * dt));
@@ -314,6 +335,7 @@ export class Hawk {
   _abort() {
     this.entry = null;
     this.shadow.visible = false;
+    this.path.hide();
     this.onCancel?.();
     this.cool = lerp(T.cooldown[0], T.cooldown[1], Math.random()) * 0.5;
     this._go('soar');

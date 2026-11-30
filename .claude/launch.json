@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "demo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["/Users/jon/Documents/GitHub/Fling-Frog-Frenzy/serve.py", "8124"],
+      "port": 8124,
+      "cwd": "/Users/jon/Documents/GitHub/Fling-Frog-Frenzy"
+    }
+  ]
+}

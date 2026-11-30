@@ -27,6 +27,7 @@ export const BASS_TUNE = {
   waterHuntRange: 25,   // m: only goes for a frog in open water if it's this close (no teleporting)
   minStrikeDepth: 0.95, // × body height of water needed under a target (no clipping the bed)
   bubbleLead: 0.3,      // bubbles/sound start this long before the bass reaches its strike spot
+  shoreMargin: 1.5,     // m of water kept over the bass's back; it stays out of the shallow shelf
   turnRate: 2.6,        // rad/s
   pitchUp: 1.4,         // rad nose-up at the surface (near vertical: the gape opens to the sky)
   mouthLocal: new THREE.Vector3(0, 0.79, 1.8), // just past the lips (jaw tips ≈ z 1.2, y 0.68–0.89), unscaled
@@ -41,6 +42,7 @@ export const BASS_TUNE = {
 };
 const T = BASS_TUNE;
 const MODEL_H = 1.7;    // unscaled model height
+const MODEL_L = 2.68;   // unscaled model length
 // Gulp clip key times.
 const CLIP_OPEN = 0.5, CLIP_HOLD_END = 0.72, CLIP_SHUT = 0.9;
 
@@ -162,6 +164,8 @@ export class Bass {
   /** Is (x, z) fair game? Deep enough to rise from, and (for open water) close enough to reach believably. */
   _canHunt(x, z, water) {
     if (this._bedY(x, z) > this.pond.waterLevel - this.height * T.minStrikeDepth) return false;
+    if (Math.hypot(x, z) > this._maxR(x, z)) return false; // too close to shore to strike from inside
+
     return !water || Math.hypot(x - this.pos.x, z - this.pos.z) <= T.waterHuntRange;
   }
   _huntWater(frog) {
@@ -358,8 +362,23 @@ export class Bass {
     this.yaw += THREE.MathUtils.clamp(d, -tr, tr);
     this.pos.x += Math.sin(this.yaw) * speed * dt;
     this.pos.z += Math.cos(this.yaw) * speed * dt;
-    const R = this.pond.radiusToward(this.pos.x, this.pos.z), u = Math.hypot(this.pos.x, this.pos.z) / R;
-    if (u > 0.85) { this.pos.x *= 0.85 / u; this.pos.z *= 0.85 / u; }
+    this._clampToPond();
+  }
+
+  /** Max centre distance from the pond middle (toward x,z) so nose and tail stay well inside the shore. */
+  _maxR(x, z) {
+    if (this._uDeep === undefined) {
+      // Outermost normalized radius whose bed still lets the whole body sit fully underwater.
+      const need = this.pond.waterLevel - this.height - T.shoreMargin;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (this.pond.floorAt(m) <= need) lo = m; else hi = m; }
+      this._uDeep = lo;
+    }
+    return Math.max(0, this.pond.radiusToward(x, z) * this._uDeep - 0.5 * MODEL_L * T.scale);
+  }
+  _clampToPond() {
+    const d = Math.hypot(this.pos.x, this.pos.z), m = this._maxR(this.pos.x, this.pos.z);
+    if (d > m) { this.pos.x *= m / d; this.pos.z *= m / d; }
   }
 
   _depth(y, dt, rate) {
@@ -368,6 +387,7 @@ export class Bass {
   }
 
   _apply() {
+    this._clampToPond();
     this.root.position.copy(this.pos);
     this.root.rotation.set(-this.pitch, this.yaw, 0);
   }
