@@ -7,8 +7,9 @@ import { LilyPads } from './LilyPads.js?v=13';
 import { Splash } from './Splash.js?v=1';
 import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
-import { Hawk } from './Hawk.js?v=12';
-import { Bubbles } from './Bubbles.js?v=4';
+import { Hawk } from './Hawk.js?v=13';
+import { Bugs } from './Bugs.js?v=1';
+import { Bubbles } from './Bubbles.js?v=5';
 import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
 
 // ==============================================================================
@@ -168,6 +169,7 @@ const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
 scene.add(splash.group);
 const bubbles = new Bubbles(pond);
+const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
 // Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
 window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -206,18 +208,6 @@ anchorRing.position.y = 0.01;
 anchorMarker.add(anchorRing);
 anchorMarker.visible = false;
 scene.add(anchorMarker);
-
-// Floating glowing Firefly target (Spacebar to zap!)
-const flyGroup = new THREE.Group();
-const flyBody = new THREE.Mesh(
-  new THREE.SphereGeometry(0.065, 16, 12),
-  new THREE.MeshStandardMaterial({ color: '#ffe55c', emissive: '#ffae00', emissiveIntensity: 1.8, roughness: 0.2 })
-);
-flyGroup.add(flyBody);
-const flyLight = new THREE.PointLight('#ffcf33', 1.2, 2.2);
-flyGroup.add(flyLight);
-flyGroup.position.set(0.35, 0.72, 1.45);
-scene.add(flyGroup);
 
 // Slingshot launch trajectory preview arc
 const aimLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
@@ -433,7 +423,7 @@ let hawk = null;
 loader.loadAsync('./hawk.glb?v=1').then(gltf => {
   hawk = new Hawk(gltf, pond);
   hawk.light = keyLight;
-  scene.add(hawk.root, hawk.shadow, hawk.skyShadow, ...hawk.ghosts);
+  scene.add(hawk.root, hawk.shadow, hawk.path.mesh, hawk.skyShadow, ...hawk.ghosts);
   hawk.onStrike = (x, z) => {
     splash.emit(x, z, 2.5);
     pond.addRipple(x, z, 0.2);
@@ -547,6 +537,7 @@ function updateSlingshotPull(targetBodyXZ) {
   if (clampedDist > 0.08) {
     frogController?.pinTongueTo(dragAnchorWorld);
   }
+  frogController?.setPullStrength(tension01);
 
   // Power arrows point from the anchor along the launch direction.
   const pullVec = new THREE.Vector3(dragAnchorWorld.x - frogState.pos.x, 0, dragAnchorWorld.z - frogState.pos.z);
@@ -676,23 +667,35 @@ function holdSlingshotPull(dist = 1.65) {
   updateSlingshotPull(new THREE.Vector3(anchor.x - 0.65 * dist, 0, anchor.z - 0.76 * dist));
 }
 
-function dartAtFly() {
-  if (!frogController || frogState.isPulling || frogState.inWater) return;
+// --- Bugs: ~10 flies wander over the pads; the tongue snaps any in reach (even mid-fling). ---
+let bugs = null;
+loader.loadAsync('./flying-bug.glb?v=1').then(gltf => {
+  bugs = new Bugs(gltf, lilyPads, { count: 10 });
+  scene.add(bugs.group);
+  window.__bugs = bugs;
+});
+
+function tongueBusy() {
+  return frogController.tongueAnim.active || frogController.tonguePin.active || frogController.tonguePin.retracting;
+}
+
+function eatBugTarget(bug) {
+  if (!frogController || !bug || tongueBusy()) return false;
+  bug.targeted = true;
   if (!frogState.isAirborne) {
-    const dx = flyGroup.position.x - frogState.pos.x;
-    const dz = flyGroup.position.z - frogState.pos.z;
-    frogState.yaw = Math.atan2(dx, dz);
+    frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
   }
-  frogController.dartTongue(flyGroup.position, () => {
+  frogController.dartTongue(bug.mesh.position, () => {
     frogController.eatBug();
-    const a = Math.random() * Math.PI * 2;
-    const r = 1.2 + Math.random() * 1.4;
-    flyGroup.position.set(
-      THREE.MathUtils.clamp(frogState.pos.x + Math.cos(a) * r, -3.8, 3.8),
-      0.55 + Math.random() * 0.55,
-      THREE.MathUtils.clamp(frogState.pos.z + Math.sin(a) * r, -3.8, 3.8)
-    );
+    bugs.eat(bug, frogState.pos);
   });
+  return true;
+}
+
+/** Spacebar: lash at the nearest bug within a slightly longer manual reach. */
+function dartAtFly() {
+  if (!bugs || !frogController || frogState.isPulling || frogState.inWater) return;
+  eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * 1.5));
 }
 
 window.__demoSlingshot = startDemoSlingshot;
@@ -764,7 +767,6 @@ window.addEventListener('resize', () => {
 
 // --- Main Loop ---
 const clock = new THREE.Clock();
-let flyOrbit = 0;
 
 function animate() {
   requestAnimationFrame(animate);
@@ -772,8 +774,12 @@ function animate() {
   const dt = rawDt * frogState.timeScale;
   pond.update(clock.elapsedTime);
 
-  flyOrbit += dt * 2.4;
-  flyBody.position.y = Math.sin(flyOrbit) * 0.06;
+  if (bugs) {
+    bugs.update(dt, clock.elapsedTime);
+    if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
+      eatBugTarget(bugs.nearest(frogState.pos));
+    }
+  }
 
   if (frogRoot && frogController) {
     frogState.prevPos.copy(frogState.pos);
@@ -983,8 +989,8 @@ function animate() {
       armFlail = 1.0;
       armFlailSpeed = 1.0;
     } else if (frogState.isAirborne) {
-      armFlail = 0.78 * (1 - landingReach);
-      armFlailSpeed = 0.45;
+      armFlail = 1.0 * (1 - landingReach);
+      armFlailSpeed = 0.9;
     } else if (frogState.padIndex >= 0) {
       const pad = lilyPads.pads[frogState.padIndex];
       if (pad && pad.sinking && pad.loadRatio > 1) {
@@ -1006,6 +1012,13 @@ function animate() {
       armFlailSpeed,
       ragdollOverride,
     });
+
+    let mouth = null;
+    if (frogState.inWater && !frogState.eaten) {
+      // The resting tongue tip follows the animated jaw, even during a tongue dart.
+      mouth = frogController.bones.Jaw.localToWorld(mouthPosition.copy(frogController.tongueTipRest));
+    }
+    bubbles.exhale(dt, mouth);
 
     // Camera frames midpoint between frog and tongue anchor while pulling back!
     if (frogState.respawnDrop && !frogState.isAirborne) frogState.respawnDrop = false;
