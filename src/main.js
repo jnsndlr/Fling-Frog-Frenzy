@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js?v=flail2';
-import { Pond } from './Pond.js?v=14';
-import { LilyPads } from './LilyPads.js?v=12';
+import { Pond } from './Pond.js?v=15';
+import { LilyPads } from './LilyPads.js?v=13';
 import { Splash } from './Splash.js?v=1';
+import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
 import { Hawk } from './Hawk.js?v=12';
-import { Bubbles } from './Bubbles.js?v=2';
+import { Bubbles } from './Bubbles.js?v=4';
 import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
 
 // ==============================================================================
@@ -38,6 +39,7 @@ const CAMERA_DEFAULTS = { distance: 30, pitchDeg: 37.5, yawDeg: 112.2 };
 }
 
 const controls = new OrbitControls(camera, renderer.domElement);
+window.__camera = camera; window.__controls = controls; window.__frogState = () => frogState; // debug handles
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enableZoom = false;
@@ -162,6 +164,8 @@ scene.add(pond.group);
 const lilyPads = new LilyPads(pond, { seed: 1 });
 scene.add(lilyPads.group);
 const splash = new Splash(pond.waterLevel);
+const padRipples = new PadRipples(pond);
+scene.add(padRipples.group);
 scene.add(splash.group);
 const bubbles = new Bubbles(pond);
 scene.add(bubbles.group);
@@ -229,6 +233,70 @@ landMarker.rotation.x = -Math.PI / 2;
 landMarker.renderOrder = 2;
 landMarker.visible = false;
 scene.add(landMarker);
+
+// Power arrows (Fling Frog style): a row of folded lily-leaf arrows fans out from the
+// anchor in the launch direction, one lighting up per 1/7 of max pull — 1–3 green,
+// 4–5 yellow, 6–7 red. Reads power at a glance instead of an aiming arc.
+const POWER_ARROW_COLORS = ['#7ee04a', '#7ee04a', '#7ee04a', '#ffd23a', '#ffd23a', '#ff4a3a', '#ff4a3a'];
+const POWER_ARROW_START = 1.2, POWER_ARROW_SPACING = 0.75, POWER_ARROW_SIZE = 0.8;
+const powerArrows = new THREE.Group();
+powerArrows.visible = false;
+scene.add(powerArrows);
+new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
+  const src = gltf.scene;
+  src.updateMatrixWorld(true);
+  // Find the tip (vertex farthest from the XZ centre) so the arrow can be turned to point +Z.
+  const box = new THREE.Box3().setFromObject(src), c = box.getCenter(new THREE.Vector3());
+  let tip = null, best = -1;
+  src.traverse(o => {
+    if (!o.isMesh) return;
+    const pos = o.geometry.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      const d = (v.x - c.x) ** 2 + (v.z - c.z) ** 2;
+      if (d > best) { best = d; tip = v.clone(); }
+    }
+  });
+  const tipYaw = Math.atan2(tip.x - c.x, tip.z - c.z);
+  const size = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+  POWER_ARROW_COLORS.forEach(col => {
+    const pivot = new THREE.Group();
+    const m = src.clone(true);
+    m.traverse(o => {
+      if (!o.isMesh) return;
+      o.material = o.material.clone();
+      o.material.color.set(col);
+      o.material.emissive = new THREE.Color(col);
+      o.material.emissiveIntensity = 0.35;
+      o.castShadow = true;
+    });
+    m.position.set(-c.x, -box.min.y, -c.z);
+    const inner = new THREE.Group();
+    inner.add(m);
+    inner.rotation.y = -tipYaw;
+    inner.scale.setScalar(POWER_ARROW_SIZE / size);
+    pivot.add(inner);
+    pivot.visible = false;
+    powerArrows.add(pivot);
+  });
+}).catch(err => console.warn('lily-leaf-arrow.glb failed to load', err));
+
+function updatePowerArrows(origin, dir, power01, baseY) {
+  const n = Math.max(1, Math.ceil(power01 * 7));
+  const yaw = Math.atan2(dir.x, dir.z);
+  const t = performance.now() / 1000;
+  powerArrows.children.forEach((a, i) => {
+    a.visible = i < n;
+    if (!a.visible) return;
+    const d = POWER_ARROW_START + i * POWER_ARROW_SPACING;
+    a.position.set(origin.x + dir.x * d, baseY + 0.03, origin.z + dir.z * d);
+    a.rotation.y = yaw;
+    // The newest arrow pops in; the rest breathe slightly for an arcade pulse.
+    const s = (i === n - 1 ? 1.15 : 1) * (1 + 0.05 * Math.sin(t * 9 - i * 0.7));
+    a.scale.setScalar(s);
+  });
+  powerArrows.visible = true;
+}
 
 /**
  * Step the same flight physics as animate() (gravity, pond-edge bounce, pad/water touchdown)
@@ -375,7 +443,7 @@ loader.loadAsync('./hawk.glb?v=1').then(gltf => {
     // Snatched: the frog rides in the talons until the hawk is off-screen.
     frogState.eaten = true;
     frogState.carried = true;
-    frogState.grabSpot = frogState.pos.clone(); // camera stays here and watches the hawk leave
+    frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
     frogState.respawnT = Infinity;
     frogState.vel.set(0, 0, 0);
   };
@@ -440,7 +508,6 @@ function beginSlingshotPull(anchorXZ) {
 
   anchorMarker.position.set(anchorXZ.x, 0, anchorXZ.z);
   anchorMarker.visible = true;
-  aimLine.visible = true;
 }
 
 function updateSlingshotPull(targetBodyXZ) {
@@ -481,28 +548,19 @@ function updateSlingshotPull(targetBodyXZ) {
     frogController?.pinTongueTo(dragAnchorWorld);
   }
 
-  // Update launch preview trajectory arc
+  // Power arrows point from the anchor along the launch direction.
   const pullVec = new THREE.Vector3(dragAnchorWorld.x - frogState.pos.x, 0, dragAnchorWorld.z - frogState.pos.z);
   if (pullVec.length() > 0.12) {
-    const launchVel = computeLaunchVelocity(pullVec);
-    const { pts, landing, padIndex } = predictLanding(frogState.pos, launchVel);
-    landMarker.position.set(landing.x, landing.y + 0.015, landing.z);
-    landMarkerMat.color.set(padIndex >= 0 ? '#a8f754' : '#ff5a4f');
-    aimLineMat.color.set(padIndex >= 0 ? '#a8f754' : '#ff8a7a');
-    landMarker.visible = true;
-    aimLine.geometry.dispose();
-    aimLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-    aimLine.visible = true;
+    const baseY = frogState.launchPad >= 0 ? lilyPads.surfaceY(frogState.launchPad) : 0;
+    updatePowerArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
   } else {
-    aimLine.visible = false;
-    landMarker.visible = false;
+    powerArrows.visible = false;
   }
 }
 
 function releaseSlingshotPull() {
   frogState.isPulling = false;
-  aimLine.visible = false;
-  landMarker.visible = false;
+  powerArrows.visible = false;
 
   const pullVec = new THREE.Vector3(
     dragAnchorWorld.x - frogState.pos.x,
@@ -676,7 +734,7 @@ document.getElementById('btnReset').addEventListener('click', () => {
   frogState.squashY = 1.0;
   frogState.stretchZ = 1.0;
   anchorMarker.visible = false;
-  aimLine.visible = false;
+  powerArrows.visible = false;
   frogController?.releaseTongue();
   if (frogRoot) {
     frogRoot.position.set(0, 0, 0);
@@ -788,6 +846,13 @@ function animate() {
         frogState.pos.x = lp.x;
         frogState.pos.z = lp.z;
         lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
+        lilyPads.push(landPad, frogController.mass, frogState.vel.x, frogState.vel.z);
+        {
+          // Landing ripple: a ring around the pad, stronger for harder/heavier landings.
+          const amp = Math.min(0.35, 0.05 + frogController.mass * frogState.vel.length() * 0.004);
+          padRipples.land(lp.x, lp.z, lp.r, amp / 0.15);
+          pond.addRipple(lp.x, lp.z, amp * 0.5); // soft surface wobble underneath
+        }
         const impact = Math.min(Math.abs(frogState.vel.y) / 10, 1);
         frogState.vel.set(0, 0, 0);
         frogState.isAirborne = false;
@@ -828,7 +893,14 @@ function animate() {
       grounded: !frogState.isAirborne && !frogState.inWater,
     }])[0];
     const onPad = frogState.padIndex;
+    const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
     const sunkPads = lilyPads.step(dt);
+    if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
+      // Ride the drifting pad.
+      frogState.pos.x += lilyPads.pads[onPad].x - rideFrom.x;
+      frogState.pos.z += lilyPads.pads[onPad].z - rideFrom.z;
+    }
+    for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of sunkPads) {
       const p = lilyPads.pads[i];
       splash.emit(p.x, p.z, p.r * 0.45);
@@ -936,8 +1008,11 @@ function animate() {
     });
 
     // Camera frames midpoint between frog and tongue anchor while pulling back!
-    const lookTarget = frogState.carried && frogState.grabSpot
-      ? new THREE.Vector3(frogState.grabSpot.x, frogState.grabSpot.y + 0.42, frogState.grabSpot.z)
+    if (frogState.respawnDrop && !frogState.isAirborne) frogState.respawnDrop = false;
+    const lookTarget = frogState.camHold
+      ? controls.target.clone()
+      : frogState.respawnDrop // falling in from respawn height: aim at the pad, not the falling frog
+      ? new THREE.Vector3(frogState.pos.x, lilyPads.surfaceAt(0, frogState.pos.x, frogState.pos.z) + 0.42, frogState.pos.z)
       : frogState.isPulling
       ? frogState.pos.clone().lerp(frogState.tongueAnchor, 0.35).add(new THREE.Vector3(0, 0.35, 0))
       : new THREE.Vector3(frogState.pos.x, frogState.pos.y + 0.42, frogState.pos.z);
@@ -964,7 +1039,7 @@ function animate() {
 
     // Follow-behind: softly swing the camera's yaw to sit behind the frog's facing.
     // Paused while pulling back (frog faces the anchor) and while the player orbits.
-    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting && !frogState.carried) {
+    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting && !frogState.camHold) {
       _followOffset.copy(camera.position).sub(controls.target);
       const curAz = Math.atan2(_followOffset.x, _followOffset.z);
       const goalAz = frogState.yaw + Math.PI; // behind the frog; frog forward is (sin yaw, cos yaw), and it launches the way it faces
@@ -979,6 +1054,7 @@ function animate() {
 
   lilyPads.update(clock.elapsedTime);
   splash.update(dt);
+  padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
   updateDebugReadout();
@@ -1083,6 +1159,8 @@ function respawnFrog() {
   frogState.inWater = false;
   frogState.eaten = false;
   frogState.carried = false;
+  frogState.camHold = false;
+  frogState.respawnDrop = true;
   if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;
   frogState.pos.set(spawn.x, 4, spawn.z);

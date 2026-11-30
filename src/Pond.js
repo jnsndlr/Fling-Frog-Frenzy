@@ -26,6 +26,7 @@ const SHELF_IN = 0.5;
 // ==============================================================================
 const WATER_GLSL = /* glsl */ `
 uniform vec4 uRipples[${MAX_RIPPLES}];
+uniform float uRippleR[${MAX_RIPPLES}];
 uniform float uRippleTime;
 uniform float uPondR;
 uniform vec3 uHarm[4];          // (k, amp, phase) outline harmonics
@@ -116,9 +117,19 @@ void ripples(vec2 p, inout vec2 slope, inout float foam){
   for(int i=0;i<${MAX_RIPPLES};i++){
     vec4 r=uRipples[i]; float age=uRippleTime-r.z;
     if(r.w<=0.0||age<0.0||age>4.0) continue;
-    vec2 dv=p-r.xy; float d=max(length(dv),1e-3), front=age*3.2;
-    float env=exp(-(d-front)*(d-front)/1.4)*exp(-age)/(1.0+d*0.25);
-    float ph=(d-front)*5.0;
+    vec2 dv=p-r.xy; float d=max(length(dv),1e-3), r0=uRippleR[i];
+    float front, env, ph;
+    if(r0>0.0){
+      // Sharp ring: a thin crisp circle launched from radius r0 (e.g. a pad's rim).
+      front=r0+age*2.6;
+      float x=d-front;
+      env=exp(-x*x/0.06)*exp(-age*1.1)*step(r0*0.9,d)/(1.0+age*0.6);
+      ph=x*14.0;
+    } else {
+      front=age*3.2;
+      env=exp(-(d-front)*(d-front)/1.4)*exp(-age)/(1.0+d*0.25);
+      ph=(d-front)*5.0;
+    }
     slope+=(dv/d)*(r.w*env*9.0*sin(ph));
     foam+=r.w*env*max(0.0,cos(ph));
   }
@@ -187,6 +198,7 @@ export class Pond {
     ].map(h => ({ ...h, a: h.a * (0.7 + rand() * 0.6), phase: rand() * TAU }));
 
     this.rippleUniforms = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
+    this.rippleRadii = new Array(MAX_RIPPLES).fill(0);
     this.rippleTime = { value: 0 };
     this._rippleNext = 0;
     this._buildBasin();
@@ -214,7 +226,8 @@ export class Pond {
   }
 
   /** Drop a ripple into the surface at world (x, z); amp ~0.1 m for a baseline splash. */
-  addRipple(x, z, amp = 0.1) {
+  addRipple(x, z, amp = 0.1, ringRadius = 0) {
+    this.rippleRadii[this._rippleNext] = ringRadius;
     const slot = this.rippleUniforms[this._rippleNext];
     this._rippleNext = (this._rippleNext + 1) % MAX_RIPPLES;
     slot.set(x, z, this._time ?? 0, amp);
@@ -346,6 +359,7 @@ export class Pond {
       prev?.call(mat, sh, r);
       Object.assign(sh.uniforms, {
         uRipples: { value: this.rippleUniforms },
+        uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
         uPondR: { value: this.radius },
         uHarm: { value: harm },
@@ -481,6 +495,7 @@ export class Pond {
     mat.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
         uRipples: { value: this.rippleUniforms },
+        uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
         uPondR: { value: this.radius },
         uHarm: { value: harm },

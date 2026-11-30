@@ -51,6 +51,11 @@ export const PAD_DEFAULTS = {
   bendK: 90,             // dent spring stiffness (wobble after landings)
   bendDamp: 7,
   bendImpact: 0.05,      // landing impulse → dent velocity
+  // Drift: landings shove pads across the water; pads bump each other like billiard balls.
+  pushScale: 0.5,        // frog horizontal momentum → pad velocity (scaled by frog/pad mass)
+  waterDrag: 0.9,        // 1/s exponential slowdown
+  restitution: 0.8,      // pad-pad / shore bounciness
+  maxDrift: 6,           // m/s cap
 };
 const MAX_CONTACTS = 2;
 
@@ -151,6 +156,56 @@ export class LilyPads {
     pad.dentVel += j * this.opts.bendImpact * 10;
   }
 
+  /** Shove pad i horizontally by a body's momentum (mass · velocity). */
+  push(i, mass, vx, vz) {
+    const pad = this.pads[i];
+    if (!pad || pad.swallowed) return;
+    const k = this.opts.pushScale * mass / (pad.capacity + mass);
+    pad.vx = (pad.vx || 0) + vx * k;
+    pad.vz = (pad.vz || 0) + vz * k;
+  }
+
+  /** Integrate drift, collide pads with each other and the shore. Returns bump events. */
+  _drift(dt) {
+    const o = this.opts, pads = this.pads, bumps = [];
+    const drag = Math.exp(-o.waterDrag * dt);
+    for (const p of pads) {
+      p.vx = (p.vx || 0) * drag; p.vz = (p.vz || 0) * drag;
+      const sp = Math.hypot(p.vx, p.vz);
+      if (sp > o.maxDrift) { p.vx *= o.maxDrift / sp; p.vz *= o.maxDrift / sp; }
+      if (p.swallowed) { p.vx = p.vz = 0; continue; }
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      // Shore: keep the rim inside the pond, reflect velocity off the bank.
+      const d = Math.hypot(p.x, p.z) || 1e-6, R = this.pond.radiusToward(p.x, p.z) - p.r - 0.3;
+      if (d > R) {
+        const nx = p.x / d, nz = p.z / d;
+        p.x = nx * R; p.z = nz * R;
+        const vn = p.vx * nx + p.vz * nz;
+        if (vn > 0) { p.vx -= (1 + o.restitution) * vn * nx; p.vz -= (1 + o.restitution) * vn * nz; }
+      }
+    }
+    for (let i = 0; i < pads.length; i++) {
+      const a = pads[i]; if (a.swallowed) continue;
+      for (let j = i + 1; j < pads.length; j++) {
+        const b = pads[j]; if (b.swallowed) continue;
+        const dx = b.x - a.x, dz = b.z - a.z, min = a.r + b.r;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2) || 1e-6, nx = dx / d, nz = dz / d;
+        const ma = a.r * a.r, mb = b.r * b.r, overlap = min - d;
+        a.x -= nx * overlap * mb / (ma + mb); a.z -= nz * overlap * mb / (ma + mb);
+        b.x += nx * overlap * ma / (ma + mb); b.z += nz * overlap * ma / (ma + mb);
+        const vn = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        if (vn >= 0) continue; // already separating
+        const jImp = -(1 + o.restitution) * vn / (1 / ma + 1 / mb);
+        a.vx -= jImp / ma * nx; a.vz -= jImp / ma * nz;
+        b.vx += jImp / mb * nx; b.vz += jImp / mb * nz;
+        bumps.push({ x: a.x + nx * a.r, z: a.z + nz * a.r, speed: -vn });
+      }
+    }
+    return bumps;
+  }
+
   /** World y of pad i's top surface (where a rider's feet go). */
   surfaceY(i) {
     const pad = this.pads[i];
@@ -185,6 +240,7 @@ export class LilyPads {
     const o = this.opts;
     const maxRate = o.sinkDepth / o.minSinkTime;
     const sunk = [];
+    this.bumps = this._drift(dt);
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
       // Dent spring: depth follows load, wobbles after impacts.
