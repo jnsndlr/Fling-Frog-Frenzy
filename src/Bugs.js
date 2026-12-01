@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { BEHAVIORS } from './BugTypes.js';
 
 /**
  * A swarm of flying bugs that hover and wander over the lily pads. The frog's tongue
@@ -7,40 +8,43 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
  * each one eaten adds mass. Eaten bugs respawn elsewhere so the pond keeps ~`count` bugs.
  */
 export class Bugs {
-  constructor(gltf, lilyPads, opts = {}) {
+  /** `kinds` = [{ key, def (from BUG_TYPES), gltf }]. */
+  constructor(kinds, lilyPads, opts = {}) {
     this.pads = lilyPads;
     this.opts = {
-      count: 10,
-      scale: 2.0,
       reach: 3.2,          // tongue range (m)
       heightMin: 0.8, heightMax: 2.6,
       wanderRadius: 2.5,   // how far a bug strays from its home point
-      speed: 1.4,
       respawnDelay: 1.5,
       ...opts,
     };
-    this.template = gltf.scene;
-    this.clip = gltf.animations[0] || null;
     this.group = new THREE.Group();
     this.bugs = [];
-    for (let i = 0; i < this.opts.count; i++) this.bugs.push(this._make());
+    for (const k of kinds) {
+      for (let i = 0; i < (k.def.count ?? 1); i++) this.bugs.push(this._make(k));
+    }
     this.bugs.forEach(b => this._place(b));
   }
 
-  _make() {
-    const mesh = cloneSkinned(this.template);
-    mesh.scale.setScalar(this.opts.scale);
+  _make({ key, def, gltf }) {
+    // Kits hold several bugs: clone just the named root and recentre it.
+    const src = def.node ? gltf.scene.getObjectByName(def.node) : gltf.scene;
+    if (!src) throw new Error(`Bug node ${def.node} not found in ${def.model}`);
+    const mesh = cloneSkinned(src);
+    mesh.position.set(0, 0, 0);
+    mesh.scale.setScalar(def.scale ?? 2);
+    const clip = (def.clip ? THREE.AnimationClip.findByName(gltf.animations, def.clip) : gltf.animations[0]) || null;
     mesh.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     this.group.add(mesh);
     let mixer = null;
-    if (this.clip) {
+    if (clip) {
       mixer = new THREE.AnimationMixer(mesh);
-      const a = mixer.clipAction(this.clip);
-      a.time = Math.random() * this.clip.duration;
+      const a = mixer.clipAction(clip);
+      a.time = Math.random() * clip.duration;
       a.timeScale = 0.9 + Math.random() * 0.3;
       a.play();
     }
-    return { mesh, mixer, home: new THREE.Vector3(), target: new THREE.Vector3(),
+    return { kind: key, def, state: {}, speedMul: 1, mesh, mixer, home: new THREE.Vector3(), target: new THREE.Vector3(),
       vel: new THREE.Vector3(), phase: Math.random() * 10, alive: true, respawnT: 0, targeted: false };
   }
 
@@ -56,12 +60,12 @@ export class Bugs {
     b.home.set(pad.x, o.heightMin + Math.random() * (o.heightMax - o.heightMin), pad.z);
     b.mesh.position.copy(b.home);
     b.target.copy(b.home);
-    b.vel.set(0, 0, 0);
+    b.vel.set(0, 0, 0); b.state = {};
     b.alive = true; b.targeted = false;
     b.mesh.visible = true;
   }
 
-  update(dt, t) {
+  update(dt, t, frogPos = null) {
     const o = this.opts;
     for (const b of this.bugs) {
       if (!b.alive) {
@@ -71,20 +75,16 @@ export class Bugs {
       }
       if (b.targeted) continue; // frozen while the tongue is on its way
       b.mixer?.update(dt);
-      // Wander: pick a new nearby target when close to the current one.
-      if (b.mesh.position.distanceTo(b.target) < 0.3) {
-        const a = Math.random() * Math.PI * 2, r = Math.random() * o.wanderRadius;
-        b.target.set(b.home.x + Math.cos(a) * r,
-          THREE.MathUtils.clamp(b.home.y + (Math.random() - 0.5), o.heightMin, o.heightMax),
-          b.home.z + Math.sin(a) * r);
-      }
-      const desired = b.target.clone().sub(b.mesh.position).setLength(o.speed);
+      (BEHAVIORS[b.def.behavior] || BEHAVIORS.wander)(b, { dt, t, opts: o, frogPos });
+      const desired = b.target.clone().sub(b.mesh.position);
+      const spd = (b.def.speed ?? 1.4) * b.speedMul;
+      if (desired.lengthSq() > 1e-6) desired.setLength(Math.min(spd, desired.length() * 3));
       b.vel.lerp(desired, 1 - Math.exp(-2.5 * dt));
       b.mesh.position.addScaledVector(b.vel, dt);
       b.mesh.position.y += Math.sin(t * 5 + b.phase) * 0.15 * dt; // bob
-      // Face direction of travel (model nose points -Z).
-      if (b.vel.lengthSq() > 1e-4) {
-        const yaw = Math.atan2(-b.vel.x, -b.vel.z);
+      // Face direction of travel (model nose points +Z; per-type yawOffset corrects others).
+      if (b.vel.lengthSq() > 1e-3) {
+        const yaw = Math.atan2(b.vel.x, b.vel.z) + (b.def.yawOffset ?? 0);
         b.mesh.rotation.y += Math.atan2(Math.sin(yaw - b.mesh.rotation.y), Math.cos(yaw - b.mesh.rotation.y)) * (1 - Math.exp(-6 * dt));
       }
     }

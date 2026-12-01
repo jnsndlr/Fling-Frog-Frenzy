@@ -8,7 +8,8 @@ import { Splash } from './Splash.js?v=1';
 import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
 import { Hawk } from './PondHawk.js?v=13';
-import { Bugs } from './Bugs.js?v=1';
+import { Bugs } from './Bugs.js?v=3';
+import { BUG_TYPES, PowerUps } from './BugTypes.js?v=2';
 import { Bubbles } from './Bubbles.js?v=5';
 import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
 
@@ -618,7 +619,7 @@ window.addEventListener('pointerup', () => {
 });
 
 function computeLaunchVelocity(pullVec) {
-  const powerSlider = parseFloat(document.getElementById('flingPower').value);
+  const powerSlider = parseFloat(document.getElementById('flingPower').value) * powerUps.mods.flingMul;
   const mag = Math.min(pullVec.length(), MAX_PULL) * PULL_POWER_SCALE;
   const dir = pullVec.clone().normalize();
   // Arc loft: scale vertical by `loft` and horizontal by 1/loft — range (2·vx·vy/g) is
@@ -668,8 +669,13 @@ function holdSlingshotPull(dist = 1.65) {
 
 // --- Bugs: ~10 flies wander over the pads; the tongue snaps any in reach (even mid-fling). ---
 let bugs = null;
-loader.loadAsync('./flying-bug.glb?v=1').then(gltf => {
-  bugs = new Bugs(gltf, lilyPads, { count: 10 });
+const powerUps = new PowerUps();
+window.__powerUps = powerUps;
+const bugModelCache = {}; // kits are shared by several types: load each file once
+Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
+  (bugModelCache[def.model] ??= loader.loadAsync(def.model)).then(gltf => ({ key, def, gltf }))
+)).then(kinds => {
+  bugs = new Bugs(kinds, lilyPads);
   scene.add(bugs.group);
   window.__bugs = bugs;
 });
@@ -685,16 +691,18 @@ function eatBugTarget(bug) {
     frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
   }
   frogController.dartTongue(bug.mesh.position, () => {
-    frogController.eatBug();
+    frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
+    if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
     bugs.eat(bug, frogState.pos);
-  });
+  }, () => { bug.targeted = false; }); // interrupted dart: let the bug fly on
+
   return true;
 }
 
 /** Spacebar: lash at the nearest bug within a slightly longer manual reach. */
 function dartAtFly() {
   if (!bugs || !frogController || frogState.isPulling || frogState.inWater) return;
-  eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * 1.5));
+  eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * 1.5 * powerUps.mods.reachMul));
 }
 
 window.__demoSlingshot = startDemoSlingshot;
@@ -770,13 +778,14 @@ const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const rawDt = Math.min(clock.getDelta(), 0.05);
-  const dt = rawDt * frogState.timeScale;
+  const dt = rawDt * frogState.timeScale * powerUps.mods.timeScale;
   pond.update(clock.elapsedTime);
 
   if (bugs) {
-    bugs.update(dt, clock.elapsedTime);
+    powerUps.update(rawDt);
+    bugs.update(dt, clock.elapsedTime, frogState.pos);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
-      eatBugTarget(bugs.nearest(frogState.pos));
+      eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
   }
 

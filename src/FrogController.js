@@ -459,6 +459,7 @@ export class FrogController {
    * stays anchored in place, stretching taut between the frog's open mouth and `worldAnchor`.
    */
   pinTongueTo(worldAnchor) {
+    this._cancelDart();
     this.tongueAnim.active = false;
     this.tonguePin.active = true;
     this.tonguePin.retracting = false;
@@ -476,7 +477,16 @@ export class FrogController {
   }
 
   /** Quick one-shot tongue dart to zap a target. */
-  dartTongue(worldTarget, onHit = null) {
+  /** A dart cut off before it reached its target tells its caller (e.g. to free the bug). */
+  _cancelDart() {
+    const a = this.tongueAnim;
+    if (a.active && !a.hitFired && a.onCancel) a.onCancel();
+    a.onCancel = null;
+  }
+
+  dartTongue(worldTarget, onHit = null, onCancel = null) {
+    this._cancelDart();
+    this.tongueAnim.onCancel = onCancel;
     this.tonguePin.active = false;
     this.tonguePin.retracting = false;
     this.tongueAnim.active = true;
