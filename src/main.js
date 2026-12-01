@@ -11,7 +11,7 @@ import { Hawk } from './PondHawk.js?v=13';
 import { Bugs } from './Bugs.js?v=3';
 import { BUG_TYPES, PowerUps } from './BugTypes.js?v=2';
 import { Bubbles } from './Bubbles.js?v=5';
-import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
+import { heartbeat, stopHeartbeat, strikeBoom, landingSplat, unlockAudio } from './Heartbeat.js?v=4';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -176,6 +176,7 @@ const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
 // Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
 window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
 let camShake = 0; // metres of shake, decays fast
 let padSeed = 1;
 function reshufflePads() {
@@ -877,6 +878,7 @@ function animate(now) {
         const lp = lilyPads.pads[landPad];
         frogState.pos.x = lp.x;
         frogState.pos.z = lp.z;
+        landingSplat();
         lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
         lilyPads.push(landPad, frogController.mass, frogState.vel.x, frogState.vel.z);
         {

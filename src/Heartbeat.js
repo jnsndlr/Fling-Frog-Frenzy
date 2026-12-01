@@ -1,5 +1,5 @@
 // HEARTBEAT — the bass's audio warning (Fling-Frog-style rising bubble pops that speed up),
-// plus a deep boom for the strike itself. All synthesized with Web Audio, no assets.
+// plus a deep boom for the strike itself. Shares its Web Audio context with the landing splat.
 
 let ctx = null;
 function audio() {
@@ -12,8 +12,32 @@ function audio() {
   return ctx;
 }
 
-/** Call from a user gesture once so the browser lets audio play. */
-export function unlockAudio() { audio(); }
+let splatBuffer = null;
+let splatLoading = false;
+
+/** Unlock audio and prepare the landing sample on the first player input. */
+export async function unlockAudio() {
+  const c = audio();
+  if (!c || splatBuffer || splatLoading) return;
+  splatLoading = true;
+  try {
+    const response = await fetch(new URL('../frogsplat.mp3', import.meta.url));
+    if (!response.ok) throw new Error(response.statusText);
+    splatBuffer = await c.decodeAudioData(await response.arrayBuffer());
+  } catch (error) {
+    console.warn('Could not load landing splat', error);
+  } finally {
+    splatLoading = false;
+  }
+}
+
+export function landingSplat() {
+  if (!splatBuffer) return;
+  const source = ctx.createBufferSource();
+  source.buffer = splatBuffer;
+  source.connect(ctx.destination);
+  source.start();
+}
 
 function thump(at, gain, freq = 62, len = 0.16) {
   const c = ctx;
