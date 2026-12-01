@@ -9,7 +9,7 @@ import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
 import { Hawk } from './PondHawk.js?v=14';
 import { Bugs } from './Bugs.js?v=5';
-import { BUG_TYPES, PowerUps } from './BugTypes.js?v=4';
+import { BUG_TYPES, PowerUps } from './BugTypes.js?v=5';
 import { Bubbles } from './Bubbles.js?v=5';
 import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio } from './Heartbeat.js?v=7';
 
@@ -242,7 +242,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
   });
   const tipYaw = Math.atan2(tip.x - c.x, tip.z - c.z);
   const size = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
-  POWER_ARROW_COLORS.forEach(col => {
+  [...POWER_ARROW_COLORS, '#ff6a10', '#ff6a10'].forEach(col => {
     const pivot = new THREE.Group();
     const m = src.clone(true);
     m.traverse(o => {
@@ -250,7 +250,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
       o.material = o.material.clone();
       o.material.color.set(col);
       o.material.emissive = new THREE.Color(col);
-      o.material.emissiveIntensity = 0.35;
+      o.material.emissiveIntensity = col === '#ff6a10' ? 0.9 : 0.35;
       o.castShadow = true;
     });
     m.position.set(-c.x, -box.min.y, -c.z);
@@ -265,7 +265,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
 }).catch(err => console.warn('lily-leaf-arrow.glb failed to load', err));
 
 function updatePowerArrows(origin, dir, power01, baseY) {
-  const n = Math.max(1, Math.ceil(power01 * 7));
+  const n = Math.max(1, Math.ceil(power01 * 7)) + Math.ceil(firePower(power01) * 2);
   const yaw = Math.atan2(dir.x, dir.z);
   const t = performance.now() / 1000;
   powerArrows.children.forEach((a, i) => {
@@ -281,16 +281,94 @@ function updatePowerArrows(origin, dir, power01, baseY) {
   powerArrows.visible = true;
 }
 
+// Burning arrows (Fling Frog's ladybug/fire power): while `fire` is active, the last
+// seventh of the pull adds up to two flaming arrows past the red ones and up to 2/7
+// extra launch speed. Flame shader ported from Fling-Frog's fireArrow.frag — flat on
+// the water, flames licking toward screen-up whichever way the arrow points.
+const firePower = (power01) => powerUps.active.has('fire') ? THREE.MathUtils.clamp((power01 - 6 / 7) * 7, 0, 1) : 0;
+const FIRE_PX = POWER_ARROW_SPACING / 22; // Fling-Frog px → metres (22px arrow spacing)
+const FIRE_SIZE = 72, FIRE_LIFT = 16;
+const FIRE_ARROW_FRAG = /* glsl */ `
+varying vec2 vUv;
+uniform float uTime, uSeed, uLift;
+uniform vec2 uUp;
+float hash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x), u.y); }
+float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<3;i++){ v+=a*noise(p); p=p*2.03+1.7; a*=0.5; } return v; }
+float sdTriangle(vec2 p, vec2 p0, vec2 p1, vec2 p2){
+  vec2 e0=p1-p0,e1=p2-p1,e2=p0-p2, v0=p-p0,v1=p-p1,v2=p-p2;
+  vec2 pq0=v0-e0*clamp(dot(v0,e0)/dot(e0,e0),0.0,1.0);
+  vec2 pq1=v1-e1*clamp(dot(v1,e1)/dot(e1,e1),0.0,1.0);
+  vec2 pq2=v2-e2*clamp(dot(v2,e2)/dot(e2,e2),0.0,1.0);
+  float s=sign(e0.x*e2.y-e0.y*e2.x);
+  vec2 d=min(min(vec2(dot(pq0,pq0),s*(v0.x*e0.y-v0.y*e0.x)), vec2(dot(pq1,pq1),s*(v1.x*e1.y-v1.y*e1.x))),
+             vec2(dot(pq2,pq2),s*(v2.x*e2.y-v2.y*e2.x)));
+  return -sqrt(d.x)*sign(d.y);
+}
+void main(){
+  vec2 p = (vUv - 0.5) * ${FIRE_SIZE.toFixed(1)} + uUp * uLift;
+  float t = uTime + uSeed * 7.3;
+  vec2 side = vec2(uUp.y, -uUp.x);
+  float rise = dot(p, uUp), lat = dot(p, side);
+  vec2 q = vec2(rise*0.09 - t*3.2, lat*0.34 + sin(t*1.3)*0.3);
+  float n = fbm(q);
+  float up = clamp((rise + 6.0) / 24.0, 0.0, 1.0);
+  vec2 warp = side * (noise(q*1.7 + 9.0) - 0.5) * 3.0 * up;
+  float d = sdTriangle(p + warp, vec2(10.0,0.0), vec2(-5.9,5.4), vec2(-5.9,-5.4));
+  float reach = 1.5 + (3.0 + 26.0*up*up) * n*n*1.8;
+  float heat = clamp(1.0 - d/reach + (n - 0.5)*0.35, 0.0, 1.6);
+  vec3 col = mix(vec3(0.55,0.05,0.02), vec3(1.0,0.35,0.06), smoothstep(0.0,0.5,heat));
+  col = mix(col, vec3(1.0,0.72,0.18), smoothstep(0.55,0.95,heat));
+  col = mix(col, vec3(1.0,0.96,0.72), smoothstep(1.05,1.4,heat));
+  gl_FragColor = vec4(col, smoothstep(0.0,0.45,heat));
+}`;
+const fireArrows = [0, 1].map(i => {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uSeed: { value: i }, uLift: { value: FIRE_LIFT }, uUp: { value: new THREE.Vector2(0, 1) } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: FIRE_ARROW_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(FIRE_SIZE * FIRE_PX, FIRE_SIZE * FIRE_PX), mat);
+  quad.rotation.x = -Math.PI / 2; // local +x = world +x, local +y = world −z
+  const pivot = new THREE.Group();
+  pivot.add(quad);
+  pivot.visible = false;
+  pivot.renderOrder = 3;
+  scene.add(pivot);
+  return pivot;
+});
+const _camFwd = new THREE.Vector3();
+function updateFireArrows(origin, dir, power01, baseY) {
+  const n = power01 === null ? 0 : Math.ceil(firePower(power01) * 2);
+  if (!n) { fireArrows.forEach(a => (a.visible = false)); return; }
+  camera.getWorldDirection(_camFwd); _camFwd.y = 0;
+  if (_camFwd.lengthSq() < 1e-6) _camFwd.set(0, 0, -1);
+  _camFwd.normalize(); // screen-up on the water
+  const th = Math.atan2(dir.x, dir.z) - Math.PI / 2; // pivot local +x → dir
+  // Quad axes in world: x = dir, y = (−sinθ, −cosθ).
+  const ayx = -Math.sin(th), ayz = -Math.cos(th);
+  const upX = _camFwd.x * dir.x + _camFwd.z * dir.z, upY = _camFwd.x * ayx + _camFwd.z * ayz;
+  const t = (performance.now() / 1000) % 300;
+  fireArrows.forEach((a, i) => {
+    a.visible = i < n;
+    if (!a.visible) return;
+    const d = POWER_ARROW_START + (7 + i) * POWER_ARROW_SPACING;
+    const lift = FIRE_LIFT * FIRE_PX; // flames get headroom toward screen-up
+    a.position.set(origin.x + dir.x * d + _camFwd.x * lift, baseY + 0.25, origin.z + dir.z * d + _camFwd.z * lift);
+    a.rotation.y = th;
+    const u = a.children[0].material.uniforms;
+    u.uTime.value = t; u.uUp.value.set(upX, upY);
+  });
+}
+
 
 // --- Frog Slingshot & Flight Physics State ---
 const MAX_PULL = 7.68; // full-power drag distance (m) — 20% shorter than the original 9.6
-// Fling: speed is linear in pull (Fling-Frog style) but the flight is a plain ballistic arc
-// (no air drag: drag made the hop stall). Short airtime keeps the curve flat:
-// apex height = GRAVITY·airtime²/8 (≈2.9 m at full pull), distance = speed·airtime (≈16 m).
 const FLING = {
-  minSpeed: 3.6,     // m/s horizontal at the lightest pull
-  maxSpeed: 17,      // m/s horizontal at full pull
-  drag: 0.0,         // horizontal air drag (1/s); 0 = carries its speed all the way
+  minSpeed: 3.6,     // average horizontal m/s at the lightest pull, before modifiers
+  maxSpeed: 17,      // average horizontal m/s at full pull, before modifiers
+  drag: 0.4,         // horizontal air drag (1/s)
   airtimeMin: 0.45,  // s of hop at the lightest pull
   airtimeMax: 0.95,  // s of hop at full pull
 };
@@ -523,14 +601,17 @@ function updateSlingshotPull(targetBodyXZ) {
   if (pullVec.length() > 0.12) {
     const baseY = frogState.launchPad >= 0 ? lilyPads.surfaceY(frogState.launchPad) : 0;
     updatePowerArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
+    updateFireArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
   } else {
     powerArrows.visible = false;
+    updateFireArrows(null, null, null, 0);
   }
 }
 
 function releaseSlingshotPull() {
   frogState.isPulling = false;
   powerArrows.visible = false;
+  updateFireArrows(null, null, null, 0);
 
   const pullVec = new THREE.Vector3(
     dragAnchorWorld.x - frogState.pos.x,
@@ -609,16 +690,22 @@ function massFlingFactor() {
   return Math.max(0.55, Math.pow(frogController.baseMass / frogController.mass, MASS_FLING_EXP));
 }
 
+// Distance traveled per unit of initial horizontal speed under exponential air drag.
+function dragDistanceFactor(seconds) {
+  return FLING.drag === 0 ? seconds : -Math.expm1(-FLING.drag * seconds) / FLING.drag;
+}
+
 function computeLaunchVelocity(pullVec, power) {
-  // Fling-Frog feel: power is linear in pull, speed = MIN + power·(MAX−MIN), and air drag
-  // (FLING.drag) eases the frog out — a fast snap off the pad that glides into the catch.
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
-  const hSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * slider * powerUps.mods.flingMul
+  // Each burning arrow showing adds +15% launch power.
+  const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider * powerUps.mods.flingMul
     * massFlingFactor();
   const dir = pullVec.clone().normalize();
-  // The hop is cosmetic height: airtime grows with power; the drag decides the distance.
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
   const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft;
+  // Cover the original distance over this hop's airtime, with more speed at release.
+  const hSpeed = averageSpeed * airtime / dragDistanceFactor(airtime);
   return new THREE.Vector3(dir.x * hSpeed, GRAVITY * airtime / 2, dir.z * hSpeed);
 }
 
@@ -806,6 +893,8 @@ function animate(now) {
 
   if (bugs) {
     powerUps.update(rawDt);
+    // Flames animate every frame, not just when the drag handler runs (pointer still → frozen fire).
+    for (const f of fireArrows) if (f.visible) f.children[0].material.uniforms.uTime.value = (performance.now() / 1000) % 300;
     if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
     bugs.update(dt, frogState.padIndex);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
@@ -845,10 +934,13 @@ function animate(now) {
     // 3. Airborne Flight & Bouncy Ground Landing Physics
     if (frogState.isAirborne) {
       frogState.vel.y -= GRAVITY * dt;
+      frogState.pos.y += frogState.vel.y * dt;
+      const travel = dragDistanceFactor(dt);
+      frogState.pos.x += frogState.vel.x * travel;
+      frogState.pos.z += frogState.vel.z * travel;
       const drag = Math.exp(-FLING.drag * dt);
       frogState.vel.x *= drag;
       frogState.vel.z *= drag;
-      frogState.pos.addScaledVector(frogState.vel, dt);
 
       const r = Math.hypot(frogState.pos.x, frogState.pos.z);
       const limit = pond.radiusToward(frogState.pos.x, frogState.pos.z) - 0.55;

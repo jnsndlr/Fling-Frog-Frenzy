@@ -23,7 +23,7 @@ export const BUG_TYPES = {
     powerUp: { id: 'superFling', duration: 8 } },
   ladybug: { model: './bug-kit.glb?v=1', node: 'Bug_Ladybug', clip: 'Ladybug_Hover',
     count: 2, scale: 2, speed: 7.5, rest: 6, mass: 0.1, trail: 'ember',
-    powerUp: { id: 'longTongue', duration: 10 } },
+    powerUp: { id: 'fire', duration: 10 } }, // +2 burning power arrows
   mosquito: { model: './bug-kit.glb?v=1', node: 'Bug_Mosquito', clip: 'Mosquito_Hover',
     count: 3, scale: 2, speed: 9, rest: 3, mass: 0.03,
     powerUp: { id: 'slowMo', duration: 4 } },
@@ -43,6 +43,7 @@ export const POWER_UPS = {
   superFling: { mods: { flingMul: 1.5 } },
   heavy:      { mods: { massMul: 3 } },     // bugs eaten while active count triple
   slowMo:     { mods: { timeScale: 0.5 } },
+  fire:       { mods: {} },             // ladybug: 2 burning arrows past full pull (main.js)
   frenzy:     { mods: { reachMul: 1.5, flingMul: 1.3 } }, // rare sparkle bug
 };
 
