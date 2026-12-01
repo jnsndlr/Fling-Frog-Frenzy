@@ -6,7 +6,7 @@ A breakdown of the mechanics and features in the Fling Frog Classic prototype (`
 
 ## 1. Slingshot fling (core input)
 - **Grab:** a left press within ~1.15 m of the frog (raycast to the ground plane) starts a pull.
-- **Tongue anchor:** the tongue tip pins to the press point (0.24 m up, on a peg marker). The tongue stays stuck while the body is dragged back, like a slingshot band.
+- **Tongue anchor:** the tongue tip pins to the frog’s starting spot, just above the surface. The tongue stays stuck while the body is dragged back, like a slingshot band.
 - **Pull:** the body follows the cursor, clamped to a max pull of 2.4 m, and faces the anchor. Its nose tilts down by up to 0.14 rad, and it lifts slightly off the ground as tension builds.
 - **Cancel:** releasing with a pull under 0.18 m cancels the fling and the frog settles.
 - **Launch velocity:**

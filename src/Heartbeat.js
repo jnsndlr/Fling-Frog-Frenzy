@@ -1,5 +1,4 @@
-// HEARTBEAT — the bass's audio warning (Fling-Frog-style rising bubble pops that speed up),
-// plus a deep boom for the strike itself. Shares its Web Audio context with the landing splat.
+// The bass's rising bubble warning and sampled effects share one Web Audio context.
 
 let ctx = null;
 function audio() {
@@ -12,46 +11,43 @@ function audio() {
   return ctx;
 }
 
-let splatBuffer = null;
-let splatLoading = false;
+const samples = new Map();
 
-/** Unlock audio and prepare the landing sample on the first player input. */
-export async function unlockAudio() {
-  const c = audio();
-  if (!c || splatBuffer || splatLoading) return;
-  splatLoading = true;
+async function loadSample(c, file) {
+  if (samples.has(file)) return;
+  samples.set(file, null); // Loading; another input can arrive before decoding finishes.
   try {
-    const response = await fetch(new URL('../frogsplat.mp3', import.meta.url));
+    const response = await fetch(new URL('../' + file, import.meta.url));
     if (!response.ok) throw new Error(response.statusText);
-    splatBuffer = await c.decodeAudioData(await response.arrayBuffer());
+    samples.set(file, await c.decodeAudioData(await response.arrayBuffer()));
   } catch (error) {
-    console.warn('Could not load landing splat', error);
-  } finally {
-    splatLoading = false;
+    samples.delete(file);
+    console.warn('Could not load ' + file, error);
   }
 }
 
-export function landingSplat() {
-  if (!splatBuffer) return;
-  const source = ctx.createBufferSource();
-  source.buffer = splatBuffer;
-  source.connect(ctx.destination);
-  source.start();
+/** Unlock audio and preload the short effects on the first player input. */
+export async function unlockAudio() {
+  const c = audio();
+  const files = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3'];
+  if (c) await Promise.all(files.map(file => loadSample(c, file)));
 }
 
-function thump(at, gain, freq = 62, len = 0.16) {
-  const c = ctx;
-  const o = c.createOscillator(), g = c.createGain();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(freq, at);
-  o.frequency.exponentialRampToValueAtTime(freq * 0.55, at + len);
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + len);
-  o.connect(g).connect(c.destination);
-  o.start(at);
-  o.stop(at + len + 0.02);
+function playSample(file, offset = 0, playbackRate = 1) {
+  const buffer = samples.get(file);
+  if (!buffer) return;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = playbackRate;
+  source.connect(ctx.destination);
+  source.start(0, offset);
 }
+
+export function landingSplat() { playSample('frogsplat.mp3'); }
+export function hawkScreech() { playSample('hawk-screech.mp3', 0.05); } // Skip leading silence.
+export function launchSwish(power) { playSample('swish2.mp3', 0.048, 1 + 0.12 * power); }
+export function waterSplash() { playSample('splash.mp3'); }
+export function fishSplash() { playSample('fish-splash.mp3'); }
 
 let pending = [];
 
@@ -92,21 +88,3 @@ export function heartbeat(seconds = 0.5) {
 }
 
 export function stopHeartbeat() { pending.forEach(clearTimeout); pending = []; }
-
-/** Deep boom + crack for the strike. */
-export function strikeBoom() {
-  const c = audio();
-  if (!c) return;
-  stopHeartbeat();
-  const at = c.currentTime;
-  thump(at, 0.9, 48, 0.45);
-  // Short noise burst = water crack.
-  const n = c.createBuffer(1, c.sampleRate * 0.25, c.sampleRate), d = n.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
-  const src = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter();
-  f.type = 'lowpass'; f.frequency.value = 1800;
-  g.gain.value = 0.5;
-  src.buffer = n;
-  src.connect(f).connect(g).connect(c.destination);
-  src.start(at);
-}

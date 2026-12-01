@@ -603,6 +603,18 @@ export class FrogController {
   }
 
   _updateTongueAndJaw(dt, isAirborne, velocity) {
+    // Airborne leash: a tongue stretched past maxAirTongueLen lets go and snaps home.
+    if (isAirborne && Number.isFinite(this.maxAirTongueLen)) {
+      const target = this.tonguePin.active || this.tonguePin.retracting ? this.tonguePin.worldAnchor
+        : this.tongueAnim.active ? this.tongueAnim.worldTarget : null;
+      if (target && this.bones.Jaw.getWorldPosition(_v2).distanceTo(target) > this.maxAirTongueLen) {
+        this._cancelDart();
+        this.tongueAnim.active = false;
+        this.tonguePin.active = false;
+        this.tonguePin.retracting = false;
+        this.tonguePin.extend = 0.0;
+      }
+    }
     let tongueExtend = 0.0;
     let activeWorldTarget = null;
     let animJaw = 0.0;
@@ -703,8 +715,10 @@ export class FrogController {
       const segVec = new THREE.Vector3();
       let lastQuat = this.tongueTip.restQuat;
 
-      // Uniform (1,1,1) bone scale keeps vertex normals 100% clean across the stretched shaft & bulbous tip!
-      const tipCapLen = Math.min(0.032, totalDist * 0.15);
+      // Local Y runs along the tongue. Plump its cross-section as it unfurls.
+      const fullness = THREE.MathUtils.smoothstep(tongueExtend, 0, 1);
+      const tipScale = 1 + 0.95 * fullness;
+      const tipCapLen = Math.min(0.032 * tipScale, totalDist * 0.15);
       const shaftMax = Math.max(0.65, 1.0 - tipCapLen / totalDist);
 
       for (let i = 0; i < 8; i++) {
@@ -720,13 +734,13 @@ export class FrogController {
         entry.bone.position.copy(pa);
         _q1.setFromUnitVectors(this.tongueRestDir, dir);
         entry.bone.quaternion.copy(_q1).multiply(entry.restQuat);
-        entry.bone.scale.set(1, 1, 1);
+        entry.bone.scale.set(1 + 0.6 * fullness, 1, 1 + 0.85 * fullness);
         lastQuat = entry.bone.quaternion;
       }
 
       this.tongueTip.bone.position.copy(p2);
       this.tongueTip.bone.quaternion.copy(lastQuat);
-      this.tongueTip.bone.scale.set(1, 1, 1);
+      this.tongueTip.bone.scale.setScalar(tipScale);
     } else {
       for (let i = 0; i < 8; i++) {
         const entry = this.tongueBones[i];

@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { BEHAVIORS } from './BugTypes.js';
+import { BugTrail } from './BugTrail.js';
 
-/**
- * A swarm of flying bugs that hover and wander over the lily pads. The frog's tongue
- * auto-snaps any bug that drifts within reach (on a pad or mid-fling), Fling Frog style;
- * each one eaten adds mass. Eaten bugs respawn elsewhere so the pond keeps ~`count` bugs.
- */
+const previousPosition = new THREE.Vector3();
+const canLand = pad => pad && !pad.sinking && !pad.swallowed && !(pad.underTimer > 0) && pad.shrink >= 0.9;
+
+/** Bugs perch on drifting lily pads and fly between them. */
 export class Bugs {
   /** `kinds` = [{ key, def (from BUG_TYPES), gltf }]. */
   constructor(kinds, lilyPads, opts = {}) {
@@ -14,7 +13,7 @@ export class Bugs {
     this.opts = {
       reach: 3.2,          // tongue range (m)
       heightMin: 0.8, heightMax: 2.6,
-      wanderRadius: 2.5,   // how far a bug strays from its home point
+      hopRadius: 22,       // prefer flights between nearby pads
       respawnDelay: 1.5,
       ...opts,
     };
@@ -23,7 +22,6 @@ export class Bugs {
     for (const k of kinds) {
       for (let i = 0; i < (k.def.count ?? 1); i++) this.bugs.push(this._make(k));
     }
-    this.bugs.forEach(b => this._place(b));
   }
 
   _make({ key, def, gltf }) {
@@ -36,6 +34,8 @@ export class Bugs {
     const clip = (def.clip ? THREE.AnimationClip.findByName(gltf.animations, def.clip) : gltf.animations[0]) || null;
     mesh.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     this.group.add(mesh);
+    const trail = def.trail ? new BugTrail(def.trail) : null;
+    if (trail) this.group.add(trail.mesh);
     let mixer = null;
     if (clip) {
       mixer = new THREE.AnimationMixer(mesh);
@@ -44,50 +44,117 @@ export class Bugs {
       a.timeScale = 0.9 + Math.random() * 0.3;
       a.play();
     }
-    return { kind: key, def, state: {}, speedMul: 1, mesh, mixer, home: new THREE.Vector3(), target: new THREE.Vector3(),
-      vel: new THREE.Vector3(), phase: Math.random() * 10, alive: true, respawnT: 0, targeted: false };
+    mesh.visible = false;
+    mesh.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(mesh, true);
+    return {
+      kind: key, def, mesh, mixer, trail, footOffset: bounds.isEmpty() ? 0 : -bounds.min.y,
+      pad: null, padIndex: -1, flying: false, restLeft: 0,
+      start: new THREE.Vector3(), vel: new THREE.Vector3(),
+      alive: false, targeted: false, respawnT: 0,
+    };
   }
 
-  /** Put a bug above a random pad (not the one the frog's on, if `avoid` given). */
-  _place(b, avoid = null) {
-    const pads = this.pads.pads;
-    let pad;
-    for (let tries = 0; tries < 10; tries++) {
-      pad = pads[Math.floor(Math.random() * pads.length)];
-      if (!avoid || Math.hypot(pad.x - avoid.x, pad.z - avoid.z) > 6) break;
+  _choosePad(b, frogPad, avoid = null) {
+    const available = [], nearby = [];
+    for (const [i, pad] of this.pads.pads.entries()) {
+      if (i === frogPad || pad === b.pad || !canLand(pad)) continue;
+      if (avoid && Math.hypot(pad.x - avoid.x, pad.z - avoid.z) <= 6) continue;
+      if (this.bugs.some(other => other.alive && other.pad === pad)) continue;
+      available.push(i);
+      const pos = b.mesh.position;
+      if (b.alive && Math.hypot(pad.x - pos.x, pad.z - pos.z) <= this.opts.hopRadius) nearby.push(i);
     }
-    const o = this.opts;
-    b.home.set(pad.x, o.heightMin + Math.random() * (o.heightMax - o.heightMin), pad.z);
-    b.mesh.position.copy(b.home);
-    b.target.copy(b.home);
-    b.vel.set(0, 0, 0); b.state = {};
-    b.alive = true; b.targeted = false;
-    b.mesh.visible = true;
+    const choices = nearby.length ? nearby : available;
+    return choices.length ? choices[Math.floor(Math.random() * choices.length)] : -1;
   }
 
-  update(dt, t, frogPos = null) {
-    const o = this.opts;
+  _perch(b) {
+    const { x, z } = b.pad;
+    b.mesh.position.set(x, this.pads.surfaceAt(b.padIndex, x, z) + b.footOffset, z);
+    b.vel.set(0, 0, 0);
+  }
+
+  _depart(b, index) {
+    b.padIndex = index;
+    b.pad = this.pads.pads[index];
+    b.start.copy(b.mesh.position);
+    const dx = b.pad.x - b.start.x, dz = b.pad.z - b.start.z;
+    const distance = Math.hypot(dx, dz);
+    b.mesh.rotation.y = Math.atan2(dx, dz) + (b.def.yawOffset ?? 0);
+    b.sideX = -dz / (distance || 1);
+    b.sideZ = dx / (distance || 1);
+    b.amplitude = THREE.MathUtils.randFloat(0.3, 0.7);
+    b.wiggles = THREE.MathUtils.randFloat(6, 10);
+    b.height = THREE.MathUtils.randFloat(this.opts.heightMin, this.opts.heightMax);
+    b.duration = Math.max(0.6, distance / (b.def.speed * THREE.MathUtils.randFloat(0.85, 1.15)));
+    b.flightTime = 0;
+    b.flying = true;
+  }
+
+  _fly(b, dt) {
+    const pos = b.mesh.position;
+    previousPosition.copy(pos);
+    b.flightTime += dt;
+    const u = Math.min(1, b.flightTime / b.duration);
+    if (u === 1) {
+      b.flying = false;
+      b.restLeft = b.def.rest;
+      this._perch(b);
+      return;
+    }
+    const { x, z } = b.pad;
+    const y = this.pads.surfaceAt(b.padIndex, x, z) + b.footOffset;
+    // Fling Frog's sideways zigzag tapers into the landing. Lift it into a 3D arc.
+    const side = Math.sin(u * Math.PI * 2 * b.wiggles) * b.amplitude * (1 - u);
+    pos.set(THREE.MathUtils.lerp(b.start.x, x, u) + b.sideX * side,
+      THREE.MathUtils.lerp(b.start.y, y, u) + Math.sin(Math.PI * u) * b.height,
+      THREE.MathUtils.lerp(b.start.z, z, u) + b.sideZ * side);
+    if (dt > 0) b.vel.subVectors(pos, previousPosition).divideScalar(dt);
+  }
+
+  update(dt, frogPad = -1) {
     for (const b of this.bugs) {
+      if (b.targeted) continue; // frozen while the tongue is on its way
       if (!b.alive) {
         b.respawnT -= dt;
-        if (b.respawnT <= 0) this._place(b, this._avoid);
+        if (b.respawnT > 0) continue;
+        const index = this._choosePad(b, frogPad, b.avoid);
+        if (index < 0) { b.respawnT = 0.3; continue; }
+        b.padIndex = index;
+        b.pad = this.pads.pads[index];
+        b.alive = b.mesh.visible = true;
+        b.flying = false;
+        b.restLeft = Math.random() * b.def.rest; // stagger the first departures
+        b.avoid = null;
+        this._perch(b);
         continue;
       }
-      if (b.targeted) continue; // frozen while the tongue is on its way
-      b.mixer?.update(dt);
-      (BEHAVIORS[b.def.behavior] || BEHAVIORS.wander)(b, { dt, t, opts: o, frogPos });
-      const desired = b.target.clone().sub(b.mesh.position);
-      const spd = (b.def.speed ?? 1.4) * b.speedMul;
-      if (desired.lengthSq() > 1e-6) desired.setLength(Math.min(spd, desired.length() * 3));
-      b.vel.lerp(desired, 1 - Math.exp(-2.5 * dt));
-      b.mesh.position.addScaledVector(b.vel, dt);
-      b.mesh.position.y += Math.sin(t * 5 + b.phase) * 0.15 * dt; // bob
-      // Face direction of travel (model nose points +Z; per-type yawOffset corrects others).
-      if (b.vel.lengthSq() > 1e-3) {
-        const yaw = Math.atan2(b.vel.x, b.vel.z) + (b.def.yawOffset ?? 0);
-        b.mesh.rotation.y += Math.atan2(Math.sin(yaw - b.mesh.rotation.y), Math.cos(yaw - b.mesh.rotation.y)) * (1 - Math.exp(-6 * dt));
+
+      b.mixer?.update(dt * (b.flying ? 1 : 0.5));
+      const valid = this.pads.pads[b.padIndex] === b.pad && canLand(b.pad);
+      if (!b.flying && valid) {
+        this._perch(b);
+        b.restLeft -= dt;
+        if (b.restLeft > 0) continue;
       }
+      if (!b.flying || !valid || b.padIndex === frogPad) {
+        const next = this._choosePad(b, frogPad);
+        if (next < 0) {
+          if (valid && !b.flying) b.restLeft = 0.3;
+          else {
+            b.alive = b.mesh.visible = false;
+            b.pad = null;
+            b.respawnT = 0.3;
+          }
+          continue;
+        }
+        this._depart(b, next);
+      }
+      this._fly(b, dt);
     }
+    // Existing drops keep drifting and fading while a bug is caught or respawning.
+    for (const b of this.bugs) b.trail?.update(dt, b);
   }
 
   /** Nearest live, untargeted bug within `range` of `pos`, or null. */
@@ -106,6 +173,6 @@ export class Bugs {
     b.alive = false; b.targeted = false;
     b.mesh.visible = false;
     b.respawnT = this.opts.respawnDelay;
-    this._avoid = frogPos.clone();
+    b.avoid = frogPos.clone();
   }
 }

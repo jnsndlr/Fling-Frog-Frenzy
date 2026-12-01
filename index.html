@@ -14,6 +14,16 @@
     }
     #scene { display: block; width: 100vw; height: 100vh; cursor: grab; }
     #scene:active { cursor: grabbing; }
+    .bug-counter {
+      position: fixed; top: 16px; right: 16px; z-index: 5;
+      display: flex; align-items: center; gap: 8px;
+      background: rgba(24, 24, 30, 0.82); backdrop-filter: blur(10px);
+      border: 1px solid rgba(170, 230, 100, 0.22); border-radius: 14px;
+      padding: 8px 16px; font-size: 26px; font-weight: 800; color: #b7f24b;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.4); user-select: none; pointer-events: none;
+    }
+    .bug-counter.bump { animation: bugBump 0.3s ease-out; }
+    @keyframes bugBump { 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
     .hud {
       position: fixed;
       top: 16px;
@@ -95,6 +105,7 @@
 </head>
 <body>
   <canvas id="scene"></canvas>
+  <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span></div>
   <div class="hud">
     <h1>Fling Frog Frenzy</h1>
     <div id="status">Loading frog.glb...</div>
@@ -114,11 +125,11 @@
     <div class="tab-panel active" data-panel="fling">
       <div class="slider-row">
         <label for="flingPower">Slingshot Power</label>
-        <input id="flingPower" type="range" min="0.7" max="3.0" step="0.01" value="2.20" data-detents="1.0,1.5,2.0,2.2,2.5,3.0" />
+        <input id="flingPower" type="range" min="0.7" max="9.0" step="0.01" value="4.05" data-detents="1.0,2.2,3.0,4.5,6.0,9.0" />
       </div>
       <div class="slider-row">
-        <label for="arcLoft">Arc Loft (lower = flatter, same distance) — <span id="arcLoftVal">0.70</span></label>
-        <input id="arcLoft" type="range" min="0.4" max="1.2" step="0.01" value="0.70" data-detents="0.5,0.7,1.0" />
+        <label for="arcLoft">Arc Loft (lower = flatter, same distance) — <span id="arcLoftVal">0.81</span></label>
+        <input id="arcLoft" type="range" min="0.4" max="1.2" step="0.01" value="0.81" data-detents="0.5,0.7,1.0" />
       </div>
       <div class="slider-row">
         <label for="floppiness">Limb Floppiness (Air Trail)</label>
@@ -131,24 +142,24 @@
     </div>
     <div class="tab-panel" data-panel="grab">
       <div class="slider-row">
-        <label for="grabReach">Tongue Grab Reach (m past rim) — <span id="grabReachVal">5.0</span></label>
-        <input id="grabReach" type="range" min="0" max="10" step="0.1" value="5.0" data-detents="2.6,4,6" />
+        <label for="grabReach">Tongue Grab Reach (× pad radius) — <span id="grabReachVal">2.0</span></label>
+        <input id="grabReach" type="range" min="1" max="3" step="0.1" value="2" />
       </div>
       <div class="slider-row">
-        <label for="grabSpeed">Max Grab Speed (m/s) — <span id="grabSpeedVal">12.0</span></label>
-        <input id="grabSpeed" type="range" min="2" max="25" step="0.5" value="12" data-detents="8,12" />
+        <label for="grabSpeed">Max Grab Speed (m/s) — <span id="grabSpeedVal">35.5</span></label>
+        <input id="grabSpeed" type="range" min="2" max="60" step="0.5" value="35.5" data-detents="15.6,25,40" />
       </div>
       <div class="slider-row">
-        <label for="grabHeight">Max Grab Height (m) — <span id="grabHeightVal">7.0</span></label>
-        <input id="grabHeight" type="range" min="1" max="12" step="0.5" value="7" data-detents="4" />
+        <label for="grabHeight">Max Grab Height (m) — <span id="grabHeightVal">2.0</span></label>
+        <input id="grabHeight" type="range" min="1" max="12" step="0.5" value="2" data-detents="4" />
       </div>
       <div class="slider-row">
         <label for="grabSteer">Reel Strength — <span id="grabSteerVal">18</span></label>
         <input id="grabSteer" type="range" min="2" max="30" step="1" value="18" data-detents="10" />
       </div>
       <div class="slider-row">
-        <label for="grabPull">Tongue Yank (m/s²) — <span id="grabPullVal">30</span></label>
-        <input id="grabPull" type="range" min="0" max="80" step="1" value="30" data-detents="30" />
+        <label for="grabPull">Tongue Yank (m/s²) — <span id="grabPullVal">0</span></label>
+        <input id="grabPull" type="range" min="0" max="80" step="1" value="0" data-detents="0,30" />
       </div>
     </div>
     <div class="tab-panel" data-panel="camera">
@@ -161,11 +172,15 @@
       </div>
       <div class="slider-row">
         <label for="camDistance">Camera Distance</label>
-        <input id="camDistance" type="range" min="3" max="40" step="0.1" value="30" data-detents="5,10,14.1,20,30" />
+        <input id="camDistance" type="range" min="3" max="40" step="0.1" value="40" data-detents="5,10,14.1,20,30" />
       </div>
       <div class="slider-row">
         <label for="camPitch">Camera Pitch</label>
         <input id="camPitch" type="range" min="5" max="85" step="0.5" value="37.5" data-detents="15,30,37.5,45,60" />
+      </div>
+      <div class="slider-row">
+        <label for="camShake">Landing Screen Shake — <span id="camShakeVal">3.0</span>×</label>
+        <input id="camShake" type="range" min="0" max="5" step="0.1" value="3" data-detents="0,1,2,3" />
       </div>
       <div class="slider-row">
         <label for="camFollow"><input id="camFollow" type="checkbox" /> Follow-behind camera — speed <span id="camFollowVal">1.5</span></label>
@@ -178,7 +193,7 @@
     <div class="tab-panel" data-panel="pond">
       <div class="slider-row">
         <label for="padDensity">Pad Density</label>
-        <input id="padDensity" type="range" min="0.3" max="1.5" step="0.05" value="1.0" data-detents="0.5,1.0,1.25" />
+        <input id="padDensity" type="range" min="0.3" max="1.5" step="0.05" value="1.5" data-detents="0.5,1.0,1.25" />
       </div>
       <button id="btnReshuffle" style="width:100%; margin-bottom:6px;">Reshuffle Pads (P)</button>
       <button id="btnReset" style="width:100%; margin-top:2px;">Reset Position</button>
@@ -188,8 +203,8 @@
       <pre id="debug" style="font:11px/1.5 ui-monospace,Menlo,monospace;color:#d8f5b0;background:rgba(0,0,0,0.35);border-radius:8px;padding:8px 10px;margin-top:10px;white-space:pre;"></pre>
       <button id="btnCopyDebug" style="width:100%; margin-top:6px;">Copy values</button>
     </div>
-    <div class="tip"><strong>How to fling:</strong> Grab the frog and pull it back—its tongue stays stuck to the peg like a slingshot! Release to launch and watch its legs trail behind.</div>
+    <div class="tip"><strong>How to fling:</strong> Grab the frog and pull it back—its sticky tongue stretches like a slingshot! Release to launch and watch its legs trail behind.</div>
   </div>
-  <script type="module" src="./src/main.js?v=52"></script>
+  <script type="module" src="./src/main.js?v=57"></script>
 </body>
 </html>

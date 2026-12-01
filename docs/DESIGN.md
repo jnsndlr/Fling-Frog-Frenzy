@@ -3,7 +3,7 @@
 **Deadline:** 2026-12-18 11:59pm PT. **Pitch:** a 3D frog brawl on a sinking lily-pad pond. You and 3 named rival bots fling yourselves between pads to eat bugs; most bugs at the buzzer wins.
 
 ## What carries over from the prototype (and what doesn't)
-The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`) is a single-frog toy: drag-to-slingshot with the tongue pinned to a peg, spring-chain floppy limbs, blink/jaw/tongue-dart, slow-mo, an OrbitControls camera and a debug HUD. Plain JS, three@0.170 loaded from the unpkg CDN.
+The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`) is a single-frog toy: drag-to-slingshot with the tongue stuck to the launch spot, spring-chain floppy limbs, blink/jaw/tongue-dart, slow-mo, an OrbitControls camera and a debug HUD. Plain JS, three@0.170 loaded from the unpkg CDN.
 
 - **Carries over:** theme, setting, the frog art (`frog.glb` / `frog.blend`), the *feel* we're aiming for. General helpers (spring math, screen-to-ground raycast) may be rewritten freely.
 - **Rebuilt from scratch (jam rule: new work):** all gameplay — fling, physics, pads, bots, scoring, camera, HUD. New repo layout: Vite + TypeScript.
