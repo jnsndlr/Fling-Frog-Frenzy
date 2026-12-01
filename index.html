@@ -153,6 +153,13 @@
     </div>
     <div class="tab-panel" data-panel="camera">
       <div class="slider-row">
+        <label for="renderResolution">Render resolution</label>
+        <select id="renderResolution">
+          <option value="1" selected>1× (lower power)</option>
+          <option value="2">2× (sharper)</option>
+        </select>
+      </div>
+      <div class="slider-row">
         <label for="camDistance">Camera Distance</label>
         <input id="camDistance" type="range" min="3" max="40" step="0.1" value="30" data-detents="5,10,14.1,20,30" />
       </div>
@@ -183,6 +190,6 @@
     </div>
     <div class="tip"><strong>How to fling:</strong> Grab the frog and pull it back—its tongue stays stuck to the peg like a slingshot! Release to launch and watch its legs trail behind.</div>
   </div>
-  <script type="module" src="./src/main.js?v=49"></script>
+  <script type="module" src="./src/main.js?v=50"></script>
 </body>
 </html>

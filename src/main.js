@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js?v=flail2';
-import { Pond } from './Pond.js?v=15';
-import { LilyPads } from './LilyPads.js?v=13';
+import { Pond } from './Pond.js?v=16';
+import { LilyPads } from './LilyPads.js?v=14';
 import { Splash } from './Splash.js?v=1';
 import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
@@ -19,7 +19,9 @@ import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.j
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const resolution = document.getElementById('renderResolution');
+renderer.setPixelRatio(Number(resolution.value));
+resolution.addEventListener('change', () => renderer.setPixelRatio(Number(resolution.value)));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -773,17 +775,33 @@ window.addEventListener('resize', () => {
 });
 
 // --- Main Loop ---
-const clock = new THREE.Clock();
+const FRAME_MS = 1000 / 60;
+let nextFrameAt = 0;
+let previousFrameAt;
+let elapsedTime = 0;
 
-function animate() {
+document.addEventListener('visibilitychange', () => {
+  previousFrameAt = undefined;
+  nextFrameAt = 0;
+});
+
+function animate(now) {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(clock.getDelta(), 0.05);
+  // Keep a fractional deadline so 120/144 Hz displays average 60 updates/s.
+  // A small tolerance absorbs the rounding of browser frame timestamps.
+  if (document.hidden || now + 0.5 < nextFrameAt) return;
+  if (!nextFrameAt || now - nextFrameAt >= FRAME_MS) nextFrameAt = now;
+  nextFrameAt += FRAME_MS;
+  const seconds = previousFrameAt === undefined ? 0 : (now - previousFrameAt) / 1000;
+  previousFrameAt = now;
+  elapsedTime += seconds;
+  const rawDt = Math.min(seconds, 0.05);
   const dt = rawDt * frogState.timeScale * powerUps.mods.timeScale;
-  pond.update(clock.elapsedTime);
+  pond.update(elapsedTime);
 
   if (bugs) {
     powerUps.update(rawDt);
-    bugs.update(dt, clock.elapsedTime, frogState.pos);
+    bugs.update(dt, elapsedTime, frogState.pos);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
@@ -1073,7 +1091,7 @@ function animate() {
     fitShadowToView();
   }
 
-  lilyPads.update(clock.elapsedTime);
+  lilyPads.update(elapsedTime, camera.position);
   splash.update(dt);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
@@ -1266,4 +1284,4 @@ document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
   setTimeout(() => (e.target.textContent = 'Copy values'), 1200);
 });
 
-animate();
+requestAnimationFrame(animate);

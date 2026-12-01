@@ -7,6 +7,9 @@ import * as THREE from 'three';
 // ==============================================================================
 
 const TAU = Math.PI * 2;
+// (x frequency, z frequency, angular speed, amplitude), shared with the water shader.
+const SWELL_A = new THREE.Vector4(0.25, 0, 0.9, 0.05);
+const SWELL_B = new THREE.Vector4(0.08, 0.31, -1.1, 0.04);
 
 const MAX_RIPPLES = 8;
 // Basin drops to full depth by this normalised radius (shallows = the band beyond it).
@@ -271,29 +274,22 @@ export class Pond {
 
   /** Swell height (relative to waterLevel) at local x,z; shared with floating things. */
   swellAt(x, z, time = this._time || 0) {
-    return Math.sin(x * 0.25 + time * 0.9) * 0.05 +
-      Math.sin(z * 0.31 - time * 1.1 + x * 0.08) * 0.04;
+    return SWELL_A.w * Math.sin(SWELL_A.x * x + SWELL_A.y * z + SWELL_A.z * time)
+      + SWELL_B.w * Math.sin(SWELL_B.x * x + SWELL_B.y * z + SWELL_B.z * time);
   }
 
   /** Swell slope [dy/dx, dy/dz] at x,z. */
-  swellSlope(x, z, time = this._time || 0) {
-    const b = Math.cos(z * 0.31 - time * 1.1 + x * 0.08) * 0.04;
-    return [Math.cos(x * 0.25 + time * 0.9) * 0.05 * 0.25 + b * 0.08, b * 0.31];
+  swellSlope(x, z, time = this._time || 0, out = []) {
+    const a = SWELL_A.w * Math.cos(SWELL_A.x * x + SWELL_A.y * z + SWELL_A.z * time);
+    const b = SWELL_B.w * Math.cos(SWELL_B.x * x + SWELL_B.y * z + SWELL_B.z * time);
+    out[0] = a * SWELL_A.x + b * SWELL_B.x;
+    out[1] = a * SWELL_A.y + b * SWELL_B.y;
+    return out;
   }
 
   update(time) {
     this._time = time;
     this.rippleTime.value = time;
-    // Gentle swell: displace water vertices with two crossing wave trains.
-    // (Splash ripples are too fine for this mesh; they live in the water shader.)
-    const pos = this.waterGeo.attributes.position;
-    const base = this.waterBase;
-    for (let i = 0; i < pos.count; i++) {
-      const x = base[i * 3], z = base[i * 3 + 2];
-      pos.setY(i, this.swellAt(x, z, time));
-    }
-    pos.needsUpdate = true;
-    this.waterGeo.computeVertexNormals(); // cheap enough; keeps swell shading
     this.causticLight.intensity = 0.55 + Math.sin(time * 1.3) * 0.08;
   }
 
@@ -489,7 +485,8 @@ export class Pond {
       const R = (this.radiusAt(t) + 1.0) * u;
       return new THREE.Vector3(Math.cos(t) * R, 0, Math.sin(t) * R);
     });
-    this.waterBase = Float32Array.from(this.waterGeo.attributes.position.array);
+    this.waterGeo.computeBoundingSphere();
+    this.waterGeo.boundingSphere.radius += SWELL_A.w + SWELL_B.w;
     const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, metalness: 0.0 });
     const harm = this.harmonics.map(h => new THREE.Vector3(h.k, h.a, h.phase));
     mat.onBeforeCompile = shader => {
@@ -497,13 +494,25 @@ export class Pond {
         uRipples: { value: this.rippleUniforms },
         uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
+        uSwellA: { value: SWELL_A }, uSwellB: { value: SWELL_B },
         uPondR: { value: this.radius },
         uHarm: { value: harm },
         uShelfIn: { value: SHELF_IN },
         uDepth: { value: this.depth },
       });
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRipWorld;')
+        .replace('#include <common>', `#include <common>
+varying vec3 vRipWorld;
+uniform vec4 uSwellA, uSwellB;
+uniform float uRippleTime;`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+  vec2 swellPhase = vec2(dot(position.xz, uSwellA.xy), dot(position.xz, uSwellB.xy))
+    + uRippleTime * vec2(uSwellA.z, uSwellB.z);
+  vec2 swellGrad = cos(swellPhase) * vec2(uSwellA.w, uSwellB.w);
+  vec2 slope = swellGrad.x * uSwellA.xy + swellGrad.y * uSwellB.xy;
+  objectNormal = normalize(vec3(-slope.x, 1.0, -slope.y));`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+  transformed.y += dot(sin(swellPhase), vec2(uSwellA.w, uSwellB.w));`)
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRipWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + WATER_GLSL)
@@ -519,7 +528,7 @@ export class Pond {
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   totalEmissiveRadiance += wCol * 0.18 + vec3(0.85, 0.97, 1.0) * wSparkle;`);
     };
-    mat.customProgramCacheKey = () => 'pond-water-v3';
+    mat.customProgramCacheKey = () => 'pond-water-v4';
     const mesh = new THREE.Mesh(this.waterGeo, mat);
     mesh.position.y = this.waterLevel;
     mesh.receiveShadow = true;
