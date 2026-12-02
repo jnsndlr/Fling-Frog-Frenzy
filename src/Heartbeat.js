@@ -1,33 +1,70 @@
-// HEARTBEAT — the bass's audio warning (Fling-Frog-style rising bubble pops that speed up),
-// plus a deep boom for the strike itself. All synthesized with Web Audio, no assets.
+// The bass's rising bubble warning and sampled effects share one Web Audio context.
 
 let ctx = null;
-function audio() {
+function context() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    ctx = new AC();
+    ctx = new AC(); // Starts suspended until a user gesture; decoding still works.
   }
-  if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }
-
-/** Call from a user gesture once so the browser lets audio play. */
-export function unlockAudio() { audio(); }
-
-function thump(at, gain, freq = 62, len = 0.16) {
-  const c = ctx;
-  const o = c.createOscillator(), g = c.createGain();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(freq, at);
-  o.frequency.exponentialRampToValueAtTime(freq * 0.55, at + len);
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + len);
-  o.connect(g).connect(c.destination);
-  o.start(at);
-  o.stop(at + len + 0.02);
+function audio() {
+  const c = context();
+  if (c && c.state === 'suspended') c.resume();
+  return c;
 }
+
+const samples = new Map();
+
+async function loadSample(c, file) {
+  if (samples.has(file)) return;
+  samples.set(file, null); // Loading; another input can arrive before decoding finishes.
+  try {
+    const response = await fetch(new URL('../' + file, import.meta.url));
+    if (!response.ok) throw new Error(response.statusText);
+    samples.set(file, await c.decodeAudioData(await response.arrayBuffer()));
+  } catch (error) {
+    samples.delete(file);
+    console.warn('Could not load ' + file, error);
+  }
+}
+
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3'];
+
+/** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
+export async function preloadAudio() {
+  const c = context();
+  if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
+}
+
+/** Unlock audio on the first player input (and load anything the preload missed). */
+export async function unlockAudio() {
+  const c = audio();
+  if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
+}
+
+function playSample(file, offset = 0, playbackRate = 1, volume = 1) {
+  const buffer = samples.get(file);
+  if (!buffer) return;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = playbackRate;
+  if (volume === 1) {
+    source.connect(ctx.destination);
+  } else {
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(ctx.destination);
+  }
+  source.start(0, offset);
+}
+
+export function landingSplat() { playSample('frogsplat.mp3', 0, 1, 0.35); }
+export function hawkScreech() { playSample('hawk-screech.mp3', 0.05); } // Skip leading silence.
+export function launchSwish(power) { playSample('swish2.mp3', 0.048, 1 + 0.12 * power); }
+export function waterSplash() { playSample('splash.mp3'); }
+export function fishSplash() { playSample('fish-splash.mp3'); }
 
 let pending = [];
 
@@ -68,21 +105,3 @@ export function heartbeat(seconds = 0.5) {
 }
 
 export function stopHeartbeat() { pending.forEach(clearTimeout); pending = []; }
-
-/** Deep boom + crack for the strike. */
-export function strikeBoom() {
-  const c = audio();
-  if (!c) return;
-  stopHeartbeat();
-  const at = c.currentTime;
-  thump(at, 0.9, 48, 0.45);
-  // Short noise burst = water crack.
-  const n = c.createBuffer(1, c.sampleRate * 0.25, c.sampleRate), d = n.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
-  const src = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter();
-  f.type = 'lowpass'; f.frequency.value = 1800;
-  g.gain.value = 0.5;
-  src.buffer = n;
-  src.connect(f).connect(g).connect(c.destination);
-  src.start(at);
-}

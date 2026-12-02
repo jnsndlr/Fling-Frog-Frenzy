@@ -58,6 +58,16 @@ export const PAD_DEFAULTS = {
   maxDrift: 6,           // m/s cap
 };
 const MAX_CONTACTS = 2;
+const CELL_SIZE = 28;
+const LOD_DISTANCE = 45;
+const LOD_HYSTERESIS = 3;
+const padMatrix = new THREE.Matrix4();
+const padPosition = new THREE.Vector3(), padScale = new THREE.Vector3();
+const padRotation = new THREE.Quaternion();
+const swellTilt = new THREE.Quaternion();
+const tiltAngles = new THREE.Euler();
+const swellGradient = [0, 0];
+const batchBounds = new THREE.Box3();
 
 export class LilyPads {
   constructor(pond, opts = {}) {
@@ -244,7 +254,11 @@ export class LilyPads {
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
       // Dent spring: depth follows load, wobbles after impacts.
-      if (pad.contacts.length) pad.bendPts = pad.contacts.slice(0, MAX_CONTACTS).map(c => ({ ...c }));
+      if (pad.contacts.length) {
+        // Contacts are fresh objects each frame, so keep references in a reused array.
+        pad.bendPts.length = 0;
+        for (let k = 0; k < pad.contacts.length && k < MAX_CONTACTS; k++) pad.bendPts.push(pad.contacts[k]);
+      }
       const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
       pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
@@ -288,90 +302,98 @@ export class LilyPads {
     return sunk;
   }
 
-  /** Gentle bob so pads read as floating. */
-  update(time) {
-    if (!this.mesh) return;
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    const s = new THREE.Vector3(), p = new THREE.Vector3();
-    for (let i = 0; i < this.pads.length; i++) {
-      const pad = this.pads[i];
-      const t = time * 0.8 + pad.phase;
-      let bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
-      // Ride the water swell so waves never poke through the pad.
-      const swell = this.pond.swellAt ? this.pond.swellAt(pad.x, pad.z) : 0;
-      const [sx, sz] = this.pond.swellSlope ? this.pond.swellSlope(pad.x, pad.z) : [0, 0];
-      pad.bob = bob + swell;
-      bob += swell;
-      // Swallowed pads get sucked up into the bass's mouth; regrowing ones unfurl in place.
-      const k = pad.shrink, lift = pad.swallowed ? (pad.lift || 0) : 0;
-      p.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + bob + lift, pad.z);
-      e.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
-      q.setFromEuler(e);
-      // World-space tilt to lie flat on the swell surface.
-      e.set(-Math.atan(sz), 0, Math.atan(sx));
-      q.premultiply(new THREE.Quaternion().setFromEuler(e));
-      s.set(pad.r * Math.max(k, 1e-3), Math.max(k, 1e-3), pad.r * Math.max(k, 1e-3));
-      m.compose(p, q, s);
-      this.mesh.setMatrixAt(i, m);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    {
-      const a = this.foldAttr.array;
-      for (let i = 0; i < this.pads.length; i++) {
-        const f = this.pads[i].fold;
-        a[i * 2] = f * f * (3 - 2 * f); // smoothstep: eases into and out of the wrap
-        a[i * 2 + 1] = this.pads[i].r;
-      }
-      this.foldAttr.needsUpdate = true;
-    }
+  /** Update every pad's bob, including pads outside both camera and shadow views. */
+  update(time, cameraPosition) {
+    for (const batch of this.batches) {
+      const { mesh, pads, bend, fold } = batch;
+      batchBounds.makeEmpty();
+      let margin = 0;
+      for (let i = 0; i < pads.length; i++) {
+        const pad = pads[i];
+        const t = time * 0.8 + pad.phase;
+        const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
+        pad.bob = bob + this.pond.swellAt(pad.x, pad.z);
+        const [sx, sz] = this.pond.swellSlope(pad.x, pad.z, undefined, swellGradient);
+        const lift = pad.swallowed ? pad.lift || 0 : 0;
+        padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + lift, pad.z);
+        tiltAngles.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
+        padRotation.setFromEuler(tiltAngles);
+        tiltAngles.set(-Math.atan(sz), 0, Math.atan(sx));
+        padRotation.premultiply(swellTilt.setFromEuler(tiltAngles));
+        const scale = Math.max(pad.shrink, 1e-3);
+        padScale.set(pad.r * scale, scale, pad.r * scale);
+        mesh.setMatrixAt(i, padMatrix.compose(padPosition, padRotation, padScale));
 
-    // Per-instance bend contacts: (x, z, dentAmount) in unit pad space.
-    for (let k = 0; k < MAX_CONTACTS; k++) {
-      const attr = this.bendAttrs[k], a = attr.array;
-      for (let i = 0; i < this.pads.length; i++) {
-        const pad = this.pads[i], pts = pad.bendPts;
-        const c = pts[k];
-        if (!c) { a[i * 3 + 2] = 0; continue; }
-        const total = pts.reduce((t, q) => t + q.mass, 0) || 1;
-        a[i * 3] = c.x; a[i * 3 + 1] = c.z; a[i * 3 + 2] = pad.dent * (c.mass / total);
+        // Include drift, the lifted/folded rim, and rider deformation in culling bounds.
+        batchBounds.expandByPoint(padPosition);
+        margin = Math.max(margin, scale * (1.2 * pad.r + 0.25 + 2 * Math.abs(pad.dent)));
+        const f = pad.fold;
+        fold.setXY(i, f * f * (3 - 2 * f), pad.r);
+        const total = pad.bendPts.reduce((sum, c) => sum + c.mass, 0) || 1;
+        for (let k = 0; k < MAX_CONTACTS; k++) {
+          const c = pad.bendPts[k];
+          if (c) bend[k].setXYZ(i, c.x, c.z, pad.dent * c.mass / total);
+          else bend[k].setZ(i, 0);
+        }
       }
-      attr.needsUpdate = true;
+      batchBounds.getBoundingSphere(mesh.boundingSphere);
+      mesh.boundingSphere.radius += margin;
+      if (cameraPosition) {
+        const distance = cameraPosition.distanceTo(mesh.boundingSphere.center) - mesh.boundingSphere.radius;
+        const threshold = LOD_DISTANCE + (mesh.geometry === batch.near ? LOD_HYSTERESIS : -LOD_HYSTERESIS);
+        mesh.geometry = distance > threshold ? batch.far : batch.near;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      fold.needsUpdate = true;
+      for (const attr of bend) attr.needsUpdate = true;
     }
   }
 
   _buildMeshes() {
-    if (this.mesh) {
-      this.group.remove(this.mesh);
-      this.mesh.dispose();
+    for (const batch of this.batches || []) {
+      this.group.remove(batch.mesh);
+      batch.mesh.dispose();
+      batch.near.dispose();
+      batch.far.dispose();
     }
-    const geo = padGeometry();
-    const mat = padMaterial();
-    const mesh = new THREE.InstancedMesh(geo, mat, this.pads.length);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.renderOrder = 3;
-    // Per-pad paint seed (moves every brush mark) and a subtle tint multiplier.
-    const seeds = new Float32Array(this.pads.length);
-    const c = new THREE.Color();
-    this.pads.forEach((pad, i) => {
-      seeds[i] = (pad.phase / TAU) * 50;
-      const t = pad.tint;
-      c.setRGB(1 + t * 0.05, 1 + t * 0.03, 1 - t * 0.05);
-      mesh.setColorAt(i, c);
-    });
-    geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
-    this.foldAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.pads.length * 2), 2);
-    this.foldAttr.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('aFold', this.foldAttr);
-    this.bendAttrs = [];
-    for (let k = 0; k < MAX_CONTACTS; k++) {
-      const attr = new THREE.InstancedBufferAttribute(new Float32Array(this.pads.length * 3), 3);
-      attr.setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute('aBend' + k, attr);
-      this.bendAttrs.push(attr);
+    this.batches = [];
+    this.material ??= padMaterial();
+    // Layout indices are gameplay IDs. Group references without reordering the pad list.
+    const cells = new Map();
+    for (const pad of this.pads) {
+      const key = Math.floor(pad.x / CELL_SIZE) + ',' + Math.floor(pad.z / CELL_SIZE);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(pad);
     }
-    this.mesh = mesh;
-    this.group.add(mesh);
+    const nearShape = padGeometry(36, 6), farShape = padGeometry(18, 3);
+    for (const pads of cells.values()) {
+      const count = pads.length;
+      const fold = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage);
+      const bend = Array.from({ length: MAX_CONTACTS }, () =>
+        new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      const seed = new THREE.InstancedBufferAttribute(Float32Array.from(pads, p => p.phase / TAU * 50), 1);
+      // Both detail levels use the same instance slots, paint seeds and rider contacts.
+      function geometryFor(shape) {
+        const geo = new THREE.BufferGeometry();
+        geo.setIndex(shape.index);
+        geo.setAttribute('position', shape.attributes.position);
+        geo.setAttribute('normal', shape.attributes.normal);
+        geo.setAttribute('aSeed', seed);
+        geo.setAttribute('aFold', fold);
+        bend.forEach((attr, k) => geo.setAttribute('aBend' + k, attr));
+        return geo;
+      }
+      const near = geometryFor(nearShape), far = geometryFor(farShape);
+      const mesh = new THREE.InstancedMesh(near, this.material, count);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.boundingSphere = new THREE.Sphere();
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.renderOrder = 3;
+      const color = new THREE.Color();
+      pads.forEach((p, i) => mesh.setColorAt(i, color.setRGB(1 + p.tint * 0.05, 1 + p.tint * 0.03, 1 - p.tint * 0.05)));
+      this.group.add(mesh);
+      this.batches.push({ pads, mesh, near, far, fold, bend });
+    }
     this.update(0);
   }
 }
@@ -384,9 +406,8 @@ const CURL_START = 0.86;  // fraction of radius where the lip begins to lift
 const CURL_HEIGHT = 0.13; // lift at the very edge (m, unscaled by pad radius)
 const THICK = 0.06;
 
-function padGeometry() {
+function padGeometry(segs, rings) {
   const notch = 0.42; // radians removed for the classic lily-pad slit
-  const segs = 64, rings = 10;
   const edgeR = a => 1 + Math.sin(a * 5) * 0.025 + Math.sin(a * 11) * 0.012;
   // ring spacing packed toward the rim so the curl has resolution
   const ringT = j => { const u = j / rings; return 1 - (1 - u) * (1 - u); };

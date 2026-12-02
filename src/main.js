@@ -1,16 +1,22 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+// Models are meshopt-compressed (npm run compress); the decoder is bundled, so loading works offline.
+const makeLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FrogController } from './FrogController.js?v=flail2';
-import { Pond } from './Pond.js?v=15';
-import { LilyPads } from './LilyPads.js?v=13';
-import { Splash } from './Splash.js?v=1';
-import { PadRipples } from './PadRipples.js?v=3';
-import { Bass } from './Bass.js?v=17';
-import { Hawk } from './PondHawk.js?v=13';
-import { Bugs } from './Bugs.js?v=1';
-import { Bubbles } from './Bubbles.js?v=5';
-import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.js?v=3';
+import { FrogController } from './FrogController.js';
+import { Pond } from './Pond.js';
+import { LilyPads } from './LilyPads.js';
+import { Splash } from './Splash.js';
+import { PadRipples } from './PadRipples.js';
+import { Bass } from './Bass.js';
+import { Hawk } from './PondHawk.js';
+import { Bugs } from './Bugs.js';
+import { BUG_TYPES, PowerUps } from './BugTypes.js';
+import { Bubbles } from './Bubbles.js';
+import { CoughBubble } from './CoughBubble.js';
+import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -18,7 +24,9 @@ import { heartbeat, stopHeartbeat, strikeBoom, unlockAudio } from './Heartbeat.j
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const resolution = document.getElementById('renderResolution');
+renderer.setPixelRatio(Number(resolution.value));
+resolution.addEventListener('change', () => renderer.setPixelRatio(Number(resolution.value)));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -120,7 +128,7 @@ const SHADOW_MARGIN = 4;      // m: covers pad radius + how far shadows land fro
 const SHADOW_MAX_RANGE = 90;  // m: cap for rays that run toward the horizon
 const _ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
 const _ray = new THREE.Vector3(), _pt = new THREE.Vector3(), _ctr = new THREE.Vector3();
-const _lightView = new THREE.Matrix4(), _pts = [];
+const _lightView = new THREE.Matrix4(), _pts = [], _ptPool = [];
 function fitShadowToView() {
   camera.updateMatrixWorld();
   _pts.length = 0;
@@ -129,7 +137,7 @@ function fitShadowToView() {
     _ray.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
     let t = _ray.y < -1e-4 ? -camera.position.y / _ray.y : SHADOW_MAX_RANGE;
     t = Math.min(t, SHADOW_MAX_RANGE);
-    const p = camera.position.clone().addScaledVector(_ray, t);
+    const p = (_ptPool[_pts.length] ??= new THREE.Vector3()).copy(camera.position).addScaledVector(_ray, t);
     p.y = 0;
     _pts.push(p);
     _ctr.add(p);
@@ -162,7 +170,7 @@ const ARENA_RADIUS = 80; // meters — pond is ~160 m across
 const pond = new Pond({ radius: ARENA_RADIUS, depth: 16, bankWidth: 32 });
 scene.add(pond.group);
 
-const lilyPads = new LilyPads(pond, { seed: 1 });
+const lilyPads = new LilyPads(pond, { seed: 1, density: parseFloat(document.getElementById('padDensity').value) });
 scene.add(lilyPads.group);
 const splash = new Splash(pond.waterLevel);
 const padRipples = new PadRipples(pond);
@@ -172,7 +180,9 @@ const bubbles = new Bubbles(pond);
 const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
 // Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
+preloadAudio();
 window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
 let camShake = 0; // metres of shake, decays fast
 let padSeed = 1;
 function reshufflePads() {
@@ -189,25 +199,14 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'r') respawnFrog();
 });
 
-// Cute glowing sticky pad / peg where the frog's tongue sticks during slingshot pull-back!
-const anchorMarker = new THREE.Group();
-const anchorPeg = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.06, 0.085, 0.24, 20),
-  new THREE.MeshStandardMaterial({ color: '#694e32', roughness: 0.8 })
-);
-anchorPeg.position.y = 0.12;
-anchorPeg.castShadow = true;
-anchorMarker.add(anchorPeg);
-
+// Flat contact ring beneath the sticky tongue tip.
 const anchorRing = new THREE.Mesh(
   new THREE.RingGeometry(0.11, 0.16, 28),
   new THREE.MeshBasicMaterial({ color: '#ff8da1', side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
 );
 anchorRing.rotation.x = -Math.PI / 2;
-anchorRing.position.y = 0.01;
-anchorMarker.add(anchorRing);
-anchorMarker.visible = false;
-scene.add(anchorMarker);
+anchorRing.visible = false;
+scene.add(anchorRing);
 
 // Slingshot launch trajectory preview arc
 const aimLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
@@ -232,7 +231,7 @@ const POWER_ARROW_START = 1.2, POWER_ARROW_SPACING = 0.75, POWER_ARROW_SIZE = 0.
 const powerArrows = new THREE.Group();
 powerArrows.visible = false;
 scene.add(powerArrows);
-new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
+makeLoader().loadAsync('./lily-leaf-arrow.glb').then(gltf => {
   const src = gltf.scene;
   src.updateMatrixWorld(true);
   // Find the tip (vertex farthest from the XZ centre) so the arrow can be turned to point +Z.
@@ -249,7 +248,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
   });
   const tipYaw = Math.atan2(tip.x - c.x, tip.z - c.z);
   const size = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
-  POWER_ARROW_COLORS.forEach(col => {
+  [...POWER_ARROW_COLORS, '#ff6a10', '#ff6a10'].forEach(col => {
     const pivot = new THREE.Group();
     const m = src.clone(true);
     m.traverse(o => {
@@ -257,7 +256,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
       o.material = o.material.clone();
       o.material.color.set(col);
       o.material.emissive = new THREE.Color(col);
-      o.material.emissiveIntensity = 0.35;
+      o.material.emissiveIntensity = col === '#ff6a10' ? 0.9 : 0.35;
       o.castShadow = true;
     });
     m.position.set(-c.x, -box.min.y, -c.z);
@@ -269,10 +268,11 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
     pivot.visible = false;
     powerArrows.add(pivot);
   });
+  warmShaders();
 }).catch(err => console.warn('lily-leaf-arrow.glb failed to load', err));
 
 function updatePowerArrows(origin, dir, power01, baseY) {
-  const n = Math.max(1, Math.ceil(power01 * 7));
+  const n = Math.max(1, Math.ceil(power01 * 7)) + Math.ceil(firePower(power01) * 2);
   const yaw = Math.atan2(dir.x, dir.z);
   const t = performance.now() / 1000;
   powerArrows.children.forEach((a, i) => {
@@ -288,55 +288,114 @@ function updatePowerArrows(origin, dir, power01, baseY) {
   powerArrows.visible = true;
 }
 
-/**
- * Step the same flight physics as animate() (gravity, pond-edge bounce, pad/water touchdown)
- * so the preview arc ends exactly where the frog will land.
- */
-function predictLanding(start, vel0) {
-  const p = start.clone(), v = vel0.clone(), pts = [p.clone()];
-  const h = 1 / 120;
-  let padIndex = -1;
-  for (let i = 0; i < 600; i++) {
-    v.y -= GRAVITY * h;
-    p.addScaledVector(v, h);
-    const r = Math.hypot(p.x, p.z);
-    const limit = pond.radiusToward(p.x, p.z) - 0.55;
-    if (r > limit) {
-      const nx = p.x / r, nz = p.z / r;
-      p.x = nx * limit; p.z = nz * limit;
-      const dot = v.x * nx + v.z * nz;
-      if (dot > 0) { v.x -= 1.65 * dot * nx; v.z -= 1.65 * dot * nz; }
-    }
-    if (i % 4 === 0) pts.push(p.clone());
-    padIndex = lilyPads.padAt(p.x, p.z, LAND_MARGIN);
-    const groundY = lilyPads.surfaceY(padIndex);
-    if (v.y < 0 && p.y <= groundY) { p.y = groundY; break; }
-  }
-  pts.push(p.clone());
-  return { pts, landing: p, padIndex };
+// Burning arrows (Fling Frog's ladybug/fire power): while `fire` is active, the last
+// seventh of the pull adds up to two flaming arrows past the red ones and up to 2/7
+// extra launch speed. Flame shader ported from Fling-Frog's fireArrow.frag — flat on
+// the water, flames licking toward screen-up whichever way the arrow points.
+const firePower = (power01) => powerUps.active.has('fire') ? THREE.MathUtils.clamp((power01 - 6 / 7) * 7, 0, 1) : 0;
+const FIRE_PX = POWER_ARROW_SPACING / 22; // Fling-Frog px → metres (22px arrow spacing)
+const FIRE_SIZE = 72, FIRE_LIFT = 16;
+const FIRE_ARROW_FRAG = /* glsl */ `
+varying vec2 vUv;
+uniform float uTime, uSeed, uLift;
+uniform vec2 uUp;
+float hash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x), u.y); }
+float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<3;i++){ v+=a*noise(p); p=p*2.03+1.7; a*=0.5; } return v; }
+float sdTriangle(vec2 p, vec2 p0, vec2 p1, vec2 p2){
+  vec2 e0=p1-p0,e1=p2-p1,e2=p0-p2, v0=p-p0,v1=p-p1,v2=p-p2;
+  vec2 pq0=v0-e0*clamp(dot(v0,e0)/dot(e0,e0),0.0,1.0);
+  vec2 pq1=v1-e1*clamp(dot(v1,e1)/dot(e1,e1),0.0,1.0);
+  vec2 pq2=v2-e2*clamp(dot(v2,e2)/dot(e2,e2),0.0,1.0);
+  float s=sign(e0.x*e2.y-e0.y*e2.x);
+  vec2 d=min(min(vec2(dot(pq0,pq0),s*(v0.x*e0.y-v0.y*e0.x)), vec2(dot(pq1,pq1),s*(v1.x*e1.y-v1.y*e1.x))),
+             vec2(dot(pq2,pq2),s*(v2.x*e2.y-v2.y*e2.x)));
+  return -sqrt(d.x)*sign(d.y);
+}
+void main(){
+  vec2 p = (vUv - 0.5) * ${FIRE_SIZE.toFixed(1)} + uUp * uLift;
+  float t = uTime + uSeed * 7.3;
+  vec2 side = vec2(uUp.y, -uUp.x);
+  float rise = dot(p, uUp), lat = dot(p, side);
+  vec2 q = vec2(rise*0.09 - t*3.2, lat*0.34 + sin(t*1.3)*0.3);
+  float n = fbm(q);
+  float up = clamp((rise + 6.0) / 24.0, 0.0, 1.0);
+  vec2 warp = side * (noise(q*1.7 + 9.0) - 0.5) * 3.0 * up;
+  float d = sdTriangle(p + warp, vec2(10.0,0.0), vec2(-5.9,5.4), vec2(-5.9,-5.4));
+  float reach = 1.5 + (3.0 + 26.0*up*up) * n*n*1.8;
+  float heat = clamp(1.0 - d/reach + (n - 0.5)*0.35, 0.0, 1.6);
+  vec3 col = mix(vec3(0.55,0.05,0.02), vec3(1.0,0.35,0.06), smoothstep(0.0,0.5,heat));
+  col = mix(col, vec3(1.0,0.72,0.18), smoothstep(0.55,0.95,heat));
+  col = mix(col, vec3(1.0,0.96,0.72), smoothstep(1.05,1.4,heat));
+  gl_FragColor = vec4(col, smoothstep(0.0,0.45,heat));
+}`;
+const fireArrows = [0, 1].map(i => {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uSeed: { value: i }, uLift: { value: FIRE_LIFT }, uUp: { value: new THREE.Vector2(0, 1) } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: FIRE_ARROW_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(FIRE_SIZE * FIRE_PX, FIRE_SIZE * FIRE_PX), mat);
+  quad.rotation.x = -Math.PI / 2; // local +x = world +x, local +y = world −z
+  const pivot = new THREE.Group();
+  pivot.add(quad);
+  pivot.visible = false;
+  pivot.renderOrder = 3;
+  scene.add(pivot);
+  return pivot;
+});
+const _camFwd = new THREE.Vector3();
+function updateFireArrows(origin, dir, power01, baseY) {
+  const n = power01 === null ? 0 : Math.ceil(firePower(power01) * 2);
+  if (!n) { fireArrows.forEach(a => (a.visible = false)); return; }
+  camera.getWorldDirection(_camFwd); _camFwd.y = 0;
+  if (_camFwd.lengthSq() < 1e-6) _camFwd.set(0, 0, -1);
+  _camFwd.normalize(); // screen-up on the water
+  const th = Math.atan2(dir.x, dir.z) - Math.PI / 2; // pivot local +x → dir
+  // Quad axes in world: x = dir, y = (−sinθ, −cosθ).
+  const ayx = -Math.sin(th), ayz = -Math.cos(th);
+  const upX = _camFwd.x * dir.x + _camFwd.z * dir.z, upY = _camFwd.x * ayx + _camFwd.z * ayz;
+  const t = (performance.now() / 1000) % 300;
+  fireArrows.forEach((a, i) => {
+    a.visible = i < n;
+    if (!a.visible) return;
+    const d = POWER_ARROW_START + (7 + i) * POWER_ARROW_SPACING;
+    const lift = FIRE_LIFT * FIRE_PX; // flames get headroom toward screen-up
+    a.position.set(origin.x + dir.x * d + _camFwd.x * lift, baseY + 0.25, origin.z + dir.z * d + _camFwd.z * lift);
+    a.rotation.y = th;
+    const u = a.children[0].material.uniforms;
+    u.uTime.value = t; u.uUp.value.set(upX, upY);
+  });
 }
 
+
 // --- Frog Slingshot & Flight Physics State ---
-const MAX_PULL = 4.8; // 2x drag travel for finer power control (launch scales by PULL_POWER_SCALE)
-const PULL_POWER_SCALE = 0.5;
-// Launch tempo: velocity × LAUNCH_TEMPO and gravity × LAUNCH_TEMPO² keeps the same arc
-// shape and distance (range = v²/g) but flies it faster.
-const LAUNCH_TEMPO = 1.2;
-const GRAVITY = 16.0 * LAUNCH_TEMPO * LAUNCH_TEMPO;
+const MAX_PULL = 7.68; // full-power drag distance (m) — 20% shorter than the original 9.6
+const FLING = {
+  minSpeed: 3.6,     // average horizontal m/s at the lightest pull, before modifiers
+  maxSpeed: 17,      // average horizontal m/s at full pull, before modifiers
+  drag: 0.4,         // horizontal air drag (1/s)
+  airtimeMin: 0.45,  // s of hop at the lightest pull
+  airtimeMax: 0.95,  // s of hop at full pull
+};
+const GRAVITY = 26.0;
 // Landing forgiveness: touching down this far outside a pad's rim still counts, and the
 // frog is pulled onto the pad so it doesn't clip off the edge.
 const LAND_MARGIN = 0.4;
 // Auto-grab ("pad gravity"): while falling toward water, a slow-enough frog shoots its
 // tongue at a nearby pad and reels itself onto it. Forgiving, fast arcade hopping.
 const CAPTURE = {
-  reach: 5.0,       // max horizontal gap from the frog to a pad's rim (m)
-  maxHSpeed: 12.0,  // frog must be slower than this horizontally (m/s)
-  maxHeight: 7.0,   // and no higher than this above the pad surface (m)
-  apexVy: 3.0,      // can grab from just before the top of the arc (vertical speed below this, m/s)
-  steer: 18.0,      // how hard the tongue reels the frog toward its landing point (1/s)
-  pull: 30.0,       // extra yank along the tongue toward the pad (m/s²): snappier, shorter fall
-  maxReelSpeed: 24, // cap on reeled horizontal speed (m/s)
-  flyoverRadii: 1.0, // within this many pad radii of a pad's rim (any side, while descending) grabs it at ANY speed
+  // Ported from Fling-Frog's FrogMotion: snag a pad within captureScale·r of its center,
+  // then a near-critically-damped spring (ζ≈0.94) hauls the frog onto it.
+  captureScale: 2.0, // capture radius = pad r × this (horizontal distance to center)
+  breakScale: 1.55,  // let go if the frog gets farther than captureRadius × this
+  maxHSpeed: 35.5,    // only capture when slower than this horizontally (m/s)
+  apexVy: 0.0,       // and only past the apex (vertical speed below this), so fast flings aren't grabbed early
+  maxHeight: 2.0,    // and no higher than this above the pad surface (m)
+  steer: 18.0,       // spring stiffness k (1/s²)
+  damp: 8.0,         // spring damping c (1/s)
+  pull: 0.0,         // extra downward tongue yank while hooked (m/s²); FF has none
 };
 const frogState = {
   pos: new THREE.Vector3(0, 0, 0),
@@ -348,6 +407,7 @@ const frogState = {
   isAirborne: false,
   isPulling: false,
   tongueAnchor: new THREE.Vector3(),
+  slingshotDir: new THREE.Vector3(), // launch direction (XZ) — tongue lets go once the frog passes the anchor
   slingshotSnapTimer: 0, // keeps tongue pinned briefly right after release for juicy snap!
   squashY: 1.0,
   stretchZ: 1.0,
@@ -378,12 +438,32 @@ const demoPull = {
 let frogController = null;
 let frogRoot = null;
 
-const loader = new GLTFLoader();
+const loader = makeLoader();
+
+// Compile every shader up front (hidden effects included) so nothing compiles mid-game
+// the first time it appears. Debounced: each asset load schedules one pass.
+let warmTimer = 0;
+function warmShaders() {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(async () => {
+    const hidden = [];
+    scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    try {
+      await renderer.compileAsync(scene, camera);
+      if (hawk) renderer.compile(hawk.silScene, hawk.silCam);
+    } catch (err) {
+      console.warn('Shader warm-up failed', err);
+    } finally {
+      for (const o of hidden) o.visible = false;
+    }
+  }, 100);
+}
+warmShaders();
 Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsync(u).catch(err => {
   console.error('Failed to load ' + u, err); return null;
-}))).then(([rocks, grass]) => pond.populateBed({ rocks, grass }));
+}))).then(([rocks, grass]) => { pond.populateBed({ rocks, grass }); warmShaders(); });
 let bass = null;
-loader.loadAsync('./bass.glb?v=1').then(gltf => {
+loader.loadAsync('./bass.glb').then(gltf => {
   bass = new Bass(gltf, pond);
   scene.add(bass.root);
   bass.viewer = camera;
@@ -393,9 +473,9 @@ loader.loadAsync('./bass.glb?v=1').then(gltf => {
   };
   bass.onWarnCancel = () => { bubbles.stop(); stopHeartbeat(); };
   bass.onBreach = (x, z) => {
-    // Violent strike: big burst, heavy ripple, boom, camera kick.
     bubbles.stop();
-    strikeBoom();
+    stopHeartbeat();
+    fishSplash();
     splash.emit(x, z, 5);
     pond.addRipple(x, z, 0.45);
     camShake = 0.45;
@@ -417,10 +497,13 @@ loader.loadAsync('./bass.glb?v=1').then(gltf => {
     if (frogState.eaten) frogState.respawnT = 1.4;
   };
   window.__bass = bass; window.__pads = lilyPads; // debug handles
+  warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
 let hawk = null;
-loader.loadAsync('./hawk.glb?v=1').then(gltf => {
+loader.loadAsync('./hawk.glb').then(gltf => {
   hawk = new Hawk(gltf, pond);
+  hawk.viewer = camera;
+  hawk.onScreech = hawkScreech;
   hawk.light = keyLight;
   scene.add(hawk.root, hawk.shadow, hawk.path.mesh, hawk.skyShadow, ...hawk.ghosts);
   hawk.onStrike = (x, z) => {
@@ -440,16 +523,19 @@ loader.loadAsync('./hawk.glb?v=1').then(gltf => {
     if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
   window.__hawk = hawk;
+  warmShaders();
 }).catch(err => console.error('Failed to load hawk.glb', err));
 loader.load(
-  './frog.glb?v=9',
+  './frog.glb',
   (gltf) => {
     frogRoot = gltf.scene;
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
+    frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
+    warmShaders();
   },
   undefined,
   (err) => {
@@ -490,13 +576,15 @@ function beginSlingshotPull(anchorXZ) {
   frogState.vel.set(0, 0, 0);
   frogState.slingshotSnapTimer = 0;
 
-  // Anchor the sticky tongue tip right at the starting spot (height 0.24m on the peg!)
-  dragAnchorWorld.set(anchorXZ.x, 0.24, anchorXZ.z);
+  const pad = lilyPads.padAt(anchorXZ.x, anchorXZ.z);
+  const surfaceY = pad >= 0 ? lilyPads.surfaceAt(pad, anchorXZ.x, anchorXZ.z)
+    : pond.waterLevel + pond.swellAt(anchorXZ.x, anchorXZ.z);
+  dragAnchorWorld.set(anchorXZ.x, surfaceY + 0.035, anchorXZ.z);
   pullSlack.set(0, 0, 0);
   frogState.tongueAnchor.copy(dragAnchorWorld);
 
-  anchorMarker.position.set(anchorXZ.x, 0, anchorXZ.z);
-  anchorMarker.visible = true;
+  anchorRing.position.set(anchorXZ.x, surfaceY + 0.01, anchorXZ.z);
+  anchorRing.visible = true;
 }
 
 function updateSlingshotPull(targetBodyXZ) {
@@ -543,14 +631,17 @@ function updateSlingshotPull(targetBodyXZ) {
   if (pullVec.length() > 0.12) {
     const baseY = frogState.launchPad >= 0 ? lilyPads.surfaceY(frogState.launchPad) : 0;
     updatePowerArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
+    updateFireArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
   } else {
     powerArrows.visible = false;
+    updateFireArrows(null, null, null, 0);
   }
 }
 
 function releaseSlingshotPull() {
   frogState.isPulling = false;
   powerArrows.visible = false;
+  updateFireArrows(null, null, null, 0);
 
   const pullVec = new THREE.Vector3(
     dragAnchorWorld.x - frogState.pos.x,
@@ -558,13 +649,18 @@ function releaseSlingshotPull() {
     dragAnchorWorld.z - frogState.pos.z
   );
 
-  if (pullVec.length() > 0.18) {
-    launchFrog(computeLaunchVelocity(pullVec));
-    // Keep tongue taut for a split-second snap as the frog rockets toward the anchor, then retract!
-    frogState.slingshotSnapTimer = 0.075;
+  const pullDistance = pullVec.length();
+  if (pullDistance > 0.18) {
+    const power = Math.min(pullDistance / MAX_PULL, 1);
+    launchFrog(computeLaunchVelocity(pullVec, power));
+    launchSwish(power);
+    // Keep the tongue pinned while it reels the frog back toward the anchor; it lets go once the
+    // frog flies over the anchor (see the snap check in the loop). The timer is only a safety cap.
+    frogState.slingshotDir.copy(pullVec).normalize();
+    frogState.slingshotSnapTimer = 0.8;
   } else {
     frogController?.releaseTongue();
-    anchorMarker.visible = false;
+    anchorRing.visible = false;
     frogState.pos.y = 0;
     frogState.squashY = 1.0;
     frogState.stretchZ = 1.0;
@@ -617,18 +713,30 @@ window.addEventListener('pointerup', () => {
   releaseSlingshotPull();
 });
 
-function computeLaunchVelocity(pullVec) {
-  const powerSlider = parseFloat(document.getElementById('flingPower').value);
-  const mag = Math.min(pullVec.length(), MAX_PULL) * PULL_POWER_SCALE;
+// Belly-weight tradeoff: a fatter frog flings shorter. 1 at base mass, ~0.8 at 2x, floor 0.55.
+const MASS_FLING_EXP = 0.35;
+function massFlingFactor() {
+  if (!frogController) return 1;
+  return Math.max(0.55, Math.pow(frogController.baseMass / frogController.mass, MASS_FLING_EXP));
+}
+
+// Distance traveled per unit of initial horizontal speed under exponential air drag.
+function dragDistanceFactor(seconds) {
+  return FLING.drag === 0 ? seconds : -Math.expm1(-FLING.drag * seconds) / FLING.drag;
+}
+
+function computeLaunchVelocity(pullVec, power) {
+  const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
+  // Each burning arrow showing adds +15% launch power.
+  const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider
+    * massFlingFactor();
   const dir = pullVec.clone().normalize();
-  // Arc loft: scale vertical by `loft` and horizontal by 1/loft — range (2·vx·vy/g) is
-  // unchanged, so a lower loft is a flatter, faster hop to the same spot.
-  const loft = parseFloat(document.getElementById('arcLoft').value);
-  return new THREE.Vector3(
-    dir.x * mag * powerSlider * 2.55 / loft,
-    Math.max(3.8, mag * powerSlider * 2.5 + 2.2) * loft,
-    dir.z * mag * powerSlider * 2.55 / loft
-  ).multiplyScalar(LAUNCH_TEMPO);
+  const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
+  const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft;
+  // Cover the original distance over this hop's airtime, with more speed at release.
+  const hSpeed = averageSpeed * airtime / dragDistanceFactor(airtime);
+  return new THREE.Vector3(dir.x * hSpeed, GRAVITY * airtime / 2, dir.z * hSpeed);
 }
 
 function launchFrog(vel) {
@@ -666,12 +774,24 @@ function holdSlingshotPull(dist = 1.65) {
   updateSlingshotPull(new THREE.Vector3(anchor.x - 0.65 * dist, 0, anchor.z - 0.76 * dist));
 }
 
-// --- Bugs: ~10 flies wander over the pads; the tongue snaps any in reach (even mid-fling). ---
+// --- Bugs fly between lily pads and can be caught in flight or at rest. ---
 let bugs = null;
-loader.loadAsync('./flying-bug.glb?v=1').then(gltf => {
-  bugs = new Bugs(gltf, lilyPads, { count: 10 });
+let coughBubble = null;
+const eatenKinds = []; // kinds swallowed since the last drowning, coughed up on drown
+const powerUps = new PowerUps();
+window.__powerUps = powerUps;
+const bugModelCache = {}; // kits are shared by several types: load each file once
+Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
+  (bugModelCache[def.model] ??= loader.loadAsync(def.model)).then(gltf => ({ key, def, gltf }))
+)).then(kinds => {
+  bugs = new Bugs(kinds, lilyPads);
   scene.add(bugs.group);
+  const templates = new Map();
+  for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
+  coughBubble = new CoughBubble(pond.waterLevel, templates);
+  scene.add(coughBubble.group);
   window.__bugs = bugs;
+  warmShaders();
 });
 
 function tongueBusy() {
@@ -685,16 +805,35 @@ function eatBugTarget(bug) {
     frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
   }
   frogController.dartTongue(bug.mesh.position, () => {
-    frogController.eatBug();
+    frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
+    if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
     bugs.eat(bug, frogState.pos);
-  });
+    eatenKinds.push(bug.kind);
+    gulpPulse = 1;
+    updateBugCounter();
+  }, () => { bug.targeted = false; }); // interrupted dart: let the bug fly on
+
   return true;
 }
 
-/** Spacebar: lash at the nearest bug within a slightly longer manual reach. */
+// Visible growth: displayed size eases toward the mass-derived size, with a quick gulp swell.
+let shownSize = 1, gulpPulse = 0;
+const bugCountEl = document.getElementById('bugCount');
+function updateBugCounter() {
+  if (!bugCountEl || !frogController) return;
+  bugCountEl.textContent = frogController.bugsEaten;
+  bugCountEl.parentElement.classList.remove('bump');
+  void bugCountEl.parentElement.offsetWidth; // restart the bump animation
+  bugCountEl.parentElement.classList.add('bump');
+}
+
+/** Tongue radius for Space; mid-flight the tongue may stretch to 2x this before letting go. */
+const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul;
+
+/** Spacebar: lash at the nearest bug within the tongue radius. */
 function dartAtFly() {
   if (!bugs || !frogController || frogState.isPulling || frogState.inWater) return;
-  eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * 1.5));
+  eatBugTarget(bugs.nearest(frogState.pos, tongueRadius()));
 }
 
 window.__demoSlingshot = startDemoSlingshot;
@@ -735,7 +874,7 @@ document.getElementById('btnReset').addEventListener('click', () => {
   frogState.pitch = 0;
   frogState.squashY = 1.0;
   frogState.stretchZ = 1.0;
-  anchorMarker.visible = false;
+  anchorRing.visible = false;
   powerArrows.visible = false;
   frogController?.releaseTongue();
   if (frogRoot) {
@@ -765,18 +904,46 @@ window.addEventListener('resize', () => {
 });
 
 // --- Main Loop ---
-const clock = new THREE.Clock();
+const FRAME_MS = 1000 / 60;
+const _demoTarget = new THREE.Vector3();
+const camShakeSlider = document.getElementById('camShake');
+const DEBUG_INTERVAL = 0.2; // s between debug-panel text refreshes
+let debugTimer = 0;
+let nextFrameAt = 0;
+let previousFrameAt;
+let elapsedTime = 0;
 
-function animate() {
+document.addEventListener('visibilitychange', () => {
+  previousFrameAt = undefined;
+  nextFrameAt = 0;
+});
+
+function animate(now) {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(clock.getDelta(), 0.05);
-  const dt = rawDt * frogState.timeScale;
-  pond.update(clock.elapsedTime);
+  // Keep a fractional deadline so 120/144 Hz displays average 60 updates/s.
+  // A small tolerance absorbs the rounding of browser frame timestamps.
+  // A quarter-frame tolerance absorbs vsync jitter, so a 60 Hz display never skips a frame;
+  // faster displays still skip the in-between ticks.
+  if (document.hidden || now + FRAME_MS * 0.25 < nextFrameAt) return;
+  if (!nextFrameAt || now - nextFrameAt >= FRAME_MS) nextFrameAt = now;
+  nextFrameAt += FRAME_MS;
+  const seconds = previousFrameAt === undefined ? 0 : (now - previousFrameAt) / 1000;
+  previousFrameAt = now;
+  elapsedTime += seconds;
+  const rawDt = Math.min(seconds, 0.05);
+  const timeScale = frogState.timeScale * powerUps.mods.timeScale;
+  const dt = rawDt * timeScale;
+  pond.update(elapsedTime);
 
   if (bugs) {
-    bugs.update(dt, clock.elapsedTime);
+    powerUps.update(rawDt);
+    // Flames animate every frame, not just when the drag handler runs (pointer still → frozen fire).
+    for (const f of fireArrows) if (f.visible) f.children[0].material.uniforms.uTime.value = (performance.now() / 1000) % 300;
+    if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
+    const magnetR = powerUps.mods.magnetRadius;
+    bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
-      eatBugTarget(bugs.nearest(frogState.pos));
+      eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
   }
 
@@ -788,7 +955,7 @@ function animate() {
       demoPull.t += dt;
       const f = Math.min(1.0, demoPull.t / demoPull.duration);
       const easeOut = 1.0 - Math.pow(1.0 - f, 2.2);
-      const targetXZ = demoPull.anchor.clone().addScaledVector(demoPull.pullDir, demoPull.maxDist * easeOut);
+      const targetXZ = _demoTarget.copy(demoPull.anchor).addScaledVector(demoPull.pullDir, demoPull.maxDist * easeOut);
       updateSlingshotPull(targetXZ);
       if (demoPull.t >= demoPull.duration + 0.14) {
         demoPull.active = false;
@@ -800,16 +967,25 @@ function animate() {
     if (frogState.slingshotSnapTimer > 0) {
       frogState.slingshotSnapTimer -= dt;
       frogController.pinTongueTo(frogState.tongueAnchor);
+      const a = frogState.tongueAnchor, d = frogState.slingshotDir;
+      const passed = (frogState.pos.x - a.x) * d.x + (frogState.pos.z - a.z) * d.z >= 0;
+      if (passed || !frogState.isAirborne) frogState.slingshotSnapTimer = 0;
       if (frogState.slingshotSnapTimer <= 0) {
         frogController.releaseTongue();
-        anchorMarker.visible = false;
+        anchorRing.visible = false;
       }
     }
 
     // 3. Airborne Flight & Bouncy Ground Landing Physics
     if (frogState.isAirborne) {
       frogState.vel.y -= GRAVITY * dt;
-      frogState.pos.addScaledVector(frogState.vel, dt);
+      frogState.pos.y += frogState.vel.y * dt;
+      const travel = dragDistanceFactor(dt);
+      frogState.pos.x += frogState.vel.x * travel;
+      frogState.pos.z += frogState.vel.z * travel;
+      const drag = Math.exp(-FLING.drag * dt);
+      frogState.vel.x *= drag;
+      frogState.vel.z *= drag;
 
       const r = Math.hypot(frogState.pos.x, frogState.pos.z);
       const limit = pond.radiusToward(frogState.pos.x, frogState.pos.z) - 0.55;
@@ -840,7 +1016,9 @@ function animate() {
           frogState.capturePad = -1;
           frogController.releaseTongue();
         }
-        if (landPad < 0) {
+        if (landPad < 0 && padHop()) {
+          // Pad Hopper: skipped off the water like a stone instead of going under.
+        } else if (landPad < 0) {
           // Missed every pad: splash scales with momentum (mass · entry speed).
           enterWater(frogController.mass * frogState.vel.length() / 9);
         } else {
@@ -848,8 +1026,15 @@ function animate() {
         // Impact speed only drives the squash and the pad's dip.
         // Arcade landing: the tongue reeled the frog in mid-air, so it always sits dead center.
         const lp = lilyPads.pads[landPad];
-        frogState.pos.x = lp.x;
-        frogState.pos.z = lp.z;
+        // Keep the frog on the pad it landed on (inside the rim), then slide to center.
+        {
+          const ox = frogState.pos.x - lp.x, oz = frogState.pos.z - lp.z;
+          const od = Math.hypot(ox, oz), maxD = lp.r * 0.8;
+          if (od > maxD) { frogState.pos.x = lp.x + ox / od * maxD; frogState.pos.z = lp.z + oz / od * maxD; }
+        }
+        frogState.landPad = landPad;
+        frogState.centerSlide = true;
+        landingSplat();
         lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
         lilyPads.push(landPad, frogController.mass, frogState.vel.x, frogState.vel.z);
         {
@@ -857,6 +1042,7 @@ function animate() {
           const amp = Math.min(0.35, 0.05 + frogController.mass * frogState.vel.length() * 0.004);
           padRipples.land(lp.x, lp.z, lp.r, amp / 0.15);
           pond.addRipple(lp.x, lp.z, amp * 0.5); // soft surface wobble underneath
+          camShake = Math.max(camShake, parseFloat(camShakeSlider.value) * (0.08 + Math.min(1, Math.abs(frogState.vel.y) / 12) * 0.22)); // landing thump, × camera-tab slider
         }
         const impact = Math.min(Math.abs(frogState.vel.y) / 10, 1);
         frogState.vel.set(0, 0, 0);
@@ -887,6 +1073,7 @@ function animate() {
       }
       frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
       frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
+      if (!frogState.coughed && frogState.waterT > COUGH_TIME && !frogState.eaten) coughUpBugs();
       if (frogState.waterT > WATER_RESPAWN_TIME && !frogState.eaten) respawnFrog();
     }
 
@@ -915,6 +1102,16 @@ function animate() {
       frogState.padIndex = -1;
       enterWater(0.5, false);
     }
+    if (frogState.centerSlide) {
+      if (frogState.isAirborne || frogState.inWater) frogState.centerSlide = false;
+      else {
+        const lp = lilyPads.pads[frogState.landPad];
+        const k = 1 - Math.exp(-14 * dt);
+        frogState.pos.x += (lp.x - frogState.pos.x) * k;
+        frogState.pos.z += (lp.z - frogState.pos.z) * k;
+        if (Math.hypot(lp.x - frogState.pos.x, lp.z - frogState.pos.z) < 0.01) frogState.centerSlide = false;
+      }
+    }
     if (!frogState.isAirborne && !frogState.inWater) frogState.pos.y = lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
 
     // Bass: a frog that lingers on one pad becomes a target.
@@ -930,18 +1127,20 @@ function animate() {
       frogState.padIndex = -1;
       frogState.vel.set(0, 0, 0);
     }
+    frogState.graceT = Math.max(0, (frogState.graceT || 0) - dt);
+    const safe = frogState.graceT > 0 || powerUps.active.has('camo');
     bass?.update(dt, {
       pos: frogState.pos,
-      inWater: frogState.inWater && !frogState.eaten,
-      padIndex: frogState.eaten ? -1 : frogState.padIndex,
+      inWater: frogState.inWater && !frogState.eaten && !safe,
+      padIndex: frogState.eaten || safe ? -1 : frogState.padIndex,
       idleT: frogState.idleT,
     }, lilyPads);
     hawk?.update(dt, {
       pos: frogState.pos,
       padIndex: frogState.padIndex,
       grounded: !frogState.isAirborne && !frogState.inWater,
-      available: !frogState.eaten && !frogState.inWater,
-    }, lilyPads, bass ? bass.state !== 'lurk' : false);
+      available: !frogState.eaten && !frogState.inWater && !safe,
+    }, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
       hawk.talons(frogState.pos);
       frogState.pos.y -= 0.3;
@@ -959,7 +1158,10 @@ function animate() {
     const invSq = 1.0 / Math.sqrt(Math.max(0.5, frogState.squashY * frogState.stretchZ));
     frogRoot.position.copy(frogState.pos);
     frogRoot.rotation.set(frogState.pitch, frogState.yaw, frogState.roll, 'YXZ');
-    frogRoot.scale.set(invSq, frogState.squashY, frogState.stretchZ);
+    shownSize += (frogController.size - shownSize) * (1 - Math.exp(-4 * rawDt));
+    gulpPulse = Math.max(0, gulpPulse - rawDt * 5);
+    const grow = shownSize * (1 + 0.12 * Math.sin(gulpPulse * Math.PI));
+    frogRoot.scale.set(invSq * grow, frogState.squashY * grow, frogState.stretchZ * grow);
 
     // Effective velocity for limbs: during pull-back, use actual drag velocity so limbs drag behind!
     const limbVel = frogState.isAirborne
@@ -1064,12 +1266,15 @@ function animate() {
     fitShadowToView();
   }
 
-  lilyPads.update(clock.elapsedTime);
+  lilyPads.update(elapsedTime, camera.position);
   splash.update(dt);
+  coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
+  updateRoundAndPowerHud(rawDt);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
-  updateDebugReadout();
+  debugTimer -= rawDt;
+  if (debugTimer <= 0) { debugTimer = DEBUG_INTERVAL; updateDebugReadout(); }
   // Camera kick: jitter for this frame only, so OrbitControls never sees the offset.
   let shook = null;
   if (camShake > 0.005) {
@@ -1093,72 +1298,90 @@ function captureTargetOn(i, out) {
   return out.set(p.x, lilyPads.surfaceY(i) + 0.24, p.z);
 }
 
-/** Airborne auto-grab: find a pad to tongue, then steer the fall onto it. */
+/** Airborne auto-grab (Fling-Frog style): snag a nearby pad, spring the frog onto its center. */
 function updatePadCapture(dt) {
   const fs = frogState;
+  const pads = lilyPads.pads;
   // Lost the pad (it sank) → let go and fall.
-  if (fs.capturePad >= 0 && lilyPads.pads[fs.capturePad].underTimer > 0) {
+  if (fs.capturePad >= 0 && pads[fs.capturePad].underTimer > 0) {
     fs.capturePad = -1;
     frogController.releaseTongue();
   }
 
   if (fs.capturePad < 0) {
-    if (fs.vel.y >= CAPTURE.apexVy) return;
-    // Lock on: an arc already headed for a pad always tongues that pad's center.
-    let best = predictLanding(fs.pos, fs.vel).padIndex;
-    // A real fling must never be reeled back to the pad it left (big pads catch short arcs).
-    if (best === fs.launchPad) best = -1;
-    // Rescue grab: arc misses, but a slow frog can still tongue a nearby pad.
-    // Flyover grab: skimming close over a pad grabs it even when flying fast.
-    if (best < 0) {
-      const slow = Math.hypot(fs.vel.x, fs.vel.z) <= CAPTURE.maxHSpeed;
-      let best01 = Infinity;
-      for (let i = 0; i < lilyPads.pads.length; i++) {
-        const p = lilyPads.pads[i];
-        if (p.underTimer > 0) continue;
-        // Never snap back to the launch pad: any fling should leave it.
-        if (i === fs.launchPad) continue;
-        const h = fs.pos.y - lilyPads.surfaceY(i);
-        if (h < 0 || h > CAPTURE.maxHeight) continue;
-        const gap = Math.hypot(fs.pos.x - p.x, fs.pos.z - p.z) - p.r;
-        // Tongue reach scales with the pad: within 1 radius of its rim, front/back/side.
-        const reach = slow ? Math.max(CAPTURE.reach, p.r * CAPTURE.flyoverRadii) : p.r * CAPTURE.flyoverRadii;
-        const gap01 = gap / reach; // pick the pad that's closest relative to its reach
-        if (gap01 <= 1 && gap01 < best01) { best = i; best01 = gap01; }
-      }
+    if (fs.vel.y >= CAPTURE.apexVy || Math.hypot(fs.vel.x, fs.vel.z) > CAPTURE.maxHSpeed) return;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p.underTimer > 0 || i === fs.launchPad) continue; // a fling always leaves its pad
+      const h = fs.pos.y - lilyPads.surfaceY(i);
+      if (h < 0 || h > CAPTURE.maxHeight) continue;
+      const d = Math.hypot(p.x - fs.pos.x, p.z - fs.pos.z);
+      if (d <= p.r * CAPTURE.captureScale && d < bestD) { best = i; bestD = d; }
     }
     if (best < 0) return;
     fs.capturePad = best;
   }
 
-  // Reel: pick the horizontal velocity that touches down on the target exactly when
-  // gravity brings the frog to pad height, and blend toward it.
-  const target = captureTargetOn(fs.capturePad, _captureTarget);
-  frogController.pinTongueTo(target);
-  const dy = Math.max(fs.pos.y - lilyPads.surfaceY(fs.capturePad), 0);
-  const tHit = Math.max((fs.vel.y + Math.sqrt(fs.vel.y * fs.vel.y + 2 * GRAVITY * dy)) / GRAVITY, 0.08);
-  let vx = (target.x - fs.pos.x) / tHit, vz = (target.z - fs.pos.z) / tHit;
-  const vm = Math.hypot(vx, vz);
-  if (vm > CAPTURE.maxReelSpeed) { vx *= CAPTURE.maxReelSpeed / vm; vz *= CAPTURE.maxReelSpeed / vm; }
-  // Final moments: take the exact velocity so touchdown lands dead center.
-  const k = tHit < 0.2 ? 1 : 1 - Math.exp(-CAPTURE.steer * dt);
-  fs.vel.x += (vx - fs.vel.x) * k;
-  fs.vel.z += (vz - fs.vel.z) * k;
-  // Tongue yank: pull straight along the tongue, so the frog gets hauled down onto the pad.
-  const tx = target.x - fs.pos.x, ty = target.y - fs.pos.y, tz = target.z - fs.pos.z;
-  const tl = Math.hypot(tx, ty, tz);
-  if (tl > 0.05 && ty < 0) fs.vel.y += (ty / tl) * CAPTURE.pull * dt;
+  const p = pads[fs.capturePad];
+  const dx = p.x - fs.pos.x, dz = p.z - fs.pos.z;
+  if (Math.hypot(dx, dz) > p.r * CAPTURE.captureScale * CAPTURE.breakScale) {
+    fs.capturePad = -1;
+    frogController.releaseTongue();
+    return;
+  }
+  frogController.pinTongueTo(captureTargetOn(fs.capturePad, _captureTarget));
+  // Spring toward the pad's center (horizontal); gravity + yank handle the drop.
+  fs.vel.x += (CAPTURE.steer * dx - CAPTURE.damp * fs.vel.x) * dt;
+  fs.vel.z += (CAPTURE.steer * dz - CAPTURE.damp * fs.vel.z) * dt;
+  fs.vel.y -= CAPTURE.pull * dt;
+  // Face the way the tongue is reeling (even backwards onto a pad behind), turning smoothly.
+  if (Math.hypot(dx, dz) > 0.3) {
+    const goal = Math.atan2(dx, dz);
+    const d = Math.atan2(Math.sin(goal - fs.yaw), Math.cos(goal - fs.yaw));
+    fs.yaw += d * (1 - Math.exp(-12 * dt));
+  }
 }
 
+const RESPAWN_GRACE = 10; // seconds after respawn before the bass/hawk may target the frog
 const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
+const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
+
+/** Drowning: the frog loses every bug it ate — they rise in a bubble, pop free, and its mass resets. */
+function coughUpBugs() {
+  frogState.coughed = true;
+  if (!frogController || !coughBubble || !eatenKinds.length) return;
+  coughBubble.cough(frogState.pos, eatenKinds.splice(0));
+  frogController.bugsEaten = 0;
+  frogController.setMass(frogController.baseMass);
+  updateBugCounter();
+}
+
+/** Pad Hopper: spend a stack to skim off the water surface. Returns true if the frog bounced. */
+function padHop() {
+  if (!powerUps.consume('padHopper')) return false;
+  const p = frogState.pos;
+  p.y = Math.max(p.y, pond.waterLevel + 0.05);
+  frogState.vel.x *= 0.8;
+  frogState.vel.z *= 0.8;
+  frogState.vel.y = Math.max(7, Math.abs(frogState.vel.y) * 0.6);
+  frogState.isAirborne = true;
+  frogState.squashY = 0.75;
+  splash.emit(p.x, p.z, 0.8);
+  pond.addRipple(p.x, p.z, 0.06);
+  waterSplash();
+  return true;
+}
 
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
+  waterSplash();
   frogState.isAirborne = false;
   frogState.waterT = 0;
+  frogState.coughed = false;
   frogState.vel.x *= 0.3;
   frogState.vel.z *= 0.3;
   frogState.vel.y = Math.min(frogState.vel.y * 0.25, -0.6);
@@ -1175,6 +1398,7 @@ function respawnFrog() {
   frogState.carried = false;
   frogState.camHold = false;
   frogState.respawnDrop = true;
+  frogState.graceT = RESPAWN_GRACE; // predators ignore the frog for a while after respawn
   if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;
   frogState.pos.set(spawn.x, 4, spawn.z);
@@ -1203,11 +1427,40 @@ function bindSlider(id, digits, apply) {
   sync();
 }
 bindSlider('arcLoft', 2);
-bindSlider('grabReach', 1, (v) => { CAPTURE.reach = v; });
+bindSlider('grabReach', 1, (v) => { CAPTURE.captureScale = v; });
 bindSlider('grabSpeed', 1, (v) => { CAPTURE.maxHSpeed = v; });
 bindSlider('grabHeight', 1, (v) => { CAPTURE.maxHeight = v; });
 bindSlider('grabSteer', 0, (v) => { CAPTURE.steer = v; });
+bindSlider('camShake', 1);
 bindSlider('grabPull', 0, (v) => { CAPTURE.pull = v; });
+
+// Every slider shows its value: add a readout to any label that lacks a `<id>Val` span.
+document.querySelectorAll('input[type="range"]').forEach((el) => {
+  if (document.getElementById(el.id + 'Val')) return;
+  const label = document.querySelector(`label[for="${el.id}"]`);
+  if (!label) return;
+  const span = document.createElement('span');
+  span.id = el.id + 'Val';
+  label.append(' — ', span);
+  const digits = (el.step.split('.')[1] || '').length;
+  const sync = () => { span.textContent = parseFloat(el.value).toFixed(digits); };
+  el.addEventListener('input', sync);
+  sync();
+});
+
+/** Every control on every tuning tab, grouped by tab: { fling: { flingPower: 2.2, ... }, ... }. */
+function collectPanelValues() {
+  const out = {};
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    const vals = {};
+    panel.querySelectorAll('input[id], select[id]').forEach((el) => {
+      vals[el.id] = el.type === 'checkbox' ? el.checked
+        : el.type === 'range' || el.type === 'number' ? parseFloat(el.value) : el.value;
+    });
+    if (Object.keys(vals).length) out[panel.dataset.panel] = vals;
+  });
+  return out;
+}
 
 const debugEl = document.getElementById('debug');
 const _camOffset = new THREE.Vector3();
@@ -1252,9 +1505,79 @@ function updateDebugReadout() {
     `Pads           ${debugValues.padCount}  (seed ${padSeed}, density ${debugValues.padDensity.toFixed(2)})` + frogLine;
 }
 document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
-  navigator.clipboard?.writeText(JSON.stringify(debugValues, null, 2));
+  navigator.clipboard?.writeText(JSON.stringify({ sliders: collectPanelValues(), live: debugValues }, null, 2));
   e.target.textContent = 'Copied!';
   setTimeout(() => (e.target.textContent = 'Copy values'), 1200);
 });
 
-animate();
+requestAnimationFrame(animate);
+
+// --- Round timer + active power-up HUD (top right, under the bug counter) ---
+const ROUND_SECONDS = 120;
+const POWER_UP_INFO = {
+  longTongue: { icon: '👅', name: 'Long Tongue' },
+  heavy:      { icon: '🪨', name: 'Heavy' },
+  slowMo:     { icon: '🐌', name: 'Slow-Mo' },
+  fire:       { icon: '🔥', name: 'Fire Fling' },
+  padHopper:  { icon: '🪃', name: 'Pad Hopper' },
+  bugMagnet:  { icon: '🧲', name: 'Bug Magnet' },
+  camo:       { icon: '🦎', name: 'Camo' },
+};
+const roundTimerEl = document.getElementById('roundTimer');
+const powerListEl = document.getElementById('powerUps');
+const roundOverEl = document.getElementById('roundOver');
+const powerRows = new Map(); // id -> { row, bar, max }
+let roundLeft = ROUND_SECONDS, roundOver = false, shownSecond = -1;
+
+function updateRoundAndPowerHud(realDt) {
+  if (!roundOver) {
+    roundLeft = Math.max(0, roundLeft - realDt);
+    const s = Math.ceil(roundLeft);
+    if (s !== shownSecond) {
+      shownSecond = s;
+      roundTimerEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      roundTimerEl.classList.toggle('low', s <= 10);
+    }
+    if (roundLeft <= 0) endRound();
+  }
+  for (const [id, p] of powerUps.active) {
+    let r = powerRows.get(id);
+    if (!r) {
+      const info = POWER_UP_INFO[id] ?? { icon: '⭐', name: id };
+      const row = document.createElement('div');
+      row.className = 'power-up';
+      row.innerHTML = `<span class="pu-icon">${info.icon}</span><span class="pu-name">${info.name}<b class="pu-stack"></b></span><span class="pu-bar"><i></i></span>`;
+      powerListEl.appendChild(row);
+      r = { row, bar: row.querySelector('i'), stack: row.querySelector('.pu-stack'), stacks: 0 };
+      powerRows.set(id, r);
+    }
+    if (r.stacks !== p.stacks) {
+      r.stacks = p.stacks;
+      r.stack.textContent = p.stacks > 1 ? ` ×${p.stacks}` : '';
+      r.row.classList.remove('stacked'); void r.row.offsetWidth; r.row.classList.add('stacked');
+    }
+    r.bar.style.width = `${(100 * p.remaining) / p.max}%`;
+    r.row.classList.toggle('ending', p.remaining < 1.5);
+  }
+  for (const [id, r] of powerRows) {
+    if (!powerUps.active.has(id)) { r.row.remove(); powerRows.delete(id); }
+  }
+  document.body.classList.toggle('slowmo', powerUps.active.has('slowMo'));
+}
+
+function endRound() {
+  roundOver = true;
+  document.getElementById('finalCount').textContent = frogController?.bugsEaten ?? 0;
+  roundOverEl.hidden = false;
+}
+
+function startRound() {
+  roundLeft = ROUND_SECONDS; roundOver = false; shownSecond = -1;
+  roundOverEl.hidden = true;
+  eatenKinds.length = 0;
+  for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
+  if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
+  bugCountEl.textContent = 0;
+  respawnFrog();
+}
+document.getElementById('btnPlayAgain').addEventListener('click', startRound);

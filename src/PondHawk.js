@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
-import { HawkPath, PATH_TUNE } from './HawkPath.js?v=1';
+import { HawkPath, PATH_TUNE } from './HawkPath.js';
 
 // ==============================================================================
 // Hawk — second enemy. The bass comes up from below; the hawk drops in from above.
@@ -30,6 +30,7 @@ export const HAWK_TUNE = {
   approachDist: 60,     // m out from the pad where the straight-line swoop starts
   approachHeight: 16,   // m up at that point (≈15° glide slope)
   swoopSpeed: 78,       // m/s horizontal through the swoop
+  screechLead: 0.22,    // s before the incoming bird reaches the camera frame
   blurSamples: 10,      // motion blur: copies smeared along the motion within one "shutter"
   shutter: 1 / 30,      // s of travel the smear covers
   blurOpacity: 0.16,    // per sample
@@ -139,6 +140,7 @@ export class Hawk {
     this.path = new HawkPath();
 
     // Hooks set by the game.
+    this.onScreech = null;
     this.onWarn = null;     // (padIndex, seconds) shadow is down: dive incoming
     this.onCancel = null;   // attack called off (frog eaten by the bass etc.)
     this.onStrike = null;   // (x, z) talons hit the pad
@@ -153,7 +155,7 @@ export class Hawk {
   }
 
   /** frog: { pos, padIndex, grounded, available }, pads: LilyPads, busy: another enemy is mid-attack */
-  update(dt, frog, pads, busy) {
+  update(dt, frog, pads, busy, timeScale = 1) {
     this.t += dt;
     const wl = this.pond.waterLevel;
 
@@ -168,6 +170,7 @@ export class Hawk {
         if (this.cool <= 0 && !busy && frog.available && frog.grounded && frog.padIndex >= 0) {
           const p = pads.pads[frog.padIndex];
           this.target = { pad: frog.padIndex, x: p.x, z: p.z, r: p.r };
+          this.screeched = false;
           this.shadow.visible = true;
           this._go('mark');
           this.onWarn?.(this.target.pad, T.warn);
@@ -280,9 +283,31 @@ export class Hawk {
         break;
       }
     }
+    if (!this.screeched && (this.state === 'mark' || this.state === 'swoop')) {
+      this._checkScreech(pads, timeScale);
+    }
     this._apply();
     this._ghosts(dt);
     this._skyShadow();
+  }
+
+  _checkScreech(pads, timeScale) {
+    if (!this.viewer) return;
+    const diveTime = this.state === 'mark' ? this.t - T.warn : this.t;
+    const ahead = diveTime + T.screechLead * timeScale;
+    if (ahead < 0 || diveTime > T.approachDist / T.swoopSpeed) return;
+
+    // Look ahead along the shallow inbound glide, allowing for the bird's wingspan.
+    const remaining = Math.max(0, T.approachDist - ahead * T.swoopSpeed);
+    const { x, z, pad } = this.target;
+    _birdBounds.center.set(x - this.entryDir.x * remaining,
+      pads.surfaceY(pad) + T.approachHeight * remaining / T.approachDist + T.scale,
+      z - this.entryDir.z * remaining);
+    _view.setFromProjectionMatrix(_viewProjection.multiplyMatrices(this.viewer.projectionMatrix, this.viewer.matrixWorldInverse));
+    if (_view.intersectsSphere(_birdBounds)) {
+      this.screeched = true;
+      this.onScreech?.();
+    }
   }
 
   _skyShadow() {
@@ -417,7 +442,9 @@ export class Hawk {
       g.scale.copy(this.root.scale);
       g.bones.forEach((b, j) => b.quaternion.copy(this.myBones[j].quaternion));
       const w = 1 - (i + 1) / (T.blurSamples + 1);               // fades toward the tail
-      g.traverse(o => { if (o.isMesh) o.material.opacity = T.blurOpacity * this.blur * (0.4 + 0.6 * w); });
+      g.mats ??= (() => { const m = []; g.traverse(o => { if (o.isMesh) m.push(o.material); }); return m; })();
+      const opacity = T.blurOpacity * this.blur * (0.4 + 0.6 * w);
+      for (const m of g.mats) m.opacity = opacity;
     });
     this.prevPos.copy(pos); this.prevQuat.copy(quat);
   }
@@ -426,3 +453,5 @@ export class Hawk {
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _e = new THREE.Euler();
+const _view = new THREE.Frustum(), _viewProjection = new THREE.Matrix4();
+const _birdBounds = new THREE.Sphere(new THREE.Vector3(), 0.95 * T.scale);
