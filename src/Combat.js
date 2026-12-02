@@ -87,7 +87,8 @@ export class Combat {
   /** Stomp `b` with `a` if a is landing on it. Returns true on a stomp. */
   tryStomp(a, b) {
     const A = a.state, B = b.state;
-    if (B.isAirborne || B.inWater || B.eaten || B.carried || B.stunT > 0 || B.padIndex < 0) return false;
+    // A frog mid-pull-back is mid-launch (its body is off its pad): it can't be stomped.
+    if (B.isAirborne || B.isPulling || B.inWater || B.eaten || B.carried || B.stunT > 0 || B.padIndex < 0) return false;
     // Landing anywhere on the victim's pad counts (one frog per pad), or right on top of it.
     const r = HIT_R * Math.max(a.fc.size, b.fc.size);
     const onTop = Math.hypot(A.pos.x - B.pos.x, A.pos.z - B.pos.z) <= r;
@@ -135,7 +136,7 @@ export class Combat {
   /** Shift / right-click / bot: puff up. Returns true if it puffed (false on cooldown or a dud). */
   puff(f, sinkingPad = false) {
     const S = f.state;
-    if (S.puffT > 0 || S.puffCd > 0 || S.stunT > 0 || S.eaten || S.inWater || S.carried) return false;
+    if (S.isPulling || S.puffT > 0 || S.puffCd > 0 || S.stunT > 0 || S.eaten || S.inWater || S.carried) return false;
     S.puffCd = PUFF_COOLDOWN;
     if (S.puffSaved) { // can't save you twice in a row: a sad little pfft
       S.puffDud = true; S.puffT = 0; S.squashY = 0.85;
@@ -145,7 +146,6 @@ export class Combat {
     S.puffT = PUFF_TIME;
     S.puffDud = false;
     S.windupT = 0;
-    if (S.isPulling) this.hooks.cancelPull?.();
     if (sinkingPad) S.puffSaved = true;
     this.hooks.onPuff?.(f, true);
     return true;
@@ -161,7 +161,6 @@ export class Combat {
     B.stunT = STUN_TIME;
     B.windupT = 0;
     B.squashY = 0.55;
-    if (B.isPulling) this.hooks.cancelPull?.();
     this._wear(B);
     // Stomper: bounce up and away; never straight back onto the victim's pad.
     let ax = A.pos.x - B.pos.x, az = A.pos.z - B.pos.z;
