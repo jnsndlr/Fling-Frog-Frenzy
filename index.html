@@ -38,6 +38,8 @@
     .power-up .pu-bar { grid-column: 1 / -1; height: 4px; background: rgba(255,255,255,0.12); border-radius: 2px; overflow: hidden; }
     .power-up .pu-bar i { display: block; height: 100%; background: #ffd24a; border-radius: 2px; }
     .power-up.ending { animation: puBlink 0.3s steps(2) infinite; }
+    .power-up .pu-stack { color: #fff; margin-left: 4px; }
+    .power-up.stacked { animation: bugBump 0.3s ease-out; }
     @keyframes puIn { from { transform: translateX(30px); opacity: 0; } }
     @keyframes puBlink { 50% { opacity: 0.45; } }
     body.slowmo #scene { filter: saturate(0.6) hue-rotate(15deg) brightness(0.95); transition: filter 0.3s; }

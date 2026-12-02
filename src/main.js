@@ -729,7 +729,7 @@ function computeLaunchVelocity(pullVec, power) {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   // Each burning arrow showing adds +15% launch power.
   const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
-  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider * powerUps.mods.flingMul
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider
     * massFlingFactor();
   const dir = pullVec.clone().normalize();
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
@@ -940,7 +940,8 @@ function animate(now) {
     // Flames animate every frame, not just when the drag handler runs (pointer still → frozen fire).
     for (const f of fireArrows) if (f.visible) f.children[0].material.uniforms.uTime.value = (performance.now() / 1000) % 300;
     if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
-    bugs.update(dt, frogState.padIndex);
+    const magnetR = powerUps.mods.magnetRadius;
+    bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
@@ -1015,7 +1016,9 @@ function animate(now) {
           frogState.capturePad = -1;
           frogController.releaseTongue();
         }
-        if (landPad < 0) {
+        if (landPad < 0 && padHop()) {
+          // Pad Hopper: skipped off the water like a stone instead of going under.
+        } else if (landPad < 0) {
           // Missed every pad: splash scales with momentum (mass · entry speed).
           enterWater(frogController.mass * frogState.vel.length() / 9);
         } else {
@@ -1125,7 +1128,7 @@ function animate(now) {
       frogState.vel.set(0, 0, 0);
     }
     frogState.graceT = Math.max(0, (frogState.graceT || 0) - dt);
-    const safe = frogState.graceT > 0;
+    const safe = frogState.graceT > 0 || powerUps.active.has('camo');
     bass?.update(dt, {
       pos: frogState.pos,
       inWater: frogState.inWater && !frogState.eaten && !safe,
@@ -1354,6 +1357,22 @@ function coughUpBugs() {
   updateBugCounter();
 }
 
+/** Pad Hopper: spend a stack to skim off the water surface. Returns true if the frog bounced. */
+function padHop() {
+  if (!powerUps.consume('padHopper')) return false;
+  const p = frogState.pos;
+  p.y = Math.max(p.y, pond.waterLevel + 0.05);
+  frogState.vel.x *= 0.8;
+  frogState.vel.z *= 0.8;
+  frogState.vel.y = Math.max(7, Math.abs(frogState.vel.y) * 0.6);
+  frogState.isAirborne = true;
+  frogState.squashY = 0.75;
+  splash.emit(p.x, p.z, 0.8);
+  pond.addRipple(p.x, p.z, 0.06);
+  waterSplash();
+  return true;
+}
+
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
@@ -1497,11 +1516,12 @@ requestAnimationFrame(animate);
 const ROUND_SECONDS = 120;
 const POWER_UP_INFO = {
   longTongue: { icon: '👅', name: 'Long Tongue' },
-  superFling: { icon: '💪', name: 'Super Fling' },
-  heavy:      { icon: '🪨', name: 'Heavy ×3' },
+  heavy:      { icon: '🪨', name: 'Heavy' },
   slowMo:     { icon: '🐌', name: 'Slow-Mo' },
   fire:       { icon: '🔥', name: 'Fire Fling' },
-  frenzy:     { icon: '✨', name: 'Frenzy' },
+  padHopper:  { icon: '🪃', name: 'Pad Hopper' },
+  bugMagnet:  { icon: '🧲', name: 'Bug Magnet' },
+  camo:       { icon: '🦎', name: 'Camo' },
 };
 const roundTimerEl = document.getElementById('roundTimer');
 const powerListEl = document.getElementById('powerUps');
@@ -1526,13 +1546,17 @@ function updateRoundAndPowerHud(realDt) {
       const info = POWER_UP_INFO[id] ?? { icon: '⭐', name: id };
       const row = document.createElement('div');
       row.className = 'power-up';
-      row.innerHTML = `<span class="pu-icon">${info.icon}</span><span class="pu-name">${info.name}</span><span class="pu-bar"><i></i></span>`;
+      row.innerHTML = `<span class="pu-icon">${info.icon}</span><span class="pu-name">${info.name}<b class="pu-stack"></b></span><span class="pu-bar"><i></i></span>`;
       powerListEl.appendChild(row);
-      r = { row, bar: row.querySelector('i'), max: p.remaining };
+      r = { row, bar: row.querySelector('i'), stack: row.querySelector('.pu-stack'), stacks: 0 };
       powerRows.set(id, r);
     }
-    r.max = Math.max(r.max, p.remaining); // refreshed by eating another
-    r.bar.style.width = `${(100 * p.remaining) / r.max}%`;
+    if (r.stacks !== p.stacks) {
+      r.stacks = p.stacks;
+      r.stack.textContent = p.stacks > 1 ? ` ×${p.stacks}` : '';
+      r.row.classList.remove('stacked'); void r.row.offsetWidth; r.row.classList.add('stacked');
+    }
+    r.bar.style.width = `${(100 * p.remaining) / p.max}%`;
     r.row.classList.toggle('ending', p.remaining < 1.5);
   }
   for (const [id, r] of powerRows) {

@@ -20,7 +20,7 @@ export const BUG_TYPES = {
     powerUp: { id: 'heavy', duration: 6 } },
   dragonfly: { model: './bug-kit.glb', node: 'Bug_Dragonfly', clip: 'Dragonfly_Hover',
     count: 2, scale: 2, speed: 12, rest: 2, mass: 0.15,
-    powerUp: { id: 'superFling', duration: 8 } },
+    powerUp: { id: 'padHopper', duration: 8 } }, // skims the water like the frog will
   ladybug: { model: './bug-kit.glb', node: 'Bug_Ladybug', clip: 'Ladybug_Hover',
     count: 2, scale: 2, speed: 7.5, rest: 6, mass: 0.1, trail: 'ember',
     powerUp: { id: 'fire', duration: 10 } }, // +2 burning power arrows
@@ -31,45 +31,74 @@ export const BUG_TYPES = {
     count: 4, scale: 2, speed: 8, rest: 4, mass: 0.1, powerUp: null },
   sparklebug: { model: './bug-kit.glb', node: 'Bug_SparkleBug', clip: 'SparkleBug_Hover',
     count: 1, scale: 2, speed: 11, rest: 1, mass: 0.2, trail: 'sparkle',
-    powerUp: { id: 'frenzy', duration: 6 } },
+    powerUp: { id: 'bugMagnet', duration: 6 } },
   yellowjacket: { model: './meadow-bug-kit.glb', node: 'Bug_Yellowjacket', clip: 'Yellowjacket_Hover',
     count: 1, scale: 2, speed: 11, rest: 3, mass: 0.12, powerUp: null },
   jewelBeetle: { model: './meadow-bug-kit.glb', node: 'Bug_JewelBeetle', clip: 'JewelBeetle_Hover',
     count: 1, scale: 2, speed: 6, rest: 7, mass: 0.25, powerUp: null },
   hawkmoth: { model: './meadow-bug-kit.glb', node: 'Bug_Hawkmoth', clip: 'Hawkmoth_Hover',
-    count: 1, scale: 2, speed: 10, rest: 3, mass: 0.18, powerUp: null },
+    count: 1, scale: 2, speed: 10, rest: 3, mass: 0.18,
+    powerUp: { id: 'longTongue', duration: 8 } }, // hawkmoths have famously long tongues
   cicada: { model: './meadow-bug-kit.glb', node: 'Bug_Cicada', clip: 'Cicada_Hover',
     count: 1, scale: 2, speed: 8, rest: 7, mass: 0.22, powerUp: null },
   monarch: { model: './meadow-bug-kit.glb', node: 'Bug_Monarch', clip: 'Monarch_Hover',
-    count: 1, scale: 2, speed: 5, rest: 5, mass: 0.08, powerUp: null },
+    count: 1, scale: 2, speed: 5, rest: 5, mass: 0.08,
+    powerUp: { id: 'camo', duration: 8 } }, // monarchs taste bad: predators leave them alone
   lunaMoth: { model: './meadow-bug-kit.glb', node: 'Bug_LunaMoth', clip: 'LunaMoth_Hover',
     count: 1, scale: 2, speed: 6, rest: 6, mass: 0.12, powerUp: null },
 };
 
 /**
- * Power-ups: timed modifiers merged into `powerUps.mods`. Game code reads the mods
- * (e.g. reachMul, flingMul). apply/remove are optional for side effects.
+ * Power-ups: timed modifiers merged into `powerUps.mods`. Game code reads the mods.
+ * Eating the same bug again stacks it (up to MAX_STACKS): each stack adds its full duration,
+ * and numeric mods grow with diminishing returns (see `stackMod`).
  */
+export const MAX_STACKS = 3;
 export const POWER_UPS = {
-  longTongue: { mods: { reachMul: 1.8 } },
-  superFling: { mods: { flingMul: 1.5 } },
-  heavy:      { mods: { massMul: 3 } },     // bugs eaten while active count triple
-  slowMo:     { mods: { timeScale: 0.5 } },
-  fire:       { mods: {} },             // ladybug: 2 burning arrows past full pull (main.js)
-  frenzy:     { mods: { reachMul: 1.5, flingMul: 1.3 } }, // rare sparkle bug
+  longTongue: { mods: { reachMul: 1.8 } },   // hawkmoth: tongue reaches farther
+  heavy:      { mods: { massMul: 3 } },      // bumblebee: bugs eaten count for more mass
+  slowMo:     { mods: { timeScale: 0.5 } },  // mosquito: whole game slows down
+  fire:       { mods: {} },                  // ladybug: burning arrows past full pull (main.js)
+  padHopper:  { mods: {} },                  // dragonfly: each stack = one skip off the water (main.js)
+  bugMagnet:  { mods: { magnetRadius: 9 } }, // sparkle bug: nearby bugs get pulled to the frog
+  camo:       { mods: {} },                  // monarch: bass and hawk ignore the frog (main.js)
 };
+
+/** Stack scaling: boosts add half their bonus per extra stack (3×→4×→5×); slowdowns deepen gently (0.5→0.41→0.33). */
+function stackMod(v, stacks) {
+  if (stacks <= 1) return v;
+  return v >= 1 ? 1 + (v - 1) * (1 + 0.5 * (stacks - 1)) : Math.pow(v, 1 + 0.3 * (stacks - 1));
+}
 
 export class PowerUps {
   constructor() { this.active = new Map(); this.mods = PowerUps.base(); }
-  static base() { return { reachMul: 1, flingMul: 1, massMul: 1, timeScale: 1 }; }
+  static base() { return { reachMul: 1, massMul: 1, timeScale: 1, magnetRadius: 0 }; }
 
-  /** Start (or refresh) a power-up. `ctx` is passed to optional apply/remove hooks. */
+  /** Start a power-up, or add a stack (+duration, stronger) if already active. */
   grant({ id, duration }, ctx) {
     const def = POWER_UPS[id];
     if (!def) return console.warn('Unknown power-up', id);
-    if (!this.active.has(id)) def.apply?.(ctx);
-    this.active.set(id, { remaining: duration, ctx });
+    const cur = this.active.get(id);
+    if (cur) {
+      cur.stacks = Math.min(MAX_STACKS, cur.stacks + 1);
+      cur.remaining = Math.min(cur.remaining + duration, duration * MAX_STACKS);
+      cur.max = Math.max(cur.max, cur.remaining);
+    } else {
+      def.apply?.(ctx);
+      this.active.set(id, { remaining: duration, max: duration, stacks: 1, ctx });
+    }
     this._recompute();
+  }
+
+  stacks(id) { return this.active.get(id)?.stacks ?? 0; }
+
+  /** Use up one stack (e.g. a pad-hopper skip). Removes the power-up at zero. */
+  consume(id) {
+    const p = this.active.get(id);
+    if (!p) return false;
+    if (--p.stacks <= 0) { POWER_UPS[id].remove?.(p.ctx); this.active.delete(id); }
+    this._recompute();
+    return true;
   }
 
   update(dt) {
@@ -83,8 +112,11 @@ export class PowerUps {
 
   _recompute() {
     const m = PowerUps.base();
-    for (const id of this.active.keys()) {
-      for (const [k, v] of Object.entries(POWER_UPS[id].mods || {})) m[k] *= v;
+    for (const [id, p] of this.active) {
+      for (const [k, v] of Object.entries(POWER_UPS[id].mods || {})) {
+        if (k === 'magnetRadius') m[k] = Math.max(m[k], v * (1 + 0.35 * (p.stacks - 1)));
+        else m[k] *= stackMod(v, p.stacks);
+      }
     }
     this.mods = m;
   }

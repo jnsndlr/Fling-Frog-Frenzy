@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { BugTrail } from './BugTrail.js';
 
 const previousPosition = new THREE.Vector3();
+const _toward = new THREE.Vector3();
 const canLand = pad => pad && !pad.sinking && !pad.swallowed && !(pad.underTimer > 0) && pad.shrink >= 0.9;
 
 /** Bugs perch on drifting lily pads and fly between them. */
@@ -113,9 +114,11 @@ export class Bugs {
     if (dt > 0) b.vel.subVectors(pos, previousPosition).divideScalar(dt);
   }
 
-  update(dt, frogPad = -1) {
+  /** `magnet`: optional { pos, radius } — live bugs inside it are drawn straight to `pos`. */
+  update(dt, frogPad = -1, magnet = null) {
     for (const b of this.bugs) {
       if (b.targeted) continue; // frozen while the tongue is on its way
+      if (b.alive && this._magnet(b, dt, magnet)) continue;
       if (!b.alive) {
         b.respawnT -= dt;
         if (b.respawnT > 0) continue;
@@ -157,6 +160,24 @@ export class Bugs {
     for (const b of this.bugs) b.trail?.update(dt, b);
   }
 
+  _magnet(b, dt, magnet) {
+    const pos = b.mesh.position;
+    const d = magnet ? pos.distanceTo(magnet.pos) : Infinity;
+    if (d > (magnet?.radius ?? 0)) {
+      if (b.drawn) { b.drawn = false; b.flying = false; b.restLeft = 0; } // released: pick a new pad from here
+      return false;
+    }
+    b.drawn = true;
+    b.mixer?.update(dt * 1.5);
+    const speed = 4 + 10 * (1 - d / magnet.radius); // accelerates as it closes in
+    previousPosition.copy(pos);
+    pos.addScaledVector(_toward.subVectors(magnet.pos, pos).normalize(), Math.min(d, speed * dt));
+    pos.y += Math.sin(performance.now() * 0.02 + b.mesh.id) * 0.02; // helpless flutter
+    b.mesh.rotation.y = Math.atan2(magnet.pos.x - pos.x, magnet.pos.z - pos.z) + (b.def.yawOffset ?? 0);
+    if (dt > 0) b.vel.subVectors(pos, previousPosition).divideScalar(dt);
+    return true;
+  }
+
   /** Nearest live, untargeted bug within `range` of `pos`, or null. */
   nearest(pos, range = this.opts.reach) {
     let best = null, bestD = range;
@@ -170,7 +191,7 @@ export class Bugs {
 
   /** Remove a bug (eaten) and schedule its respawn away from `frogPos`. */
   eat(b, frogPos) {
-    b.alive = false; b.targeted = false;
+    b.alive = false; b.targeted = false; b.drawn = false;
     b.mesh.visible = false;
     b.respawnT = this.opts.respawnDelay;
     b.avoid = frogPos.clone();
