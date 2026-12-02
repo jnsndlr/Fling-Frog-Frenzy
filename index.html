@@ -106,6 +106,10 @@
       box-shadow: 0 12px 32px rgba(0,0,0,0.4);
       user-select: none;
     }
+    .hud h1 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .hud .hud-min { padding: 0 8px; min-width: 26px; height: 22px; line-height: 1; font-size: 16px; }
+    .hud.min > :not(h1) { display: none; }
+    .hud.min h1 { margin: 0; }
     .hud h1 {
       font-size: 15px;
       font-weight: 700;
@@ -188,7 +192,7 @@
     </div>
   </div>
   <div class="hud">
-    <h1>Fling Frog Frenzy</h1>
+    <h1>Fling Frog Frenzy<button id="btnHudMin" class="hud-min" title="Minimize panel (`)">–</button></h1>
     <div id="status">Loading frog.glb...</div>
     <div class="btn-grid">
       <button id="btnFling" class="primary">Slingshot! (F)</button>

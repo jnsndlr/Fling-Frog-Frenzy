@@ -1621,6 +1621,20 @@ function respawnFrog() {
 }
 
 // --- Debug readout: live tuning numbers (camera framing + fling feel) ---
+// --- Tuning panel minimize (button or ` key); remembered per browser ---
+const hudEl = document.querySelector('.hud');
+const hudMinBtn = document.getElementById('btnHudMin');
+function setHudMin(min) {
+  hudEl.classList.toggle('min', min);
+  hudMinBtn.textContent = min ? '+' : '–';
+  try { localStorage.setItem('hudMin', min ? '1' : '0'); } catch { /* storage blocked */ }
+}
+try { setHudMin(localStorage.getItem('hudMin') === '1'); } catch { /* storage blocked */ }
+hudMinBtn.addEventListener('click', () => setHudMin(!hudEl.classList.contains('min')));
+window.addEventListener('keydown', (e) => {
+  if (e.key === '`' && !e.target.closest?.('input, textarea')) setHudMin(!hudEl.classList.contains('min'));
+});
+
 // --- Tuning panel tabs ---
 document.querySelectorAll('.tabs .tab').forEach((tab) => tab.addEventListener('click', () => {
   document.querySelectorAll('.tabs .tab').forEach((t) => t.classList.toggle('active', t === tab));
