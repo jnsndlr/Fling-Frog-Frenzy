@@ -254,7 +254,11 @@ export class LilyPads {
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
       // Dent spring: depth follows load, wobbles after impacts.
-      if (pad.contacts.length) pad.bendPts = pad.contacts.slice(0, MAX_CONTACTS).map(c => ({ ...c }));
+      if (pad.contacts.length) {
+        // Contacts are fresh objects each frame, so keep references in a reused array.
+        pad.bendPts.length = 0;
+        for (let k = 0; k < pad.contacts.length && k < MAX_CONTACTS; k++) pad.bendPts.push(pad.contacts[k]);
+      }
       const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
       pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);

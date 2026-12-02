@@ -1,14 +1,18 @@
 // The bass's rising bubble warning and sampled effects share one Web Audio context.
 
 let ctx = null;
-function audio() {
+function context() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    ctx = new AC();
+    ctx = new AC(); // Starts suspended until a user gesture; decoding still works.
   }
-  if (ctx.state === 'suspended') ctx.resume();
   return ctx;
+}
+function audio() {
+  const c = context();
+  if (c && c.state === 'suspended') c.resume();
+  return c;
 }
 
 const samples = new Map();
@@ -26,11 +30,18 @@ async function loadSample(c, file) {
   }
 }
 
-/** Unlock audio and preload the short effects on the first player input. */
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3'];
+
+/** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
+export async function preloadAudio() {
+  const c = context();
+  if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
+}
+
+/** Unlock audio on the first player input (and load anything the preload missed). */
 export async function unlockAudio() {
   const c = audio();
-  const files = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3'];
-  if (c) await Promise.all(files.map(file => loadSample(c, file)));
+  if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
 }
 
 function playSample(file, offset = 0, playbackRate = 1) {

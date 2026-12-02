@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FrogController } from './FrogController.js?v=tongue1';
+import { FrogController } from './FrogController.js?v=tongue2';
 import { Pond } from './Pond.js?v=16';
-import { LilyPads } from './LilyPads.js?v=14';
+import { LilyPads } from './LilyPads.js?v=15';
 import { Splash } from './Splash.js?v=1';
 import { PadRipples } from './PadRipples.js?v=3';
 import { Bass } from './Bass.js?v=17';
-import { Hawk } from './PondHawk.js?v=14';
+import { Hawk } from './PondHawk.js?v=15';
 import { Bugs } from './Bugs.js?v=5';
 import { BUG_TYPES, PowerUps } from './BugTypes.js?v=5';
 import { Bubbles } from './Bubbles.js?v=5';
-import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio } from './Heartbeat.js?v=7';
+import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js?v=8';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -123,7 +123,7 @@ const SHADOW_MARGIN = 4;      // m: covers pad radius + how far shadows land fro
 const SHADOW_MAX_RANGE = 90;  // m: cap for rays that run toward the horizon
 const _ndc = [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
 const _ray = new THREE.Vector3(), _pt = new THREE.Vector3(), _ctr = new THREE.Vector3();
-const _lightView = new THREE.Matrix4(), _pts = [];
+const _lightView = new THREE.Matrix4(), _pts = [], _ptPool = [];
 function fitShadowToView() {
   camera.updateMatrixWorld();
   _pts.length = 0;
@@ -132,7 +132,7 @@ function fitShadowToView() {
     _ray.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
     let t = _ray.y < -1e-4 ? -camera.position.y / _ray.y : SHADOW_MAX_RANGE;
     t = Math.min(t, SHADOW_MAX_RANGE);
-    const p = camera.position.clone().addScaledVector(_ray, t);
+    const p = (_ptPool[_pts.length] ??= new THREE.Vector3()).copy(camera.position).addScaledVector(_ray, t);
     p.y = 0;
     _pts.push(p);
     _ctr.add(p);
@@ -175,6 +175,7 @@ const bubbles = new Bubbles(pond);
 const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
 // Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
+preloadAudio();
 window.addEventListener('pointerdown', unlockAudio, { once: true });
 window.addEventListener('keydown', unlockAudio, { once: true });
 let camShake = 0; // metres of shake, decays fast
@@ -262,6 +263,7 @@ new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
     pivot.visible = false;
     powerArrows.add(pivot);
   });
+  warmShaders();
 }).catch(err => console.warn('lily-leaf-arrow.glb failed to load', err));
 
 function updatePowerArrows(origin, dir, power01, baseY) {
@@ -432,9 +434,29 @@ let frogController = null;
 let frogRoot = null;
 
 const loader = new GLTFLoader();
+
+// Compile every shader up front (hidden effects included) so nothing compiles mid-game
+// the first time it appears. Debounced: each asset load schedules one pass.
+let warmTimer = 0;
+function warmShaders() {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(async () => {
+    const hidden = [];
+    scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    try {
+      await renderer.compileAsync(scene, camera);
+      if (hawk) renderer.compile(hawk.silScene, hawk.silCam);
+    } catch (err) {
+      console.warn('Shader warm-up failed', err);
+    } finally {
+      for (const o of hidden) o.visible = false;
+    }
+  }, 100);
+}
+warmShaders();
 Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsync(u).catch(err => {
   console.error('Failed to load ' + u, err); return null;
-}))).then(([rocks, grass]) => pond.populateBed({ rocks, grass }));
+}))).then(([rocks, grass]) => { pond.populateBed({ rocks, grass }); warmShaders(); });
 let bass = null;
 loader.loadAsync('./bass.glb?v=1').then(gltf => {
   bass = new Bass(gltf, pond);
@@ -470,6 +492,7 @@ loader.loadAsync('./bass.glb?v=1').then(gltf => {
     if (frogState.eaten) frogState.respawnT = 1.4;
   };
   window.__bass = bass; window.__pads = lilyPads; // debug handles
+  warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
 let hawk = null;
 loader.loadAsync('./hawk.glb?v=1').then(gltf => {
@@ -495,6 +518,7 @@ loader.loadAsync('./hawk.glb?v=1').then(gltf => {
     if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
   window.__hawk = hawk;
+  warmShaders();
 }).catch(err => console.error('Failed to load hawk.glb', err));
 loader.load(
   './frog.glb?v=9',
@@ -506,6 +530,7 @@ loader.load(
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
+    warmShaders();
   },
   undefined,
   (err) => {
@@ -755,6 +780,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   bugs = new Bugs(kinds, lilyPads);
   scene.add(bugs.group);
   window.__bugs = bugs;
+  warmShaders();
 });
 
 function tongueBusy() {
@@ -867,6 +893,10 @@ window.addEventListener('resize', () => {
 
 // --- Main Loop ---
 const FRAME_MS = 1000 / 60;
+const _demoTarget = new THREE.Vector3();
+const camShakeSlider = document.getElementById('camShake');
+const DEBUG_INTERVAL = 0.2; // s between debug-panel text refreshes
+let debugTimer = 0;
 let nextFrameAt = 0;
 let previousFrameAt;
 let elapsedTime = 0;
@@ -880,7 +910,9 @@ function animate(now) {
   requestAnimationFrame(animate);
   // Keep a fractional deadline so 120/144 Hz displays average 60 updates/s.
   // A small tolerance absorbs the rounding of browser frame timestamps.
-  if (document.hidden || now + 0.5 < nextFrameAt) return;
+  // A quarter-frame tolerance absorbs vsync jitter, so a 60 Hz display never skips a frame;
+  // faster displays still skip the in-between ticks.
+  if (document.hidden || now + FRAME_MS * 0.25 < nextFrameAt) return;
   if (!nextFrameAt || now - nextFrameAt >= FRAME_MS) nextFrameAt = now;
   nextFrameAt += FRAME_MS;
   const seconds = previousFrameAt === undefined ? 0 : (now - previousFrameAt) / 1000;
@@ -910,7 +942,7 @@ function animate(now) {
       demoPull.t += dt;
       const f = Math.min(1.0, demoPull.t / demoPull.duration);
       const easeOut = 1.0 - Math.pow(1.0 - f, 2.2);
-      const targetXZ = demoPull.anchor.clone().addScaledVector(demoPull.pullDir, demoPull.maxDist * easeOut);
+      const targetXZ = _demoTarget.copy(demoPull.anchor).addScaledVector(demoPull.pullDir, demoPull.maxDist * easeOut);
       updateSlingshotPull(targetXZ);
       if (demoPull.t >= demoPull.duration + 0.14) {
         demoPull.active = false;
@@ -995,7 +1027,7 @@ function animate(now) {
           const amp = Math.min(0.35, 0.05 + frogController.mass * frogState.vel.length() * 0.004);
           padRipples.land(lp.x, lp.z, lp.r, amp / 0.15);
           pond.addRipple(lp.x, lp.z, amp * 0.5); // soft surface wobble underneath
-          camShake = Math.max(camShake, parseFloat(document.getElementById('camShake').value) * (0.08 + Math.min(1, Math.abs(frogState.vel.y) / 12) * 0.22)); // landing thump, × camera-tab slider
+          camShake = Math.max(camShake, parseFloat(camShakeSlider.value) * (0.08 + Math.min(1, Math.abs(frogState.vel.y) / 12) * 0.22)); // landing thump, × camera-tab slider
         }
         const impact = Math.min(Math.abs(frogState.vel.y) / 10, 1);
         frogState.vel.set(0, 0, 0);
@@ -1223,7 +1255,8 @@ function animate(now) {
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
-  updateDebugReadout();
+  debugTimer -= rawDt;
+  if (debugTimer <= 0) { debugTimer = DEBUG_INTERVAL; updateDebugReadout(); }
   // Camera kick: jitter for this frame only, so OrbitControls never sees the offset.
   let shook = null;
   if (camShake > 0.005) {

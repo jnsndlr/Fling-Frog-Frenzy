@@ -14,6 +14,10 @@ const _v8 = new THREE.Vector3();
 const _v9 = new THREE.Vector3();
 const _q2 = new THREE.Quaternion();
 const _m3 = new THREE.Matrix3();
+// Per-frame scratch objects (no allocation in the update loop → no GC hitches).
+const _axis = new THREE.Vector3(), _aimLocal = new THREE.Vector3(), _localTarget = new THREE.Vector3();
+const _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _seg = new THREE.Vector3();
+const _pupilPos = new THREE.Vector3(), _groupQ = new THREE.Quaternion();
 const _AXIS_X = new THREE.Vector3(1, 0, 0);
 const _AXIS_Y = new THREE.Vector3(0, 1, 0);
 const _AXIS_Z = new THREE.Vector3(0, 0, 1);
@@ -233,7 +237,7 @@ class SpringLimbChain {
       const dot = THREE.MathUtils.clamp(restDirWorld.dot(aimDirWorld), -1, 1);
       const ang = Math.acos(dot);
       if (ang > maxAng) {
-        const axis = new THREE.Vector3().crossVectors(restDirWorld, aimDirWorld);
+        const axis = _axis.crossVectors(restDirWorld, aimDirWorld);
         if (axis.lengthSq() > 1e-8) {
           axis.normalize();
           aimDirWorld.copy(restDirWorld).applyAxisAngle(axis, maxAng);
@@ -244,7 +248,7 @@ class SpringLimbChain {
 
       _m1.copy(bone.matrixWorld).invert();
       _m3.setFromMatrix4(_m1);
-      const aimDirLocal = aimDirWorld.clone().applyMatrix3(_m3).normalize();
+      const aimDirLocal = _aimLocal.copy(aimDirWorld).applyMatrix3(_m3).normalize();
       _q1.setFromUnitVectors(this.restChildDirs[i], aimDirLocal);
 
       if (ragdollBlend < 0.005 && armReach < 0.005 && armFlail < 0.005 && vel.lengthSq() < 1e-5) {
@@ -682,12 +686,12 @@ export class FrogController {
 
     const jawRad = THREE.MathUtils.degToRad(58.0) * this.jawOpen;
     this.bones.Jaw.quaternion.copy(this.jawRestQuat).multiply(
-      _q1.setFromAxisAngle(new THREE.Vector3(1, 0, 0), jawRad)
+      _q1.setFromAxisAngle(_AXIS_X, jawRad)
     );
     this.bones.Jaw.updateMatrixWorld(true);
 
     if (tongueExtend > 0.002 && activeWorldTarget) {
-      const localTarget = activeWorldTarget.clone();
+      const localTarget = _localTarget.copy(activeWorldTarget);
       this.bones.Jaw.worldToLocal(localTarget);
 
       const p0 = this.tongueBaseRest;
@@ -710,9 +714,7 @@ export class FrogController {
         return out;
       };
 
-      const pa = new THREE.Vector3();
-      const pb = new THREE.Vector3();
-      const segVec = new THREE.Vector3();
+      const pa = _pa, pb = _pb, segVec = _seg;
       let lastQuat = this.tongueTip.restQuat;
 
       // Local Y runs along the tongue. Plump its cross-section as it unfurls.
@@ -728,7 +730,7 @@ export class FrogController {
         evalBezier(tB, pb);
         segVec.subVectors(pb, pa);
         const len = Math.max(segVec.length(), 0.001);
-        const dir = segVec.clone().divideScalar(len);
+        const dir = segVec.divideScalar(len);
 
         const entry = this.tongueBones[i];
         entry.bone.position.copy(pa);
@@ -906,8 +908,8 @@ export class FrogController {
       const dir = _v7.copy(fwd).add(g.offset).normalize();
       const worldPos = _v8.copy(center).addScaledVector(dir, R * 0.93);
       g.group.updateWorldMatrix(true, false);
-      g.pupil.position.copy(g.group.worldToLocal(worldPos.clone()));
-      const localDir = _v9.copy(dir).applyQuaternion(g.group.getWorldQuaternion(new THREE.Quaternion()).invert());
+      g.pupil.position.copy(g.group.worldToLocal(_pupilPos.copy(worldPos)));
+      const localDir = _v9.copy(dir).applyQuaternion(g.group.getWorldQuaternion(_groupQ).invert());
       g.pupil.quaternion.setFromUnitVectors(_AXIS_Z, localDir.normalize());
     }
   }

@@ -442,7 +442,9 @@ export class Hawk {
       g.scale.copy(this.root.scale);
       g.bones.forEach((b, j) => b.quaternion.copy(this.myBones[j].quaternion));
       const w = 1 - (i + 1) / (T.blurSamples + 1);               // fades toward the tail
-      g.traverse(o => { if (o.isMesh) o.material.opacity = T.blurOpacity * this.blur * (0.4 + 0.6 * w); });
+      g.mats ??= (() => { const m = []; g.traverse(o => { if (o.isMesh) m.push(o.material); }); return m; })();
+      const opacity = T.blurOpacity * this.blur * (0.4 + 0.6 * w);
+      for (const m of g.mats) m.opacity = opacity;
     });
     this.prevPos.copy(pos); this.prevQuat.copy(quat);
   }
