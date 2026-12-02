@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 // COMBAT — stomps (docs/DESIGN.md, Core loop). A frog dropping onto another frog
 // stomps it: the victim coughs up ceil(25%) of its bugs as loose, grabbable bugs
@@ -28,6 +30,7 @@ export const PUFF_LOAD = 0.1; // pad load multiplier while puffed
 const REPEL_H = 7, REPEL_VY = 5;
 
 const STARS_PER = 5;
+const STAR_R = 0.1; // star model radius before per-frog scaling
 const MAX_STUNNED = 4;
 
 // Puffy low-poly star: 10 rim points on z=0, centre pushed out front and back
@@ -66,6 +69,29 @@ export class Combat {
    */
   constructor(scene, hooks) {
     this.hooks = hooks;
+    // Placeholder star until art/gold-star.glb (public/) loads, then swapped in.
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync('./gold-star.glb').then(gltf => {
+      let mesh = null;
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+      if (!mesh) return;
+      // Bake the node transform into a float copy (the file is quantized), centre it, size it.
+      const src = mesh.geometry, g = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal']) {
+        const a = src.getAttribute(name), out = new Float32Array(a.count * 3);
+        for (let i = 0; i < a.count; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
+        g.setAttribute(name, new THREE.BufferAttribute(out, 3));
+      }
+      if (src.index) g.setIndex(Array.from(src.index.array));
+      g.applyMatrix4(mesh.matrixWorld);
+      g.computeBoundingBox(); g.boundingBox.getCenter(_p); g.translate(-_p.x, -_p.y, -_p.z);
+      g.computeBoundingSphere(); g.scale(STAR_R / g.boundingSphere.radius, STAR_R / g.boundingSphere.radius, STAR_R / g.boundingSphere.radius);
+      const mat = mesh.material;
+      mat.emissive?.set('#5a3a00');
+      const old = this.stars.geometry, oldMat = this.stars.material;
+      this.stars.geometry = g; this.stars.material = mat;
+      old.dispose(); oldMat.dispose();
+    }).catch(err => console.warn('gold-star.glb failed to load', err));
     this.stars = new THREE.InstancedMesh(starGeometry(),
       new THREE.MeshLambertMaterial({ color: '#ffd21f', emissive: '#a06a00', flatShading: true }),
       STARS_PER * MAX_STUNNED);
@@ -260,7 +286,7 @@ export class Combat {
           s.pos.z + Math.sin(a) * ring);
         // Cartoon-dizzy tumble: each star spins and wobbles on its own axes.
         _q.setFromEuler(_e.set(this.t * (3 + j * 0.7) + j, this.t * 5 + j * 2.1, Math.sin(this.t * 3 + j) * 0.8));
-        _s.setScalar(size * fade * 4);
+        _s.setScalar(size * fade * 2.6);
         this.stars.setMatrixAt(base + j, _m.compose(_p, _q, _s));
       }
     }
