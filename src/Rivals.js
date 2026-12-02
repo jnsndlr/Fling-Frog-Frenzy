@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FrogController } from './FrogController.js';
+import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 
 // RIVALS — three AI frogs sharing one brain, tuned by personality weights
 // (docs/DESIGN.md, "Meta wrapper" B). They fling with the player's launch physics
@@ -11,17 +12,17 @@ export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet', hatColor: '#3a3a44',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
-    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0,
+    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0, puff: 0.25,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap', hatColor: '#2b6b4a',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
-    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0,
+    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0, puff: 0.45,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown', hatColor: '#f2d04a',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
-    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35,
+    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35, puff: 0.7,
   },
 ];
 
@@ -71,7 +72,8 @@ export class Rivals {
     this.ctx = ctx;
     this.bots = [];
     this.coughSites = []; // { x, z, t } recent drown spots (Sly bait)
-    this.onNearRival = null; // hook for stomp combat: (bot, otherFrog) => void
+    this.onNearRival = null; // hook for stomp combat: (bot, otherFrog) => stomped?
+    this.onPuff = null;      // hook for puffing up: (bot, onSinkingPad) => puffed?
     for (let i = 0; i < RIVAL_DEFS.length; i++) this.bots.push(this._makeBot(frogScene, RIVAL_DEFS[i], i));
   }
 
@@ -103,7 +105,7 @@ export class Rivals {
       def, index, name: def.name, root, fc,
       pos: new THREE.Vector3(), prevPos: new THREE.Vector3(), vel: new THREE.Vector3(),
       yaw: 0, pitch: 0, roll: 0, squashY: 1, stretchZ: 1, squashVel: 0,
-      stunT: 0, isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
+      stunT: 0, puffT: 0, puffCd: 0, puffSaved: false, puffedOff: false, puffRollT: 0, isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
       padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
       idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
       thinkT: 1 + index * 0.4, windupT: 0, launchVel: new THREE.Vector3(),
@@ -148,7 +150,8 @@ export class Rivals {
     b.prevPos.copy(b.pos);
     b.vel.set(0, 0, 0);
     b.pitch = b.roll = 0;
-    b.stunT = 0;
+    b.stunT = b.puffT = 0;
+    b.puffSaved = b.puffedOff = false;
     b.graceT = RESPAWN_GRACE;
     b.thinkT = 0.8;
     b.windupT = 0;
@@ -293,7 +296,8 @@ export class Rivals {
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
-      if (b.stunT > 0) b.windupT = 0, b.fc.setPullStrength(0);
+      if (grounded && b.padIndex >= 0 && !(b.stunT > 0)) this._maybePuff(b, dt, frogs);
+      if (b.stunT > 0 || b.puffT > 0) b.windupT = 0, b.fc.setPullStrength(0);
       else if (grounded && b.padIndex >= 0) {
         const here = lilyPads.pads[b.padIndex];
         if (here.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
@@ -315,7 +319,7 @@ export class Rivals {
       if (b.inWater) this._swim(b, dt, player);
 
       // Tongue auto-snap, same reach as the player's base reach.
-      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0)) {
+      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0)) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
           const bug = bugs.nearest(b.pos, bugs.opts.reach);
@@ -326,6 +330,23 @@ export class Rivals {
       if (b.padIndex >= 0 && b.padIndex === b.idlePad && !b.isAirborne) b.idleT += dt;
       else { b.idlePad = b.padIndex; b.idleT = 0; }
     }
+  }
+
+  /** Occasionally puff when a frog is dropping onto us, or our pad is going under. */
+  _maybePuff(b, dt, frogs) {
+    if (!this.onPuff || b.puffT > 0 || b.puffCd > 0 || b.puffSaved) return;
+    if ((b.puffRollT -= dt) > 0) return;
+    const here = this.ctx.lilyPads.pads[b.padIndex];
+    const sinking = here.sinking && here.loadRatio > 0.95;
+    let threat = false;
+    for (const f of frogs) {
+      const s = f.self ?? f.state;
+      if (!s || s === b || !s.isAirborne || s.vel.y >= 0) continue;
+      if (Math.hypot(s.pos.x - b.pos.x, s.pos.z - b.pos.z) < 3 && s.pos.y - b.pos.y < 3.5) { threat = true; break; }
+    }
+    if (!threat && !sinking) return;
+    b.puffRollT = 0.6; // one roll per threat window
+    if (Math.random() < b.def.puff) this.onPuff(b, sinking && !threat);
   }
 
   _eat(b, bug, bugs) {
@@ -371,6 +392,7 @@ export class Rivals {
 
     let landPad = lilyPads.padAt(b.pos.x, b.pos.z, P.LAND_MARGIN);
     if (b.capturePad >= 0) landPad = b.capturePad;
+    if (b.puffedOff) landPad = -1; // bounced off a puffed frog: into the water
     // One frog per pad: a taken pad is no landing spot.
     if (landPad >= 0 && landPad !== b.targetPad && this._occupied(landPad, b, player)) landPad = -1;
     const groundY = lilyPads.surfaceY(landPad);
@@ -384,6 +406,7 @@ export class Rivals {
     if (od > maxD) { b.pos.x = lp.x + ox / od * maxD; b.pos.z = lp.z + oz / od * maxD; }
     b.landPad = landPad;
     b.centerSlide = true;
+    Combat.landed(b);
     lilyPads.impact(landPad, b.fc.mass, b.vel.y);
     lilyPads.push(landPad, b.fc.mass, b.vel.x, b.vel.z);
     this.ctx.onLand?.(lp, Math.min(0.35, 0.05 + b.fc.mass * b.vel.length() * 0.004));
@@ -404,6 +427,7 @@ export class Rivals {
   _capture(b, dt, player) {
     const { lilyPads, physics: P } = this.ctx, C = P.CAPTURE, pads = lilyPads.pads;
     if (b.capturePad >= 0 && pads[b.capturePad].underTimer > 0) { b.capturePad = -1; b.fc.releaseTongue(); }
+    if (b.puffedOff) return;
     if (b.capturePad < 0) {
       if (b.vel.y >= C.apexVy || Math.hypot(b.vel.x, b.vel.z) > C.maxHSpeed) return;
       let best = -1, bestD = Infinity;
@@ -478,7 +502,7 @@ export class Rivals {
   fillBodies(bodies, offset) {
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i], o = b.body;
-      o.x = b.pos.x; o.z = b.pos.z; o.mass = b.fc.mass;
+      o.x = b.pos.x; o.z = b.pos.z; o.mass = b.fc.mass * (b.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant
       o.grounded = !b.isAirborne && !b.inWater && !b.eaten;
       bodies[offset + i] = o;
     }
@@ -537,7 +561,8 @@ export class Rivals {
     b.shownSize += (b.fc.size - b.shownSize) * (1 - Math.exp(-4 * rawDt));
     b.gulpPulse = Math.max(0, b.gulpPulse - rawDt * 5);
     const grow = b.shownSize * (1 + 0.12 * Math.sin(b.gulpPulse * Math.PI));
-    b.root.scale.set(invSq * grow, b.squashY * grow, b.stretchZ * grow);
+    const puff = puffAmount(b.puffT), pw = 1 + 0.7 * puff, ph = 1 + 0.55 * puff; // puffer-fish swell
+    b.root.scale.set(invSq * grow * pw, b.squashY * grow * ph, b.stretchZ * grow * pw);
     const vel = b.isAirborne ? b.vel : _vel.subVectors(b.pos, b.prevPos).divideScalar(Math.max(dt, 0.001));
     b.fc.update(dt, {
       velocity: vel,

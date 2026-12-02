@@ -17,7 +17,7 @@ import { BUG_TYPES, PowerUps } from './BugTypes.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
 import { Rivals } from './Rivals.js';
-import { Combat } from './Combat.js';
+import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
@@ -706,7 +706,8 @@ function releaseSlingshotPull() {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogState.stunT > 0) return;
+  if (e.button === 2) { puffPlayer(); return; }
+  if (e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
@@ -792,7 +793,7 @@ function launchFrog(vel) {
 
 /** Smoothly pulls the frog back with its tongue pinned, then releases to fling! */
 function startDemoSlingshot() {
-  if (!frogController || frogState.isPulling || frogState.inWater || frogState.stunT > 0) return;
+  if (!frogController || frogState.isPulling || frogState.inWater || frogBusy()) return;
   // Aim toward center of arena (with slight randomness) so pull-back stays cleanly on screen
   const aimAngle = Math.atan2(-frogState.pos.x, -frogState.pos.z) + (Math.random() - 0.5) * 0.9;
   demoPull.anchor.copy(frogState.pos);
@@ -871,7 +872,7 @@ const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul;
 
 /** Spacebar: lash at the nearest bug within the tongue radius. */
 function dartAtFly() {
-  if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogState.stunT > 0) return;
+  if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogBusy()) return;
   eatBugTarget(bugs.nearest(frogState.pos, tongueRadius()));
 }
 
@@ -934,6 +935,7 @@ document.getElementById('floppiness').addEventListener('input', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); dartAtFly(); }
   if (e.code === 'KeyF') startDemoSlingshot();
+  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) puffPlayer();
 });
 
 window.addEventListener('resize', () => {
@@ -981,7 +983,7 @@ function animate(now) {
     if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
     const magnetR = powerUps.mods.magnetRadius;
     bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
-    if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !(frogState.stunT > 0)) {
+    if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
   }
@@ -1051,6 +1053,7 @@ function animate(now) {
 
       let landPad = lilyPads.padAt(frogState.pos.x, frogState.pos.z, LAND_MARGIN);
       if (frogState.capturePad >= 0) landPad = frogState.capturePad; // tongue holds: lands on its pad, never drowns
+      if (frogState.puffedOff) landPad = -1; // bounced off a puffed frog: into the water
       const groundY = lilyPads.surfaceY(landPad);
       if (frogState.pos.y <= groundY) {
         frogState.pos.y = groundY;
@@ -1075,6 +1078,7 @@ function animate(now) {
           if (od > maxD) { frogState.pos.x = lp.x + ox / od * maxD; frogState.pos.z = lp.z + oz / od * maxD; }
         }
         frogState.landPad = landPad;
+        Combat.landed(frogState);
         frogState.centerSlide = true;
         landingSplat();
         lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
@@ -1123,7 +1127,7 @@ function animate(now) {
     // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
     rivals?.update(dt, frogState, scoreFrogs);
     playerBody.x = frogState.pos.x; playerBody.z = frogState.pos.z;
-    playerBody.mass = frogController.mass;
+    playerBody.mass = frogController.mass * (frogState.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant
     playerBody.grounded = !frogState.isAirborne && !frogState.inWater;
     loadBodies[0] = playerBody;
     if (rivals) rivals.fillBodies(loadBodies, 1);
@@ -1205,7 +1209,9 @@ function animate(now) {
     shownSize += (frogController.size - shownSize) * (1 - Math.exp(-4 * rawDt));
     gulpPulse = Math.max(0, gulpPulse - rawDt * 5);
     const grow = shownSize * (1 + 0.12 * Math.sin(gulpPulse * Math.PI));
-    frogRoot.scale.set(invSq * grow, frogState.squashY * grow, frogState.stretchZ * grow);
+    // Puffer-fish puff: swell into a round ball.
+    const puff = puffAmount(frogState.puffT), puffW = 1 + 0.7 * puff, puffH = 1 + 0.55 * puff;
+    frogRoot.scale.set(invSq * grow * puffW, frogState.squashY * grow * puffH, frogState.stretchZ * grow * puffW);
 
     // Effective velocity for limbs: during pull-back, use actual drag velocity so limbs drag behind!
     const limbVel = frogState.isAirborne
@@ -1346,6 +1352,7 @@ function captureTargetOn(i, out) {
 /** Airborne auto-grab (Fling-Frog style): snag a nearby pad, spring the frog onto its center. */
 function updatePadCapture(dt) {
   const fs = frogState;
+  if (fs.puffedOff) return;
   const pads = lilyPads.pads;
   // Lost the pad (it sank) → let go and fall.
   if (fs.capturePad >= 0 && pads[fs.capturePad].underTimer > 0) {
@@ -1476,6 +1483,15 @@ function pickHawkPrey() {
   return best;
 }
 
+/** Stunned or puffed up: no flinging, no tongue. */
+const frogBusy = () => frogState.stunT > 0 || frogState.puffT > 0;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+function puffPlayer() {
+  if (!combat || !frogController) return;
+  const pad = lilyPads.pads[frogState.padIndex];
+  combat.puff(combatFrogs[0], !!pad && pad.sinking && !frogState.isAirborne);
+}
+
 // Stomp combat: one view per frog (player first), shared by Combat and the rivals' hook.
 let combat = null;
 const combatFrogs = [];
@@ -1483,6 +1499,17 @@ function initCombat() {
   combat = new Combat(scene, {
     releaseBugs: (pos, n) => { bugs?.release(pos, n); rivals.noteCough(pos.x, pos.z); },
     cancelPull: () => { isDragging = false; controls.enabled = true; frogState.isPulling = false; frogController?.setPullStrength?.(0); anchorRing.visible = false; demoPull.active = false; },
+    onPuff: (f, ok) => {
+      if (!ok) return;
+      const p = f.state.pos;
+      pond.addRipple(p.x, p.z, 0.05);
+      if (f.isPlayer) camShake = Math.max(camShake, 0.08);
+    },
+    onRepel: (a, b, n) => {
+      splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
+      if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
+      window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
+    },
     onStomp: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
@@ -1493,6 +1520,7 @@ function initCombat() {
   combatFrogs.length = 0;
   combatFrogs.push({ name: 'You', isPlayer: true, state: frogState, get fc() { return frogController; }, kinds: eatenKinds, massMul: 1 });
   for (const b of rivals.bots) combatFrogs.push(b.view = { name: b.name, isPlayer: false, state: b, fc: b.fc, kinds: b.eatenKinds, massMul: b.def.bugMassMul });
+  rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
   rivals.onNearRival = (bot, f) => combat.tryStomp(bot.view, f.self ? f.self.view : combatFrogs[0]);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
 }
@@ -1536,7 +1564,8 @@ function respawnFrog() {
   frogState.inWater = false;
   frogState.eaten = false;
   frogState.carried = false;
-  frogState.stunT = 0;
+  frogState.stunT = frogState.puffT = 0;
+  frogState.puffSaved = frogState.puffedOff = false;
   frogState.camHold = false;
   frogState.respawnDrop = true;
   frogState.graceT = RESPAWN_GRACE; // predators ignore the frog for a while after respawn
