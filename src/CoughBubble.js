@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 // COUGH BUBBLE — when the frog drowns it coughs up the bugs it ate: a big air
-// bubble holding them rises to the surface, pops, and the bugs fly off free.
+// bubble holding them rises to the surface and pops; the bugs inside are only for
+// show, and `onRelease(pos, count)` swaps them for real, catchable bugs at the pop.
 
 const RISE_SPEED = 2.2;   // m/s
 const POP_TIME = 0.18;    // s of pop flash
@@ -21,8 +22,8 @@ export class CoughBubble {
   }
 
   /** Spawn a bubble at `pos` containing `kinds` (array of bug kind keys, most recent last). */
-  cough(pos, kinds) {
-    if (!kinds.length) return;
+  cough(pos, kinds, count = kinds.length) {
+    if (!kinds.length && !count) return;
     const list = kinds.slice(-MAX_BUGS);
     const radius = 0.55 + 0.12 * Math.sqrt(list.length);
     const bubble = new THREE.Mesh(this.bubbleGeo, new THREE.MeshPhysicalMaterial({
@@ -50,7 +51,7 @@ export class CoughBubble {
       this.group.add(mesh);
       bugs.push({ mesh, mixer, offset, vel: new THREE.Vector3(), baseScale: mesh.scale.x, spin: (Math.random() - 0.5) * 6 });
     });
-    this.active.push({ bubble, bugs, radius, phase: 'rise', t: 0 });
+    this.active.push({ bubble, bugs, radius, count, phase: 'rise', t: 0 });
   }
 
   update(dt, onPop) {
@@ -71,6 +72,11 @@ export class CoughBubble {
         if (b.position.y >= this.waterLevel + c.radius * 0.6) {
           c.phase = 'pop'; c.t = 0;
           onPop?.(b.position);
+          if (this.onRelease) {
+            this.onRelease(b.position, c.count);
+            for (const bug of c.bugs) { this.group.remove(bug.mesh); bug.mixer?.stopAllAction(); }
+            c.bugs.length = 0;
+          }
           for (const bug of c.bugs) {
             const dir = bug.offset.clone().setY(0).normalize();
             bug.vel.set(dir.x * 5, 6 + Math.random() * 3, dir.z * 5);

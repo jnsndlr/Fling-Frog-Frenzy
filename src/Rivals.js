@@ -29,6 +29,7 @@ const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
 const RESPAWN_GRACE = 4; // shorter than the player's: bots are fair game sooner
 const WINDUP = 0.32;     // s of visible pull-back before a bot flings
+const DROWN_SHARE = 0.25; // drowning burps up ceil(25%) of a frog's bugs (same as a stomp)
 const COUGH_MEMORY = 8;  // s a cough site stays interesting to Sly
 
 const _v = new THREE.Vector3();
@@ -454,17 +455,23 @@ export class Rivals {
     if (b.pos.y <= bedY + 1e-3) b.vel.y = Math.max(0, b.vel.y);
     b.pitch = THREE.MathUtils.lerp(b.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
     b.roll = Math.sin(b.waterT * 2.1) * 0.12;
-    if (!b.coughed && b.waterT > COUGH_TIME) this.coughUp(b);
+    if (!b.coughed && b.waterT > COUGH_TIME) this.coughUp(b, DROWN_SHARE);
     if (b.waterT > WATER_RESPAWN_TIME) this._respawn(b, player);
   }
 
-  /** Drowned (or later: stomped): lose every bug, mass resets. */
-  coughUp(b) {
+  /**
+   * Burp bugs up in a bubble; they pop free as real, catchable bugs.
+   * share = 1 (eaten by a hazard) loses everything; drowning uses DROWN_SHARE.
+   */
+  coughUp(b, share = 1) {
     b.coughed = true;
-    if (b.eatenKinds.length) this.ctx.coughBubble()?.cough(b.pos, b.eatenKinds.splice(0));
+    const n = Math.min(b.fc.bugsEaten, Math.ceil(b.fc.bugsEaten * share));
+    if (n <= 0) return;
+    const kinds = b.eatenKinds.splice(Math.max(0, b.eatenKinds.length - n));
+    this.ctx.coughBubble()?.cough(b.pos, kinds, n);
     this.noteCough(b.pos.x, b.pos.z);
-    b.fc.bugsEaten = 0;
-    b.fc.setMass(b.fc.baseMass);
+    b.fc.bugsEaten -= n;
+    b.fc.setMass(b.fc.bugsEaten > 0 ? b.fc.mass - n * b.fc.bugMass * b.def.bugMassMul : b.fc.baseMass);
   }
 
   /** Write each bot's load body into `bodies` starting at `offset` (no allocation). */

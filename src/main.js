@@ -825,6 +825,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
+  coughBubble.onRelease = (pos, n) => bugs?.release(pos, n); // popped bugs become real, catchable bugs
   scene.add(coughBubble.group);
   window.__bugs = bugs;
   warmShaders();
@@ -1389,14 +1390,16 @@ const RESPAWN_GRACE = 10; // seconds after respawn before the bass/hawk may targ
 const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
 const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
 
-/** Drowning: the frog loses every bug it ate — they rise in a bubble, pop free, and its mass resets. */
+/** Drowning: the frog burps up ceil(25%) of its bugs in a bubble; they pop free as catchable bugs. */
 function coughUpBugs() {
   frogState.coughed = true;
-  if (!frogController || !coughBubble || !eatenKinds.length) return;
-  coughBubble.cough(frogState.pos, eatenKinds.splice(0));
+  if (!frogController || !coughBubble) return;
+  const n = Math.ceil(frogController.bugsEaten * 0.25);
+  if (n <= 0) return;
+  coughBubble.cough(frogState.pos, eatenKinds.splice(Math.max(0, eatenKinds.length - n)), n);
   rivals?.noteCough(frogState.pos.x, frogState.pos.z);
-  frogController.bugsEaten = 0;
-  frogController.setMass(frogController.baseMass);
+  frogController.bugsEaten -= n;
+  frogController.setMass(frogController.mass - n * frogController.bugMass);
   updateBugCounter();
 }
 
