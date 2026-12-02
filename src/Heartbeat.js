@@ -30,7 +30,7 @@ async function loadSample(c, file) {
   }
 }
 
-const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3'];
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3'];
 
 /** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
 export async function preloadAudio() {
@@ -65,6 +65,7 @@ export function hawkScreech() { playSample('hawk-screech.mp3', 0.05); } // Skip 
 export function launchSwish(power) { playSample('swish2.mp3', 0.048, 1 + 0.12 * power); }
 export function waterSplash() { playSample('splash.mp3'); }
 export function fishSplash() { playSample('fish-splash.mp3'); }
+export function roundChime() { playSample('round-chime.mp3'); }
 
 let pending = [];
 

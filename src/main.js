@@ -18,7 +18,7 @@ import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
 import { Rivals } from './Rivals.js';
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
-import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
+import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -1828,18 +1828,7 @@ function firePhaseEvents(elapsed) {
 }
 const roundEndListeners = [];
 
-function playBuzzer() {
-  try {
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = 'sawtooth'; o.frequency.value = 110;
-    g.gain.setValueAtTime(0.18, ac.currentTime);
-    g.gain.setValueAtTime(0.18, ac.currentTime + 0.9);
-    g.gain.linearRampToValueAtTime(0, ac.currentTime + 1.1);
-    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 1.15);
-    o.onended = () => ac.close();
-  } catch { /* no audio */ }
-}
+function playBuzzer() { roundChime(); }
 
 function setPips() {
   for (const f of scoreFrogs) f.pips.forEach((p, i) => p.classList.toggle('on', i < f.roundWins));
