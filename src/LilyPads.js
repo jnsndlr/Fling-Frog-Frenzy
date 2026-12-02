@@ -669,6 +669,7 @@ function padMaterial() {
     uBias: { value: P.bias },
   };
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
+  mat.userData.paintUniforms = uniforms; // themes.js writes pad colours here
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader

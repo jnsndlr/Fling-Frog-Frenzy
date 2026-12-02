@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { themeUniforms } from './themes.js';
 
 // ==============================================================================
 // POND — organic wobbly-circle basin with depth, a muddy bank, and a live water
@@ -37,20 +38,17 @@ uniform float uShelfIn;         // floorAt shelf start (normalised radius)
 uniform float uDepth;           // deepest point below the surface (m)
 varying vec3 vRipWorld;
 
-#define WATER_TINT    vec3(0.40, 0.84, 0.88)
-#define WATER_DEEP    vec3(0.03, 0.31, 0.39)
-#define SUN_WARM      vec3(1.00, 1.00, 0.84)
-#define SUN_COOL      vec3(0.64, 0.82, 0.92)
-#define SKY_TINT      vec3(0.60, 0.88, 0.88)
-#define DEPTH_FOG     2.4
-#define FOG_MAX       0.97
-#define WATER_HAZE    0.03
-#define REFRACT_M     0.75
+// Theme-driven (see themes.js); shared uniforms so one write updates every material.
+uniform vec3 uWaterShallow, uWaterDeep, uWaterReflect, uWaterFoam;
+uniform float uWaterGlow, uAbsorb, uFresnel, uCausticGain, uGlintGain, uCapGain, uCapCover, uWaveSpeed;
+#define WATER_TINT    uWaterShallow
+#define WATER_DEEP    uWaterDeep
+#define SKY_TINT      uWaterReflect
 #define CAUSTIC_CELL  4.2
-#define CAUSTIC_GAIN  0.75
-#define GLINT_GAIN    0.35
-#define CAP_GAIN      0.30
-#define CAP_COVER     0.55
+#define CAUSTIC_GAIN  uCausticGain
+#define GLINT_GAIN    uGlintGain
+#define CAP_GAIN      uCapGain
+#define CAP_COVER     uCapCover
 
 float wHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
 vec2 wHash2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
@@ -149,19 +147,20 @@ void ripples(vec2 p, inout vec2 slope, inout float foam){
 
 // Returns water colour (rgb) + coverage (a). The water is alpha-blended over the
 // real basin mesh: shallow water is nearly clear, deep water nearly opaque.
-vec4 pondWater(vec2 world, vec3 viewDir, float t, out vec2 slope, out float sparkle){
+vec4 pondWater(vec2 world, vec3 viewDir, float tReal, out vec2 slope, out float sparkle){
+  float t=tReal*uWaveSpeed;
   slope=surfaceSlope(world,t);
   float foam=0.0;
   ripples(world,slope,foam);
 
   // Absorption by real metres of water: clear shallows, murky depths.
   float depthM=depthAt(world)*uDepth;
-  vec3 col=mix(WATER_TINT,WATER_DEEP,1.0-exp(-depthM*0.18));
+  vec3 col=mix(WATER_TINT,WATER_DEEP,1.0-exp(-depthM*uAbsorb));
   col*=mix(1.0,0.6,1.0-exp(-depthM*0.05));      // darkens on into the deep
   float alpha=mix(0.10,0.93,1.0-exp(-depthM*0.11));
 
   // Fresnel sky: more reflection (and less see-through) at grazing angles.
-  float fres=0.07+0.45*pow(1.0-abs(viewDir.y),4.0);
+  float fres=0.07+uFresnel*pow(1.0-abs(viewDir.y),4.0);
   col=mix(col,SKY_TINT,fres);
   alpha=mix(alpha,1.0,fres);
 
@@ -169,7 +168,7 @@ vec4 pondWater(vec2 world, vec3 viewDir, float t, out vec2 slope, out float spar
   float glint=smoothstep(0.30,0.55,facing)*smoothstep(0.72,0.9,wNoise(world/1.0+vec2(t*0.6,-t*0.4)));
   sparkle=glint*GLINT_GAIN;
   float cap=clamp(whitecaps(world,t)*CAP_GAIN+foam*2.0,0.0,0.85);
-  col=mix(col,vec3(0.90,0.98,0.97),cap);
+  col=mix(col,uWaterFoam,cap);
   alpha=max(alpha,cap);
   alpha=max(alpha,sparkle);
 
@@ -262,17 +261,18 @@ export class Pond {
           prev?.call(m, sh, r);
           if (sh.vertexShader.includes('vSubY')) return;
           sh.uniforms.uWaterY = { value: level };
+          sh.uniforms.uSubDeep = themeUniforms.uSubDeep;
           sh.vertexShader = sh.vertexShader
             .replace('#include <common>', '#include <common>\nvarying float vSubY;')
             .replace('#include <project_vertex>', '#include <project_vertex>\nvSubY = (modelMatrix * vec4(transformed, 1.0)).y;');
           sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying float vSubY;\nuniform float uWaterY;')
+            .replace('#include <common>', '#include <common>\nvarying float vSubY;\nuniform float uWaterY;\nuniform vec3 uSubDeep;')
             .replace('#include <dithering_fragment>', `#include <dithering_fragment>
   float sub = max(uWaterY - vSubY, 0.0);
   if (sub > 0.0) {
     // The blended water surface adds the rest of the absorption on top.
     vec3 shallowTint = gl_FragColor.rgb * vec3(0.75, 0.92, 0.92);
-    gl_FragColor.rgb = mix(shallowTint, vec3(0.05, 0.27, 0.32), 1.0 - exp(-sub * sub * 0.35));
+    gl_FragColor.rgb = mix(shallowTint, uSubDeep, 1.0 - exp(-sub * sub * 0.35));
   }`);
         };
         m.customProgramCacheKey = () => 'submersible-' + m.uuid;
@@ -299,7 +299,8 @@ export class Pond {
   update(time) {
     this._time = time;
     this.rippleTime.value = time;
-    this.causticLight.intensity = 0.55 + Math.sin(time * 1.3) * 0.08;
+    const base = this.causticLight.userData.base ?? 0.55;
+    this.causticLight.intensity = base * (1 + Math.sin(time * 1.3) * 0.15);
   }
 
   // ---------------------------------------------------------------- builders
@@ -349,6 +350,7 @@ export class Pond {
       c.multiplyScalar(0.85 + n * 0.1);
     });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+    this.basinMat = mat;
     this._addCaustics(mat, 'pond-basin-v2');
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -362,7 +364,7 @@ export class Pond {
     const prev = mat.onBeforeCompile;
     mat.onBeforeCompile = (sh, r) => {
       prev?.call(mat, sh, r);
-      Object.assign(sh.uniforms, {
+      Object.assign(sh.uniforms, themeUniforms, {
         uRipples: { value: this.rippleUniforms },
         uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
@@ -481,6 +483,7 @@ export class Pond {
       c.copy(mud).lerp(grass, smoothstep(0.08, 0.45, u));
     });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+    this.bankMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -499,7 +502,7 @@ export class Pond {
     const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, metalness: 0.0 });
     const harm = this.harmonics.map(h => new THREE.Vector3(h.k, h.a, h.phase));
     mat.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, {
+      Object.assign(shader.uniforms, themeUniforms, {
         uRipples: { value: this.rippleUniforms },
         uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
@@ -535,7 +538,7 @@ uniform float uRippleTime;`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   normal = normalize(normal + (viewMatrix * vec4(-wSlope.x * 0.35, 0.0, -wSlope.y * 0.35, 0.0)).xyz);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  totalEmissiveRadiance += wCol * 0.18 + vec3(0.85, 0.97, 1.0) * wSparkle;`);
+  totalEmissiveRadiance += wCol * (0.18 + uWaterGlow) + vec3(0.85, 0.97, 1.0) * wSparkle;`);
     };
     mat.customProgramCacheKey = () => 'pond-water-v4';
     const mesh = new THREE.Mesh(this.waterGeo, mat);

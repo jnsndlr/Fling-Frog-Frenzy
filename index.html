@@ -347,6 +347,7 @@
       <button class="tab" data-tab="grab">Grab</button>
       <button class="tab" data-tab="camera">Camera</button>
       <button class="tab" data-tab="pond">Pond</button>
+      <button class="tab" data-tab="look">Look</button>
       <button class="tab" data-tab="debug">Debug</button>
     </div>
     <div class="tab-panel active" data-panel="fling">
@@ -424,6 +425,12 @@
       </div>
       <button id="btnReshuffle" style="width:100%; margin-bottom:6px;">Reshuffle Pads (P)</button>
       <button id="btnReset" style="width:100%; margin-top:2px;">Reset Position</button>
+    </div>
+    <div class="tab-panel" data-panel="look">
+      <div class="slider-row"><label for="themeSelect">Theme</label><select id="themeSelect" style="width:100%"></select></div>
+      <div id="lookControls" style="max-height:46vh;overflow:auto;padding-right:4px;"></div>
+      <button id="btnCopyTheme" style="width:100%; margin-top:6px;">Copy theme JSON</button>
+      <button id="btnResetTheme" style="width:100%; margin-top:4px;">Reset theme</button>
     </div>
     <div class="tab-panel" data-panel="debug">
       <button id="btnFlail" style="width:100%; margin-top:4px;">Test Arm Flail</button>

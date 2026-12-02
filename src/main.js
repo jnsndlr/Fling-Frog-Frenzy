@@ -7,6 +7,8 @@ const makeLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js';
 import { Pond } from './Pond.js';
+import { THEMES, SCHEMA, applyTheme } from './themes.js';
+import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
 import { PadRipples } from './PadRipples.js';
@@ -175,6 +177,28 @@ scene.add(pond.group);
 
 const lilyPads = new LilyPads(pond, { seed: 1, density: parseFloat(document.getElementById('padDensity').value) });
 scene.add(lilyPads.group);
+
+// --- Pond theme: sky, reeds, motes, and every look parameter (see themes.js) ---
+const skyDome = new SkyDome();
+scene.add(skyDome.mesh);
+const reeds = new Reeds(pond);
+scene.add(reeds.mesh);
+const motes = new Motes(pond);
+scene.add(motes.points);
+const syncMotePx = () => motes.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
+syncMotePx();
+window.addEventListener('resize', syncMotePx);
+resolution.addEventListener('change', syncMotePx);
+const themeTargets = {
+  renderer, scene, hemi, key: keyLight, keyOffset: KEY_OFFSET, rim: rimLight, under: pond.causticLight,
+  basinMat: pond.basinMat, bankMat: pond.bankMat,
+  padUniforms: lilyPads.material.userData.paintUniforms, padMat: lilyPads.material,
+};
+let themeName = 'marsh';
+const theme = { ...THEMES[themeName] };
+applyTheme(theme, themeTargets);
+setupLookPanel();
+window.__theme = { get current() { return theme; }, THEMES, apply: (th) => { Object.assign(theme, th); applyTheme(theme, themeTargets); } };
 const splash = new Splash(pond.waterLevel);
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
@@ -566,6 +590,9 @@ loader.load(
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
       onSplash: (x, z, s) => { if (s > 0) splash.emit(x, z, s); pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
+    loader.loadAsync('./frog-hat-kit.glb')
+      .then(({ scene: kit }) => rivals.equipHats(kit))
+      .catch(err => console.error('Failed to equip rival hats', err));
     rivals.spawnAll(frogState);
     initCombat();
     initScoreBoard();
@@ -1624,6 +1651,72 @@ function respawnFrog() {
   frogState.vel.set(0, 0, 0);
   frogState.pitch = 0;
   frogState.roll = 0;
+}
+
+// --- Look tab: one control per theme parameter, grouped; edits apply live ---
+function setupLookPanel() {
+  const sel = document.getElementById('themeSelect');
+  const box = document.getElementById('lookControls');
+  for (const name of Object.keys(THEMES)) sel.add(new Option(name, name));
+  sel.value = themeName;
+  const inputs = {};
+  let group = '';
+  for (const p of SCHEMA) {
+    if (p.group !== group) {
+      group = p.group;
+      const h = document.createElement('div');
+      h.textContent = group;
+      h.style.cssText = 'font-weight:700;margin:8px 0 2px;opacity:.8';
+      box.append(h);
+    }
+    const row = document.createElement('div');
+    row.className = 'slider-row';
+    const id = 'look_' + p.key;
+    const label = document.createElement('label');
+    label.htmlFor = id;
+    label.textContent = p.key;
+    const el = document.createElement('input');
+    el.id = id;
+    if (p.type === 'color') {
+      el.type = 'color';
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+    } else {
+      el.type = 'range'; el.min = p.min; el.max = p.max; el.step = p.step;
+      const val = document.createElement('span');
+      label.append(' — ', val);
+      el.addEventListener('input', () => { val.textContent = el.value; });
+      inputs[p.key + 'Val'] = val;
+    }
+    el.addEventListener('input', () => {
+      theme[p.key] = p.type === 'color' ? el.value : parseFloat(el.value);
+      applyTheme(theme, themeTargets);
+    });
+    inputs[p.key] = el;
+    row.append(label, el);
+    box.append(row);
+  }
+  const sync = () => {
+    for (const p of SCHEMA) {
+      inputs[p.key].value = theme[p.key];
+      if (inputs[p.key + 'Val']) inputs[p.key + 'Val'].textContent = theme[p.key];
+    }
+  };
+  const load = (name) => {
+    themeName = name;
+    Object.assign(theme, THEMES[name]);
+    applyTheme(theme, themeTargets);
+    sync();
+  };
+  sel.addEventListener('change', () => load(sel.value));
+  document.getElementById('btnResetTheme').addEventListener('click', () => load(themeName));
+  document.getElementById('btnCopyTheme').addEventListener('click', (e) => {
+    const r = {};
+    for (const p of SCHEMA) r[p.key] = p.type === 'num' ? +(+theme[p.key]).toFixed(3) : theme[p.key];
+    navigator.clipboard?.writeText(`export const ${themeName} = ${JSON.stringify(r, null, 2)};`);
+    e.target.textContent = 'Copied!';
+    setTimeout(() => { e.target.textContent = 'Copy theme JSON'; }, 1200);
+  });
+  sync();
 }
 
 // --- Debug readout: live tuning numbers (camera framing + fling feel) ---
