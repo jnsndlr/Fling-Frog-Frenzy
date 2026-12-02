@@ -16,6 +16,7 @@ import { Bugs } from './Bugs.js';
 import { BUG_TYPES, PowerUps } from './BugTypes.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
+import { Rivals } from './Rivals.js';
 import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
@@ -481,6 +482,16 @@ loader.loadAsync('./bass.glb').then(gltf => {
     camShake = 0.45;
   };
   bass.onClose = (pad, x, z) => {
+    const bot = bassPrey?.bot;
+    if (bot) {
+      const onIt = pad >= 0 && bot.padIndex === pad && !bot.isAirborne && !bot.inWater;
+      const inMouth = bot.inWater && Math.hypot(bot.pos.x - x, bot.pos.z - z) < 3;
+      if (pad >= 0) lilyPads.hide(pad);
+      if (!onIt && !inMouth) return;
+      if (!bot.coughed) rivals.coughUp(bot);
+      bot.eaten = true; bot.inWater = false; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.root.visible = false;
+      return;
+    }
     // Jaw shut on the dumpling: the pad's gone; the frog goes with it if it was still aboard.
     const onIt = pad >= 0 && frogState.padIndex === pad && !frogState.isAirborne && !frogState.inWater;
     const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
@@ -495,6 +506,7 @@ loader.loadAsync('./bass.glb').then(gltf => {
     // Bass is back under: regrow the pad, then drop the frog back in once it's there.
     if (pad >= 0) lilyPads.release(pad, 0.6);
     if (frogState.eaten) frogState.respawnT = 1.4;
+    for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.4;
   };
   window.__bass = bass; window.__pads = lilyPads; // debug handles
   warmShaders();
@@ -512,6 +524,12 @@ loader.loadAsync('./hawk.glb').then(gltf => {
     camShake = 0.25;
   };
   hawk.onGrab = () => {
+    const bot = hawkPrey?.bot;
+    if (bot) {
+      if (!bot.coughed) rivals.coughUp(bot);
+      bot.eaten = bot.carried = true; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
+      return;
+    }
     // Snatched: the frog rides in the talons until the hawk is off-screen.
     frogState.eaten = true;
     frogState.carried = true;
@@ -520,6 +538,7 @@ loader.loadAsync('./hawk.glb').then(gltf => {
     frogState.vel.set(0, 0, 0);
   };
   hawk.onDone = (caught) => {
+    for (const b of rivals?.bots ?? []) if (b.carried) { b.carried = false; b.root.visible = false; b.respawnT = 0.8; }
     if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
   window.__hawk = hawk;
@@ -529,6 +548,20 @@ loader.load(
   './frog.glb',
   (gltf) => {
     frogRoot = gltf.scene;
+    rivals = new Rivals(frogRoot, {
+      scene, pond, lilyPads,
+      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, MAX_PULL, dragDistanceFactor, massFlingFactor,
+        flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
+        loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
+      getBugs: () => bugs,
+      coughBubble: () => coughBubble,
+      hawkTalons: (out) => hawk?.talons(out),
+      onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
+      onSplash: (x, z, s) => { if (s > 0) splash.emit(x, z, s); pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
+    });
+    rivals.spawnAll(frogState);
+    initScoreBoard();
+    window.__rivals = rivals;
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
@@ -715,9 +748,9 @@ window.addEventListener('pointerup', () => {
 
 // Belly-weight tradeoff: a fatter frog flings shorter. 1 at base mass, ~0.8 at 2x, floor 0.55.
 const MASS_FLING_EXP = 0.35;
-function massFlingFactor() {
-  if (!frogController) return 1;
-  return Math.max(0.55, Math.pow(frogController.baseMass / frogController.mass, MASS_FLING_EXP));
+function massFlingFactor(fc = frogController) {
+  if (!fc) return 1;
+  return Math.max(0.55, Math.pow(fc.baseMass / fc.mass, MASS_FLING_EXP));
 }
 
 // Distance traveled per unit of initial horizontal speed under exponential air drag.
@@ -1079,11 +1112,15 @@ function animate(now) {
 
 
     // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
-    frogState.padIndex = lilyPads.updateLoads([{
-      x: frogState.pos.x, z: frogState.pos.z,
-      mass: frogController.mass,
-      grounded: !frogState.isAirborne && !frogState.inWater,
-    }])[0];
+    rivals?.update(dt, frogState, scoreFrogs);
+    playerBody.x = frogState.pos.x; playerBody.z = frogState.pos.z;
+    playerBody.mass = frogController.mass;
+    playerBody.grounded = !frogState.isAirborne && !frogState.inWater;
+    loadBodies[0] = playerBody;
+    if (rivals) rivals.fillBodies(loadBodies, 1);
+    const hits = lilyPads.updateLoads(loadBodies);
+    frogState.padIndex = hits[0];
+    rivals?.setPads(hits, 1);
     const onPad = frogState.padIndex;
     const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
     const sunkPads = lilyPads.step(dt);
@@ -1092,6 +1129,7 @@ function animate(now) {
       frogState.pos.x += lilyPads.pads[onPad].x - rideFrom.x;
       frogState.pos.z += lilyPads.pads[onPad].z - rideFrom.z;
     }
+    rivals?.afterStep(dt, rawDt, sunkPads);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of sunkPads) {
       const p = lilyPads.pads[i];
@@ -1129,18 +1167,13 @@ function animate(now) {
     }
     frogState.graceT = Math.max(0, (frogState.graceT || 0) - dt);
     const safe = frogState.graceT > 0 || powerUps.active.has('camo');
-    bass?.update(dt, {
-      pos: frogState.pos,
-      inWater: frogState.inWater && !frogState.eaten && !safe,
-      padIndex: frogState.eaten || safe ? -1 : frogState.padIndex,
-      idleT: frogState.idleT,
-    }, lilyPads);
-    hawk?.update(dt, {
-      pos: frogState.pos,
-      padIndex: frogState.padIndex,
-      grounded: !frogState.isAirborne && !frogState.inWater,
-      available: !frogState.eaten && !frogState.inWater && !safe,
-    }, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
+    // Hazards hunt any frog: refresh each frog's prey view, pick a target while idle.
+    preyView(playerPrey, frogState, safe);
+    for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
+    if (bass && (bass.state === 'lurk' || !bassPrey)) bassPrey = pickBassPrey();
+    if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
+    if (bassPrey) bass.update(dt, bassPrey, lilyPads);
+    if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
       hawk.talons(frogState.pos);
       frogState.pos.y -= 0.3;
@@ -1270,6 +1303,7 @@ function animate(now) {
   splash.update(dt);
   coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
   updateRoundAndPowerHud(rawDt);
+  updateScoreBoard(rawDt);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
@@ -1352,6 +1386,7 @@ function coughUpBugs() {
   frogState.coughed = true;
   if (!frogController || !coughBubble || !eatenKinds.length) return;
   coughBubble.cough(frogState.pos, eatenKinds.splice(0));
+  rivals?.noteCough(frogState.pos.x, frogState.pos.z);
   frogController.bugsEaten = 0;
   frogController.setMass(frogController.baseMass);
   updateBugCounter();
@@ -1391,6 +1426,74 @@ function enterWater(strength, fx = true) {
 }
 
 /** Placeholder until rules decide (respawn / swim / elimination): drop onto the spawn pad. */
+// --- Rivals, hazard targeting, scoreboard ---
+let rivals = null;
+const playerBody = { x: 0, z: 0, mass: 1, grounded: false };
+const loadBodies = [playerBody];
+const playerPrey = { pos: frogState.pos, bot: null };
+let bassPrey = null, hawkPrey = null;
+function preyView(v, f, safe) {
+  v.inWater = f.inWater && !f.eaten && !safe;
+  v.padIndex = f.eaten || safe ? -1 : f.padIndex;
+  v.idleT = f.idleT;
+  v.grounded = !f.isAirborne && !f.inWater;
+  v.available = !f.eaten && !f.inWater && !safe;
+  v.count = (f.fc ?? frogController)?.bugsEaten ?? 0;
+}
+/** Bass: whoever is splashing in the water, else whoever has loitered longest. */
+function pickBassPrey() {
+  let best = playerPrey, bestS = playerPrey.inWater ? 1e6 : playerPrey.padIndex >= 0 ? playerPrey.idleT : -1;
+  for (const b of rivals?.bots ?? []) {
+    const p = b.prey;
+    const s = p.inWater ? 1e6 : p.padIndex >= 0 ? p.idleT : -1;
+    if (s > bestS) { best = p; bestS = s; }
+  }
+  return best;
+}
+/** Hawk: the leader (most bugs) among frogs it can actually grab; ties keep the player. */
+function pickHawkPrey() {
+  let best = playerPrey, bestS = playerPrey.available ? playerPrey.count : -1;
+  for (const b of rivals?.bots ?? []) {
+    const p = b.prey, s = p.available ? p.count : -1;
+    if (s > bestS) { best = p; bestS = s; }
+  }
+  return best;
+}
+
+// Per-frog bug counts (scoreboard comes later); `scoreFrogs` also feeds the bots' leader logic.
+const scoreFrogs = [];
+const scoreBoardEl = document.getElementById('scoreBoard');
+let boardTimer = 0;
+function initScoreBoard() {
+  scoreFrogs.length = 0;
+  scoreFrogs.push({ name: 'You', color: '#7ee04a', pos: frogState.pos, self: null, count: 0, gone: false, shown: -1, row: null });
+  for (const b of rivals.bots) scoreFrogs.push({ name: b.def.name, color: b.def.tint, pos: b.pos, self: b, count: 0, gone: false, shown: -1, row: null });
+  scoreBoardEl.textContent = '';
+  for (const f of scoreFrogs) {
+    f.row = document.createElement('div');
+    f.row.innerHTML = `<span><i style="background:${f.color}"></i>${f.name}</span><b>0</b>`;
+    f.num = f.row.querySelector('b');
+    scoreBoardEl.appendChild(f.row);
+  }
+}
+function updateScoreBoard(realDt) {
+  let lead = null;
+  for (const f of scoreFrogs) {
+    const fc = f.self ? f.self.fc : frogController;
+    f.count = fc?.bugsEaten ?? 0;
+    const src = f.self ?? frogState;
+    f.gone = src.eaten || src.inWater;
+    if (!lead || f.count > lead.count) lead = f;
+  }
+  if ((boardTimer -= realDt) > 0) return;
+  boardTimer = 0.25;
+  for (const f of scoreFrogs) {
+    if (f.count !== f.shown) { f.shown = f.count; f.num.textContent = f.count; }
+    const isLead = f === lead && f.count > 0;
+    if (f.row.classList.contains('lead') !== isLead) f.row.classList.toggle('lead', isLead);
+  }
+}
+
 function respawnFrog() {
   const spawn = lilyPads.pads[0];
   frogState.inWater = false;
@@ -1579,5 +1682,6 @@ function startRound() {
   if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
   bugCountEl.textContent = 0;
   respawnFrog();
+  rivals?.reset(frogState);
 }
 document.getElementById('btnPlayAgain').addEventListener('click', startRound);

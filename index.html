@@ -62,6 +62,13 @@
       padding: 8px 16px; font-size: 26px; font-weight: 800; color: #b7f24b;
       box-shadow: 0 12px 32px rgba(0,0,0,0.4); user-select: none; pointer-events: none;
     }
+    .score-board {
+      background: rgba(24, 24, 30, 0.78); border-radius: 12px; padding: 6px 12px;
+      font-size: 14px; color: #e8f2da; min-width: 150px; user-select: none; pointer-events: none;
+    }
+    .score-board div { display: flex; justify-content: space-between; gap: 12px; }
+    .score-board .lead { color: #ffd23a; font-weight: 700; }
+    .score-board i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
     .bug-counter.bump { animation: bugBump 0.3s ease-out; }
     @keyframes bugBump { 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
     .hud {
@@ -140,6 +147,7 @@
   <div class="top-right">
     <div class="round-timer" id="roundTimer" title="Round time left">2:00</div>
     <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span></div>
+    <div class="score-board" id="scoreBoard"></div>
     <div class="power-ups" id="powerUps"></div>
   </div>
   <div class="round-over" id="roundOver" hidden>

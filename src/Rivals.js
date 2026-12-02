@@ -1,0 +1,534 @@
+import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { FrogController } from './FrogController.js';
+
+// RIVALS — three AI frogs sharing one brain, tuned by personality weights
+// (docs/DESIGN.md, "Meta wrapper" B). They fling with the player's launch physics
+// (main.js passes it in), eat with the tongue auto-snap, sink pads by weight, and
+// drown/respawn like the player. Stomp combat comes later: see `onNearRival`.
+
+export const RIVAL_DEFS = [
+  {
+    name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet', hatColor: '#3a3a44',
+    w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6 },
+    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0,
+  },
+  {
+    name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap', hatColor: '#2b6b4a',
+    w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5 },
+    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0,
+  },
+  {
+    name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown', hatColor: '#f2d04a',
+    w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4 },
+    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35,
+  },
+];
+
+const WATER_RESPAWN_TIME = 2.5;
+const COUGH_TIME = 0.5;
+const RESPAWN_GRACE = 4; // shorter than the player's: bots are fair game sooner
+const WINDUP = 0.32;     // s of visible pull-back before a bot flings
+const COUGH_MEMORY = 8;  // s a cough site stays interesting to Sly
+
+const _v = new THREE.Vector3();
+const _vel = new THREE.Vector3();
+const _capT = new THREE.Vector3();
+
+function makeHat(kind, color) {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: kind === 'crown' ? 0.6 : 0.1 });
+  const g = new THREE.Group();
+  if (kind === 'helmet') {
+    g.add(new THREE.Mesh(HAT_GEO.dome, mat));
+  } else if (kind === 'cap') {
+    const crown = new THREE.Mesh(HAT_GEO.cap, mat);
+    crown.position.y = 0.06;
+    const brim = new THREE.Mesh(HAT_GEO.brim, mat);
+    brim.position.set(0, 0.01, 0.1);
+    g.add(crown, brim);
+  } else {
+    const c = new THREE.Mesh(HAT_GEO.crown, mat);
+    c.position.y = 0.08;
+    g.add(c);
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+const HAT_GEO = {
+  dome: new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+  cap: new THREE.CylinderGeometry(0.15, 0.18, 0.12, 14),
+  brim: new THREE.CylinderGeometry(0.16, 0.16, 0.02, 14, 1, false, -Math.PI / 2, Math.PI),
+  crown: new THREE.CylinderGeometry(0.17, 0.15, 0.16, 6, 1, true),
+};
+
+export class Rivals {
+  /**
+   * @param ctx { scene, pond, lilyPads, physics, getBugs, coughBubble(), splash, onWaterFx }
+   * physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, MAX_PULL, dragDistanceFactor, massFlingFactor(fc), flingScale(), loftScale() }
+   */
+  constructor(frogScene, ctx) {
+    this.ctx = ctx;
+    this.bots = [];
+    this.coughSites = []; // { x, z, t } recent drown spots (Sly bait)
+    this.onNearRival = null; // hook for stomp combat: (bot, otherFrog) => void
+    for (let i = 0; i < RIVAL_DEFS.length; i++) this.bots.push(this._makeBot(frogScene, RIVAL_DEFS[i], i));
+  }
+
+  _makeBot(src, def, index) {
+    const root = cloneSkinned(src);
+    const tint = new THREE.Color(def.tint);
+    const matCache = new Map(); // clone each source material once per bot
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const tintOne = (m) => {
+        let c = matCache.get(m);
+        if (!c) {
+          c = m.clone();
+          if (c.color) c.color.lerp(tint, 0.55);
+          matCache.set(m, c);
+        }
+        return c;
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(tintOne) : tintOne(o.material);
+    });
+    this.ctx.scene.add(root);
+    this.ctx.pond.addSubmersible?.(root);
+    const fc = new FrogController(root);
+    const hat = makeHat(def.hat, def.hatColor);
+    hat.position.set(0, 0.32, 0.02);
+    hat.scale.setScalar(1.6);
+    (fc.bones.Head ?? root).add(hat);
+    return {
+      def, index, name: def.name, root, fc,
+      pos: new THREE.Vector3(), prevPos: new THREE.Vector3(), vel: new THREE.Vector3(),
+      yaw: 0, pitch: 0, roll: 0, squashY: 1, stretchZ: 1, squashVel: 0,
+      isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
+      padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
+      idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
+      thinkT: 1 + index * 0.4, windupT: 0, launchVel: new THREE.Vector3(),
+      eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
+      body: { x: 0, z: 0, mass: 1, grounded: false },
+    };
+  }
+
+  /** Is pad i taken by any frog (player included) or claimed as a bot's landing target? */
+  _occupied(i, self, player) {
+    if (player.padIndex === i || player.capturePad === i) return true;
+    for (const b of this.bots) {
+      if (b === self) continue;
+      if (b.padIndex === i || b.targetPad === i || b.capturePad === i || b.landPad === i && !b.inWater && !b.isAirborne) return true;
+    }
+    return false;
+  }
+
+  /** Drop every bot onto a free pad (call when pads/bugs are ready). */
+  spawnAll(player) {
+    for (const b of this.bots) this._respawn(b, player);
+  }
+
+  _respawn(b, player) {
+    const pads = this.ctx.lilyPads.pads;
+    let best = -1, bestS = -Infinity;
+    for (let i = 1; i < pads.length; i++) {
+      const p = pads[i];
+      if (p.underTimer > 0 || p.swallowed || p.capacity < b.fc.baseMass * 1.5 || this._occupied(i, b, player)) continue;
+      const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+      const s = Math.min(d, 25) + Math.random() * 10; // not on top of the player, a bit random
+      if (s > bestS) { bestS = s; best = i; }
+    }
+    const p = pads[Math.max(0, best)];
+    b.inWater = b.eaten = b.carried = false;
+    b.root.visible = true;
+    b.isAirborne = true;
+    b.targetPad = best;
+    b.launchPad = -1;
+    b.capturePad = -1;
+    b.pos.set(p.x, 4, p.z);
+    b.prevPos.copy(b.pos);
+    b.vel.set(0, 0, 0);
+    b.pitch = b.roll = 0;
+    b.graceT = RESPAWN_GRACE;
+    b.thinkT = 0.8;
+    b.windupT = 0;
+  }
+
+  /** Leader among all frogs by bug count (for Brutus and the hawk). */
+  static leaderOf(frogs) {
+    let best = null;
+    for (const f of frogs) if (!best || f.count > best.count) best = f;
+    return best;
+  }
+
+  noteCough(x, z) {
+    let s = this.coughSites.find(c => c.t <= 0);
+    if (!s) { if (this.coughSites.length >= 8) return; s = { x: 0, z: 0, t: 0 }; this.coughSites.push(s); }
+    s.x = x; s.z = z; s.t = COUGH_MEMORY;
+  }
+
+  // ---------------------------------------------------------------- AI
+  /** Horizontal distance a fling of `power` covers for this bot. */
+  _range(b, power) {
+    const P = this.ctx.physics, F = P.FLING;
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() * P.massFlingFactor(b.fc);
+    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
+    return avg * air;
+  }
+
+  /** Same impulse as computeLaunchVelocity in main.js, written into `out`. */
+  _launchVel(b, dx, dz, power, out) {
+    const P = this.ctx.physics, F = P.FLING;
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() * P.massFlingFactor(b.fc);
+    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
+    const h = avg * air / P.dragDistanceFactor(air);
+    const len = Math.hypot(dx, dz) || 1;
+    return out.set(dx / len * h, P.GRAVITY * air / 2, dz / len * h);
+  }
+
+  /** Power (0..1) whose range matches `dist`, or -1 if out of reach. */
+  _powerFor(b, dist) {
+    if (dist > this._range(b, 1)) return -1;
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2; if (this._range(b, m) < dist) lo = m; else hi = m; }
+    return hi;
+  }
+
+  _think(b, player, frogs) {
+    const { lilyPads } = this.ctx, pads = lilyPads.pads, w = b.def.w;
+    const bugs = this.ctx.getBugs()?.bugs;
+    const maxR = this._range(b, 1) * 0.95;
+    const leader = Rivals.leaderOf(frogs);
+    const here = pads[b.padIndex];
+    let best = -1, bestS = -Infinity;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (i === b.padIndex || p.underTimer > 0 || p.swallowed) continue;
+      const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
+      if (d > maxR || d < 1.5 || this._occupied(i, b, player)) continue;
+      let s = -w.dist * d / maxR + Math.random() * 0.6;
+      // Bugs perched on or near the pad; loose (flying) ones count for Sly.
+      if (bugs) for (const bug of bugs) {
+        if (!bug.alive || bug.targeted) continue;
+        const bd = Math.hypot(bug.mesh.position.x - p.x, bug.mesh.position.z - p.z);
+        if (bd > p.r + 3) continue;
+        s += w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
+        if (bug.flying) s += w.loose * 0.6;
+      }
+      for (const c of this.coughSites) if (c.t > 0) {
+        const cd = Math.hypot(c.x - p.x, c.z - p.z);
+        if (cd < 8) s += w.loose * (1 - cd / 8) * 1.5;
+      }
+      // Safety: will this pad hold me? (load ratio once I'm aboard, sinking, size)
+      const ratio = (p.load + b.fc.mass) / p.capacity;
+      s -= w.safety * Math.max(0, ratio - 0.6) * 2;
+      if (p.sinking) s -= w.safety * 2;
+      if (ratio > 1) s -= 1 + w.safety * 2;
+      // Aggression: get close to the leader / any rival.
+      for (const f of frogs) {
+        if (f.self === b || f.gone) continue;
+        const fd = Math.hypot(f.pos.x - p.x, f.pos.z - p.z);
+        const near = Math.max(0, 1 - fd / 10);
+        s += w.rival * near;
+        if (f === leader && leader.count > 0) s += w.leader * near;
+      }
+      if (s > bestS) { bestS = s; best = i; }
+    }
+    // Staying put is an option for careful frogs on a healthy pad.
+    const stayS = here && !here.sinking && here.loadRatio < 0.9 ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
+    if (best < 0 || bestS < stayS) return false;
+    const p = pads[best];
+    const err = b.def.aimErr;
+    const dx = p.x - b.pos.x, dz = p.z - b.pos.z;
+    const d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
+    const power = this._powerFor(b, d);
+    if (power < 0) return false;
+    const a = Math.atan2(dx, dz) + (Math.random() * 2 - 1) * err * 0.5;
+    this._launchVel(b, Math.sin(a), Math.cos(a), power, b.launchVel);
+    b.targetPad = best;
+    b.windupT = WINDUP;
+    b.yaw = a;
+    return true;
+  }
+
+  // ---------------------------------------------------------------- update
+  /**
+   * AI, flight, water, eating. Call before pad loads are computed.
+   * `player` = { pos, padIndex, capturePad }, `frogs` = scoreboard entries { pos, count, self, gone }.
+   */
+  update(dt, player, frogs) {
+    const { lilyPads, pond, physics: P } = this.ctx;
+    const bugs = this.ctx.getBugs();
+    this._frogsCache = frogs;
+    for (const c of this.coughSites) c.t -= dt;
+    for (const b of this.bots) {
+      b.prevPos.copy(b.pos);
+      b.graceT = Math.max(0, b.graceT - dt);
+      if (b.eaten) {
+        b.respawnT -= dt;
+        b.padIndex = -1;
+        if (b.respawnT <= 0) this._respawn(b, player);
+        continue;
+      }
+      const grounded = !b.isAirborne && !b.inWater;
+
+      // Decide and fling.
+      if (grounded && b.padIndex >= 0) {
+        const here = lilyPads.pads[b.padIndex];
+        if (here.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
+        if (b.windupT > 0) {
+          b.windupT -= dt;
+          const t = 1 - b.windupT / WINDUP;
+          b.squashY = THREE.MathUtils.lerp(1, 0.8, t);
+          b.stretchZ = THREE.MathUtils.lerp(1, 1.15, t);
+          b.fc.setPullStrength(t);
+          if (b.windupT <= 0) this._launch(b);
+        } else if ((b.thinkT -= dt) <= 0) {
+          const [lo, hi] = b.def.think;
+          b.thinkT = lo + Math.random() * (hi - lo);
+          if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
+        }
+      }
+
+      if (b.isAirborne) this._fly(b, dt, player);
+      if (b.inWater) this._swim(b, dt, player);
+
+      // Tongue auto-snap, same reach as the player's base reach.
+      if (bugs && !b.inWater && b.windupT <= 0) {
+        const fc = b.fc;
+        if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
+          const bug = bugs.nearest(b.pos, bugs.opts.reach);
+          if (bug) this._eat(b, bug, bugs);
+        }
+      }
+      // Bass loiter timer.
+      if (b.padIndex >= 0 && b.padIndex === b.idlePad && !b.isAirborne) b.idleT += dt;
+      else { b.idlePad = b.padIndex; b.idleT = 0; }
+    }
+  }
+
+  _eat(b, bug, bugs) {
+    bug.targeted = true;
+    if (!b.isAirborne) b.yaw = Math.atan2(bug.mesh.position.x - b.pos.x, bug.mesh.position.z - b.pos.z);
+    b.fc.dartTongue(bug.mesh.position, () => {
+      b.fc.eatBug((bug.def.mass ?? b.fc.bugMass) * b.def.bugMassMul);
+      bugs.eat(bug, b.pos);
+      b.eatenKinds.push(bug.kind);
+      b.gulpPulse = 1;
+    }, () => { bug.targeted = false; });
+  }
+
+  _launch(b) {
+    b.launchPad = b.padIndex;
+    b.vel.copy(b.launchVel);
+    b.isAirborne = true;
+    b.centerSlide = false;
+    b.squashY = 1.18; b.stretchZ = 1.12; b.squashVel = 0;
+    b.yaw = Math.atan2(b.vel.x, b.vel.z);
+    b.fc.setPullStrength(0);
+  }
+
+  _fly(b, dt, player) {
+    const { lilyPads, pond, physics: P } = this.ctx;
+    b.vel.y -= P.GRAVITY * dt;
+    b.pos.y += b.vel.y * dt;
+    const travel = P.dragDistanceFactor(dt);
+    b.pos.x += b.vel.x * travel;
+    b.pos.z += b.vel.z * travel;
+    const drag = Math.exp(-P.FLING.drag * dt);
+    b.vel.x *= drag; b.vel.z *= drag;
+    const r = Math.hypot(b.pos.x, b.pos.z), limit = pond.radiusToward(b.pos.x, b.pos.z) - 0.55;
+    if (r > limit) {
+      const nx = b.pos.x / r, nz = b.pos.z / r;
+      b.pos.x = nx * limit; b.pos.z = nz * limit;
+      const dot = b.vel.x * nx + b.vel.z * nz;
+      if (dot > 0) { b.vel.x -= 1.65 * dot * nx; b.vel.z -= 1.65 * dot * nz; }
+    }
+    const hS = Math.hypot(b.vel.x, b.vel.z);
+    b.pitch = THREE.MathUtils.lerp(b.pitch, -Math.atan2(b.vel.y, Math.max(hS, 2.5)) * 0.72, 1 - Math.exp(-10 * dt));
+    this._capture(b, dt, player);
+
+    let landPad = lilyPads.padAt(b.pos.x, b.pos.z, P.LAND_MARGIN);
+    if (b.capturePad >= 0) landPad = b.capturePad;
+    // One frog per pad: a taken pad is no landing spot.
+    if (landPad >= 0 && landPad !== b.targetPad && this._occupied(landPad, b, player)) landPad = -1;
+    const groundY = lilyPads.surfaceY(landPad);
+    if (b.pos.y > groundY) return;
+    b.pos.y = groundY;
+    if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
+    b.targetPad = -1;
+    if (landPad < 0) { this._enterWater(b, b.fc.mass * b.vel.length() / 9); return; }
+    const lp = lilyPads.pads[landPad];
+    const ox = b.pos.x - lp.x, oz = b.pos.z - lp.z, od = Math.hypot(ox, oz), maxD = lp.r * 0.8;
+    if (od > maxD) { b.pos.x = lp.x + ox / od * maxD; b.pos.z = lp.z + oz / od * maxD; }
+    b.landPad = landPad;
+    b.centerSlide = true;
+    lilyPads.impact(landPad, b.fc.mass, b.vel.y);
+    lilyPads.push(landPad, b.fc.mass, b.vel.x, b.vel.z);
+    this.ctx.onLand?.(lp, Math.min(0.35, 0.05 + b.fc.mass * b.vel.length() * 0.004));
+    const impact = Math.min(Math.abs(b.vel.y) / 10, 1);
+    b.vel.set(0, 0, 0);
+    b.isAirborne = false;
+    b.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
+    b.thinkT = Math.max(b.thinkT, b.def.think[0]);
+    // Stomp hook: landed next to another frog.
+    if (this.onNearRival) {
+      for (const f of this._frogsCache || []) {
+        if (f.self !== b && !f.gone && Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z) < lp.r + 3) this.onNearRival(b, f);
+      }
+    }
+  }
+
+  /** Airborne pad auto-grab, the player's CAPTURE spring (free pads only). */
+  _capture(b, dt, player) {
+    const { lilyPads, physics: P } = this.ctx, C = P.CAPTURE, pads = lilyPads.pads;
+    if (b.capturePad >= 0 && pads[b.capturePad].underTimer > 0) { b.capturePad = -1; b.fc.releaseTongue(); }
+    if (b.capturePad < 0) {
+      if (b.vel.y >= C.apexVy || Math.hypot(b.vel.x, b.vel.z) > C.maxHSpeed) return;
+      let best = -1, bestD = Infinity;
+      for (let i = 0; i < pads.length; i++) {
+        const p = pads[i];
+        if (p.underTimer > 0 || i === b.launchPad) continue;
+        const h = b.pos.y - lilyPads.surfaceY(i);
+        if (h < 0 || h > C.maxHeight) continue;
+        const d = Math.hypot(p.x - b.pos.x, p.z - b.pos.z);
+        if (d <= p.r * C.captureScale && d < bestD && (i === b.targetPad || !this._occupied(i, b, player))) { best = i; bestD = d; }
+      }
+      if (best < 0) return;
+      b.capturePad = best;
+    }
+    const p = pads[b.capturePad];
+    const dx = p.x - b.pos.x, dz = p.z - b.pos.z;
+    if (Math.hypot(dx, dz) > p.r * C.captureScale * C.breakScale) { b.capturePad = -1; b.fc.releaseTongue(); return; }
+    b.fc.pinTongueTo(_capT.set(p.x, lilyPads.surfaceY(b.capturePad) + 0.24, p.z));
+    b.vel.x += (C.steer * dx - C.damp * b.vel.x) * dt;
+    b.vel.z += (C.steer * dz - C.damp * b.vel.z) * dt;
+  }
+
+  _enterWater(b, strength, fx = true) {
+    if (b.inWater) return;
+    if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
+    b.inWater = true;
+    b.isAirborne = false;
+    b.windupT = 0;
+    b.targetPad = -1;
+    b.waterT = 0;
+    b.coughed = false;
+    b.vel.x *= 0.3; b.vel.z *= 0.3;
+    b.vel.y = Math.min(b.vel.y * 0.25, -0.6);
+    b.squashY = 0.8;
+    this.ctx.onSplash?.(b.pos.x, b.pos.z, fx ? strength : 0);
+  }
+
+  _swim(b, dt, player) {
+    const { pond } = this.ctx;
+    b.waterT += dt;
+    const drag = Math.exp(-3 * dt);
+    b.vel.x *= drag; b.vel.z *= drag;
+    const terminal = -(0.45 + 0.3 * b.fc.size);
+    b.vel.y += (terminal - b.vel.y) * (1 - Math.exp(-4 * dt));
+    b.pos.addScaledVector(b.vel, dt);
+    const u = Math.hypot(b.pos.x, b.pos.z) / pond.radiusToward(b.pos.x, b.pos.z);
+    const bedY = pond.floorAt(Math.min(1, u)) + 0.08 * b.fc.size;
+    b.pos.y = Math.max(b.pos.y, bedY, pond.waterLevel - 2.5);
+    if (b.pos.y <= bedY + 1e-3) b.vel.y = Math.max(0, b.vel.y);
+    b.pitch = THREE.MathUtils.lerp(b.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
+    b.roll = Math.sin(b.waterT * 2.1) * 0.12;
+    if (!b.coughed && b.waterT > COUGH_TIME) this.coughUp(b);
+    if (b.waterT > WATER_RESPAWN_TIME) this._respawn(b, player);
+  }
+
+  /** Drowned (or later: stomped): lose every bug, mass resets. */
+  coughUp(b) {
+    b.coughed = true;
+    if (b.eatenKinds.length) this.ctx.coughBubble()?.cough(b.pos, b.eatenKinds.splice(0));
+    this.noteCough(b.pos.x, b.pos.z);
+    b.fc.bugsEaten = 0;
+    b.fc.setMass(b.fc.baseMass);
+  }
+
+  /** Write each bot's load body into `bodies` starting at `offset` (no allocation). */
+  fillBodies(bodies, offset) {
+    for (let i = 0; i < this.bots.length; i++) {
+      const b = this.bots[i], o = b.body;
+      o.x = b.pos.x; o.z = b.pos.z; o.mass = b.fc.mass;
+      o.grounded = !b.isAirborne && !b.inWater && !b.eaten;
+      bodies[offset + i] = o;
+    }
+  }
+
+  /** Pad hits from lilyPads.updateLoads; remember where each pad was so bots ride the drift. */
+  setPads(hits, offset) {
+    const pads = this.ctx.lilyPads.pads;
+    for (let i = 0; i < this.bots.length; i++) {
+      const b = this.bots[i];
+      b.padIndex = b.eaten ? -1 : hits[offset + i];
+      if (b.padIndex >= 0) { b.rideX = pads[b.padIndex].x; b.rideZ = pads[b.padIndex].z; }
+    }
+  }
+
+  /** After lilyPads.step: ride drift, drown on sunk pads, settle, pose and animate. */
+  afterStep(dt, rawDt, sunkPads) {
+    const { lilyPads } = this.ctx;
+    for (const b of this.bots) {
+      const on = b.padIndex;
+      const grounded = !b.isAirborne && !b.inWater && !b.eaten;
+      if (on >= 0 && grounded) {
+        b.pos.x += lilyPads.pads[on].x - b.rideX;
+        b.pos.z += lilyPads.pads[on].z - b.rideZ;
+        if (sunkPads.includes(on)) { b.padIndex = -1; this._enterWater(b, 0.5, false); }
+      }
+      if (b.centerSlide) {
+        if (b.isAirborne || b.inWater) b.centerSlide = false;
+        else {
+          const lp = lilyPads.pads[b.landPad], k = 1 - Math.exp(-14 * dt);
+          b.pos.x += (lp.x - b.pos.x) * k; b.pos.z += (lp.z - b.pos.z) * k;
+          if (Math.hypot(lp.x - b.pos.x, lp.z - b.pos.z) < 0.01) b.centerSlide = false;
+        }
+      }
+      if (!b.isAirborne && !b.inWater && !b.eaten) {
+        if (b.padIndex >= 0) b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z);
+        else if (!b.carried) this._enterWater(b, 0.3); // stranded (pad gone from under it)
+        b.pitch = THREE.MathUtils.lerp(b.pitch, 0, 1 - Math.exp(-14 * dt));
+      }
+      if (b.carried) { this.ctx.hawkTalons?.(b.pos); b.pos.y -= 0.3; b.prevPos.copy(b.pos); }
+      this._pose(b, dt, rawDt);
+    }
+  }
+
+  _pose(b, dt, rawDt) {
+    if (b.windupT <= 0) {
+      const springF = (1 - b.squashY) * 140;
+      b.squashVel = (b.squashVel + springF * dt) * Math.exp(-11 * dt);
+      b.squashY += b.squashVel * dt;
+      b.stretchZ = THREE.MathUtils.lerp(b.stretchZ, 1, 1 - Math.exp(-12 * dt));
+    }
+    if (!b.root.visible) return;
+    const invSq = 1 / Math.sqrt(Math.max(0.5, b.squashY * b.stretchZ));
+    b.root.position.copy(b.pos);
+    b.root.rotation.set(b.pitch, b.yaw, b.roll, 'YXZ');
+    b.shownSize += (b.fc.size - b.shownSize) * (1 - Math.exp(-4 * rawDt));
+    b.gulpPulse = Math.max(0, b.gulpPulse - rawDt * 5);
+    const grow = b.shownSize * (1 + 0.12 * Math.sin(b.gulpPulse * Math.PI));
+    b.root.scale.set(invSq * grow, b.squashY * grow, b.stretchZ * grow);
+    const vel = b.isAirborne ? b.vel : _vel.subVectors(b.pos, b.prevPos).divideScalar(Math.max(dt, 0.001));
+    b.fc.update(dt, {
+      velocity: vel,
+      isAirborne: b.isAirborne,
+      landingReach: 0,
+      armFlail: b.inWater ? 1 : b.isAirborne ? 0.9 : 0,
+      armFlailSpeed: 1,
+      ragdollOverride: b.windupT > 0 ? 0.55 : b.inWater ? 0.6 : undefined,
+    });
+  }
+
+  /** Hazard view of bot b (same shape main.js passes to bass/hawk for the player). */
+  safe(b) { return b.graceT > 0 || b.eaten || b.carried; }
+
+  reset(player) {
+    for (const b of this.bots) {
+      b.eatenKinds.length = 0;
+      b.fc.bugsEaten = 0;
+      b.fc.setMass(b.fc.baseMass);
+      this._respawn(b, player);
+    }
+  }
+}
