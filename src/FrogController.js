@@ -801,8 +801,11 @@ export class FrogController {
       let radius = 0.07;
       const mesh = this.root.getObjectByName(`Frog_Eye_${side}`);
       if (mesh?.geometry) {
-        mesh.geometry.computeBoundingSphere();
-        radius = mesh.geometry.boundingSphere.radius;
+        // Measure the posed eye in world space: compressed (quantized) geometry keeps its
+        // real scale in the node transform, so the raw geometry bounds are far too big.
+        const box = new THREE.Box3().setFromObject(mesh, true);
+        const boneScale = eyeBone.getWorldScale(new THREE.Vector3()).x || 1;
+        radius = box.getSize(new THREE.Vector3()).length() / (2 * Math.sqrt(3)) / boneScale;
       }
       // Frog-forward (+Z in model space) expressed in the eye bone's local frame.
       const boneQ = eyeBone.getWorldQuaternion(new THREE.Quaternion());
