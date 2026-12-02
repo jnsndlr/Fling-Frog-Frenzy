@@ -5,22 +5,22 @@ import { FrogController } from './FrogController.js';
 // RIVALS — three AI frogs sharing one brain, tuned by personality weights
 // (docs/DESIGN.md, "Meta wrapper" B). They fling with the player's launch physics
 // (main.js passes it in), eat with the tongue auto-snap, sink pads by weight, and
-// drown/respawn like the player. Stomp combat comes later: see `onNearRival`.
+// drown/respawn like the player. Stomps go through `onNearRival` (wired to Combat in main.js).
 
 export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet', hatColor: '#3a3a44',
-    w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6 },
+    w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
     think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap', hatColor: '#2b6b4a',
-    w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5 },
+    w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
     think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown', hatColor: '#f2d04a',
-    w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4 },
+    w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
     think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35,
   },
 ];
@@ -102,7 +102,7 @@ export class Rivals {
       def, index, name: def.name, root, fc,
       pos: new THREE.Vector3(), prevPos: new THREE.Vector3(), vel: new THREE.Vector3(),
       yaw: 0, pitch: 0, roll: 0, squashY: 1, stretchZ: 1, squashVel: 0,
-      isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
+      stunT: 0, isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
       padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
       idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
       thinkT: 1 + index * 0.4, windupT: 0, launchVel: new THREE.Vector3(),
@@ -147,6 +147,7 @@ export class Rivals {
     b.prevPos.copy(b.pos);
     b.vel.set(0, 0, 0);
     b.pitch = b.roll = 0;
+    b.stunT = 0;
     b.graceT = RESPAWN_GRACE;
     b.thinkT = 0.8;
     b.windupT = 0;
@@ -203,8 +204,16 @@ export class Rivals {
       const p = pads[i];
       if (i === b.padIndex || p.underTimer > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
-      if (d > maxR || d < 1.5 || this._occupied(i, b, player)) continue;
+      if (d > maxR || d < 1.5) continue;
       let s = -w.dist * d / maxR + Math.random() * 0.6;
+      if (this._occupied(i, b, player)) {
+        // Taken pad: only a stomp target (a sitting, un-stunned frog), and only for stompers.
+        const v = w.stomp > 0 ? this._sitterOn(i, b, frogs) : null;
+        if (!v) continue;
+        s += w.stomp * (0.6 + Math.min(v.count, 20) * 0.08) + (v === leader ? w.leader * 0.5 : 0);
+        if (s > bestS) { bestS = s; best = i; }
+        continue;
+      }
       // Bugs perched on or near the pad; loose (flying) ones count for Sly.
       if (bugs) for (const bug of bugs) {
         if (!bug.alive || bug.targeted) continue;
@@ -228,6 +237,8 @@ export class Rivals {
         const fd = Math.hypot(f.pos.x - p.x, f.pos.z - p.z);
         const near = Math.max(0, 1 - fd / 10);
         s += w.rival * near;
+        // Stompers hunt from afar: drift toward frogs worth stomping.
+        if (w.stomp > 0 && f.count > 0) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
         if (f === leader && leader.count > 0) s += w.leader * near;
       }
       if (s > bestS) { bestS = s; best = i; }
@@ -247,6 +258,16 @@ export class Rivals {
     b.windupT = WINDUP;
     b.yaw = a;
     return true;
+  }
+
+  /** Scoreboard entry of the grounded, un-stunned frog sitting on pad i (not `self`), or null. */
+  _sitterOn(i, self, frogs) {
+    for (const f of frogs) {
+      const s = f.self ?? f.state;
+      if (f.self === self || f.gone || !s || s.padIndex !== i || s.isAirborne || s.stunT > 0) continue;
+      return f;
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------- update
@@ -271,7 +292,8 @@ export class Rivals {
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
-      if (grounded && b.padIndex >= 0) {
+      if (b.stunT > 0) b.windupT = 0, b.fc.setPullStrength(0);
+      else if (grounded && b.padIndex >= 0) {
         const here = lilyPads.pads[b.padIndex];
         if (here.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
         if (b.windupT > 0) {
@@ -292,7 +314,7 @@ export class Rivals {
       if (b.inWater) this._swim(b, dt, player);
 
       // Tongue auto-snap, same reach as the player's base reach.
-      if (bugs && !b.inWater && b.windupT <= 0) {
+      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0)) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
           const bug = bugs.nearest(b.pos, bugs.opts.reach);
@@ -369,10 +391,10 @@ export class Rivals {
     b.isAirborne = false;
     b.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
     b.thinkT = Math.max(b.thinkT, b.def.think[0]);
-    // Stomp hook: landed next to another frog.
+    // Stomp hook: landed next to another frog (combat decides if it was a stomp).
     if (this.onNearRival) {
       for (const f of this._frogsCache || []) {
-        if (f.self !== b && !f.gone && Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z) < lp.r + 3) this.onNearRival(b, f);
+        if (f.self !== b && !f.gone && Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z) < lp.r + 3 && this.onNearRival(b, f)) break;
       }
     }
   }

@@ -189,6 +189,34 @@ export class Bugs {
     return best;
   }
 
+  /**
+   * Coughed-up bugs: `n` bugs burst out of `pos` and fly off loose to nearby pads,
+   * grabbable by anyone. Uses respawning bugs first, then the farthest perched ones.
+   */
+  release(pos, n) {
+    for (let k = 0; k < n; k++) {
+      let pick = null, far = -1;
+      for (const b of this.bugs) {
+        if (b.targeted || b.released) continue;
+        if (!b.alive) { pick = b; break; }
+        const d = b.mesh.position.distanceToSquared(pos);
+        if (d > far) { far = d; pick = b; }
+      }
+      if (!pick) return;
+      pick.released = true;
+      pick.alive = pick.mesh.visible = true;
+      pick.drawn = false;
+      pick.avoid = null;
+      pick.mesh.position.set(pos.x + (Math.random() - 0.5) * 0.6, pos.y + 0.9 + Math.random() * 0.5, pos.z + (Math.random() - 0.5) * 0.6);
+      pick.pad = null;
+      const next = this._choosePad(pick, -1);
+      if (next < 0) { pick.alive = pick.mesh.visible = false; pick.respawnT = 0.3; continue; }
+      this._depart(pick, next);
+      pick.height += 1.2; // pop up before arcing away
+    }
+    for (const b of this.bugs) b.released = false;
+  }
+
   /** Remove a bug (eaten) and schedule its respawn away from `frogPos`. */
   eat(b, frogPos) {
     b.alive = false; b.targeted = false; b.drawn = false;
