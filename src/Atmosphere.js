@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { themeUniforms as U } from './themes.js';
+import { paintBulrushAtlas, stripUVs } from './reedAtlas.js';
 
 // ==============================================================================
 // ATMOSPHERE — themed set dressing that costs almost nothing per frame:
@@ -45,106 +46,190 @@ void main(){
   }
 }
 
-/** One reed clump: a few tapered blades plus a cattail head, merged into one geometry. */
-function reedClumpGeometry(rand) {
-  const pos = [], uv = [], idx = [];
-  const blade = (x, z, h, w, lean, yaw, head) => {
-    const base = pos.length / 3, segs = 4;
+// ---------------------------------------------------------------- reeds
+// Painted bulrush strips from Fling-Frog (reedAtlas.js) on real 3D blades.
+// Each blade carries two atlas columns: its living strip and a scorched one
+// (charred grass / ash / bark), picked per clump by uReedScorch so the lava
+// transition can burn the bank clump by clump.
+const SCORCHED = {
+  greenA: 'charA', greenB: 'charB', greenC: 'ash', turningA: 'charA', turningB: 'charB',
+  strawA: 'ash', strawB: 'ash', stem: 'charB', head: 'bark',
+};
+const LEAVES = ['greenA', 'greenA', 'greenB', 'greenB', 'greenC', 'turningA', 'turningB', 'strawA', 'strawB'];
+
+let _atlas = null;
+function reedAtlas() {
+  if (_atlas) return _atlas;
+  _atlas = new THREE.CanvasTexture(paintBulrushAtlas());
+  _atlas.colorSpace = THREE.SRGBColorSpace;
+  _atlas.flipY = false;            // uv.y = atlas row: tip at v0, base at v1
+  _atlas.anisotropy = 4;
+  return _atlas;
+}
+
+/**
+ * One clump as merged geometry. `segs` = segments per blade (near clumps bend
+ * smoothly, far ones are single quads), `n` = blades.
+ */
+function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
+  const UV = stripUVs();
+  const pos = [], uv = [], uv2 = [], idx = [];
+  const blade = (x, z, h, w, lean, yaw, strip) => {
+    const A = UV[strip], B = UV[SCORCHED[strip] ?? strip];
+    const base = pos.length / 3;
     const cx = Math.cos(yaw), sz = Math.sin(yaw);
     for (let i = 0; i <= segs; i++) {
-      const v = i / segs, y = v * h, ww = w * (1 - v * 0.9);
-      const off = lean * v * v;
+      const v = i / segs, y = v * h, off = lean * v * v;
+      const ww = w * (strip === 'head' ? 1 : 1 - v * 0.8);   // taper to a point
       for (const s of [-1, 1]) {
-        pos.push(x + cx * (off) - sz * ww * s, y, z + sz * off + cx * ww * s);
-        uv.push(s * 0.5 + 0.5, v);
+        pos.push(x + cx * off - sz * ww * s, y, z + sz * off + cx * ww * s);
+        const u = s < 0 ? 0 : 1, row = A.v1 + (A.v0 - A.v1) * v;
+        uv.push(A.u0 + (A.u1 - A.u0) * u, row);
+        uv2.push(B.u0 + (B.u1 - B.u0) * u, row);
       }
     }
     for (let i = 0; i < segs; i++) {
       const a = base + i * 2;
       idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
-    if (head) {
-      // Cattail: a short fat brown spindle near the top (uv.x = 2 marks it).
-      const hb = pos.length / 3, hy = h * 0.78, hl = h * 0.16, hr = 0.09;
-      const hx = x + cx * lean * 0.6, hz = z + sz * lean * 0.6;
-      for (let i = 0; i <= 1; i++) for (let k = 0; k < 6; k++) {
-        const a = (k / 6) * Math.PI * 2;
-        pos.push(hx + Math.cos(a) * hr, hy + i * hl, hz + Math.sin(a) * hr);
-        uv.push(2, 0.8 + i * 0.1);
-      }
-      for (let k = 0; k < 6; k++) {
-        const a = hb + k, b = hb + (k + 1) % 6;
-        idx.push(a, b, a + 6, b, b + 6, a + 6);
-      }
-    }
   };
-  const n = 6 + Math.floor(rand() * 4);
   for (let i = 0; i < n; i++) {
-    const a = rand() * Math.PI * 2, r = rand() * 0.5;
-    blade(Math.cos(a) * r, Math.sin(a) * r, 2.2 + rand() * 2.2, 0.07 + rand() * 0.05,
-      (rand() - 0.3) * 0.9, rand() * Math.PI * 2, i < 2);
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.7;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const h = 1.6 + rand() * 2.0, lean = (rand() - 0.25) * 0.9, yaw = rand() * Math.PI * 2;
+    if (i < heads) {
+      // Cattail: thin stem strip, then a fat head strip high on it.
+      blade(x, z, h * 1.2, 0.035 * widthK, lean * 0.3, yaw, 'stem');
+      const hy = h * 0.82;
+      const k = (hy / (h * 1.2)) ** 2 * lean * 0.3;
+      const b0 = pos.length / 3;
+      blade(x + Math.cos(yaw) * k, z + Math.sin(yaw) * k, h * 0.2, 0.09 * widthK, 0, yaw + 1.2, 'head');
+      for (let j = b0 * 3 + 1; j < pos.length; j += 3) pos[j] += hy;
+    } else {
+      blade(x, z, h, (0.07 + rand() * 0.05) * widthK, lean, yaw, LEAVES[Math.floor(rand() * LEAVES.length)]);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('uvScorch', new THREE.Float32BufferAttribute(uv2, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
+  // Blades are lit like the pads: mostly from above, not by their edge-on face normal.
+  const nrm = g.attributes.normal;
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, nrm.getX(i) * 0.4, 1, nrm.getZ(i) * 0.4);
+  g.normalizeNormals();
   return g;
 }
 
-export class Reeds {
-  constructor(pond, { count = 420, seed = 5 } = {}) {
-    const rand = mulberry32(seed);
-    const geo = reedClumpGeometry(rand);
-    const mat = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide });
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway, uTime: pond.rippleTime });
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime, uReedSway;\nvarying vec2 vReedUv;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vReedUv = uv;
+function reedMaterial(pond, key) {
+  const mat = new THREE.MeshStandardMaterial({
+    map: reedAtlas(), alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide,
+  });
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, {
+      uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway,
+      uReedScorch: U.uReedScorch, uTime: pond.rippleTime,
+    });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec2 uvScorch;
+uniform float uTime, uReedSway, uReedScorch;
+varying float vReedH;`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>
+  {
+    vec3 ip0 = instanceMatrix[3].xyz;
+    // Each clump burns once the scorch level passes its own threshold.
+    float burn = step(fract(sin(dot(ip0.xz, vec2(12.9898, 78.233))) * 43758.5453) * 0.98 + 0.01, uReedScorch);
+    vMapUv = mix(uv, uvScorch, burn);
+  }`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+  vReedH = position.y;
   {
     vec3 ip = instanceMatrix[3].xyz;
     float h = max(transformed.y, 0.0);
-    float gust = sin(uTime * 0.7 + ip.x * 0.05) * 0.5 + 0.5;
+    float gust = sin(uTime * 0.7 + ip.x * 0.05 + ip.z * 0.03) * 0.5 + 0.5;
     float ph = uTime * 1.6 + ip.x * 0.4 + ip.z * 0.3;
-    float bend = h * h * 0.012 * uReedSway * (0.6 + gust);
-    transformed.x += bend * (sin(ph) + 0.8);
-    transformed.z += bend * 0.5 * sin(ph * 0.8 + 1.3);
+    float bend = h * h * 0.03 * uReedSway * (0.5 + gust);
+    transformed.x += bend * (sin(ph) * 0.6 + 0.5);
+    transformed.z += bend * 0.4 * sin(ph * 0.8 + 1.3);
   }`);
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uReedColor, uReedTip;\nvarying vec2 vReedUv;')
-        .replace('#include <color_fragment>', `#include <color_fragment>
-  vec3 reed = mix(uReedColor * 0.55, uReedColor, smoothstep(0.0, 0.35, vReedUv.y));
-  reed = mix(reed, uReedTip, smoothstep(0.55, 1.0, vReedUv.y));
-  if (vReedUv.x > 1.5) reed = vec3(0.30, 0.17, 0.08) * (0.7 + 0.3 * uReedTip);
-  diffuseColor.rgb = reed;`);
-    };
-    mat.customProgramCacheKey = () => 'reeds-v1';
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uReedColor, uReedTip;\nvarying float vReedH;')
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+  normal = normalize(vNormal); // same light on both faces (no dark back sides)`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  diffuseColor.rgb *= mix(uReedColor, uReedTip, smoothstep(1.0, 3.5, vReedH));`);
+  };
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
 
-    const im = new THREE.InstancedMesh(geo, mat, count);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    const s = new THREE.Vector3(), p = new THREE.Vector3();
-    let i = 0;
-    while (i < count) {
-      // Clustered: pick a bay, then scatter several clumps around it.
-      const th0 = rand() * Math.PI * 2, n = 3 + Math.floor(rand() * 6);
-      for (let k = 0; k < n && i < count; k++, i++) {
-        const th = th0 + (rand() - 0.5) * 0.12;
-        const R = pond.radiusAt(th) + (rand() * 7 - 2.5);  // straddle the waterline
-        const outU = Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth);
-        const y = pond.waterLevel - 0.3 + 3.0 * smoothstep(0, 0.55, outU);
-        p.set(Math.cos(th) * R, y, Math.sin(th) * R);
-        e.set((rand() - 0.5) * 0.15, rand() * Math.PI * 2, (rand() - 0.5) * 0.15);
-        const k2 = 0.7 + rand() * 0.8;
-        s.set(k2, k2 * (0.8 + rand() * 0.5), k2);
-        im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), s));
+/**
+ * Reed bank around the whole shore. Two layers so the camera always sees a
+ * dense stand without paying for it everywhere:
+ *   near: full bent clumps packed from the shallows up the lip (cast shadows),
+ *   far:  sparse-segment clumps carpeting the rest of the bank (no shadows).
+ * Both are split into angular sectors (one InstancedMesh each) so the sectors
+ * off-screen, which at gameplay pitch is most of them, are frustum-culled.
+ */
+export class Reeds {
+  constructor(pond, {
+    sectors = 16, seed = 5,
+    nearIn = -3, nearOut = 7, nearSpacing = 1.4,
+    farOut = pond.bankWidth, farSpacing = 2.3,
+  } = {}) {
+    const rand = mulberry32(seed);
+    this.group = new THREE.Group();
+    this.group.name = 'Reeds';
+    const nearGeo = clumpGeometry(rand, { n: 9, segs: 2, heads: 2, widthK: 1.1 });
+    const farGeo = clumpGeometry(rand, { n: 6, segs: 1, heads: 1, widthK: 1.4 });
+    const nearMat = reedMaterial(pond, 'reeds-near');
+    const farMat = reedMaterial(pond, 'reeds-far');
+    this.triangles = 0;
+
+    const bankY = (th, R) => {
+      const u = Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth);
+      return pond.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(th * 9 + u * 3) * u;
+    };
+    // Jittered grid in (arc length, distance-from-shore), per sector.
+    const layer = (geo, mat, dIn, dOut, spacing, shadows, sizeK) => {
+      for (let s = 0; s < sectors; s++) {
+        const th0 = (s / sectors) * Math.PI * 2, th1 = ((s + 1) / sectors) * Math.PI * 2;
+        const pts = [];
+        for (let d = dIn; d < dOut; d += spacing) {
+          const Rmid = pond.radiusAt((th0 + th1) / 2) + d;
+          const dTh = spacing / Rmid;
+          for (let th = th0; th < th1; th += dTh) {
+            // Thin out toward the open water and far up the bank.
+            const keep = d < 0 ? 0.35 + 0.65 * (1 + d / -dIn) : 1;
+            if (rand() > keep) continue;
+            const t = th + (rand() - 0.5) * dTh;
+            const R = pond.radiusAt(t) + d + (rand() - 0.5) * spacing;
+            pts.push(t, R);
+          }
+        }
+        const im = new THREE.InstancedMesh(geo, mat, pts.length / 2);
+        const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+        const sc = new THREE.Vector3(), p = new THREE.Vector3();
+        for (let i = 0; i < pts.length / 2; i++) {
+          const t = pts[i * 2], R = pts[i * 2 + 1];
+          p.set(Math.cos(t) * R, Math.min(bankY(t, R), pond.waterLevel + 3.8) - 0.15, Math.sin(t) * R);
+          e.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+          const k = sizeK * (0.75 + rand() * 0.6);
+          sc.set(k, k * (0.8 + rand() * 0.5), k);
+          im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
+        }
+        im.computeBoundingSphere();
+        im.castShadow = shadows;
+        im.receiveShadow = true;
+        im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;
+        this.group.add(im);
+        this.triangles += (geo.index.count / 3) * im.count;
       }
-    }
-    im.castShadow = true;
-    im.receiveShadow = true;
-    im.name = 'Reeds';
-    this.mesh = im;
+    };
+    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1);
+    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.15);
   }
 }
 
