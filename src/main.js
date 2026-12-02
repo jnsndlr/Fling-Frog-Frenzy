@@ -568,6 +568,7 @@ loader.load(
     rivals.spawnAll(frogState);
     initCombat();
     initScoreBoard();
+    initEdgeArrows();
     window.__rivals = rivals;
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
@@ -990,7 +991,7 @@ function animate(now) {
   previousFrameAt = now;
   elapsedTime += seconds;
   const rawDt = Math.min(seconds, 0.05);
-  const timeScale = frogState.timeScale * powerUps.mods.timeScale;
+  const timeScale = roundFrozen ? 0 : frogState.timeScale * powerUps.mods.timeScale; // buzzer freezes play
   const dt = rawDt * timeScale;
   pond.update(elapsedTime);
 
@@ -1344,6 +1345,7 @@ function animate(now) {
   coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
   updateRoundAndPowerHud(rawDt);
   updateScoreBoard(rawDt);
+  updateEdgeArrows();
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
@@ -1574,8 +1576,10 @@ function initScoreBoard() {
   scoreBoardEl.textContent = '';
   for (const f of scoreFrogs) {
     f.row = document.createElement('div');
-    f.row.innerHTML = `<span><i style="background:${f.color}"></i>${f.name}</span><b>0</b>`;
+    f.row.innerHTML = `<span><i style="background:${f.color}"></i>${f.name}<span class="pips"><s>●</s><s>●</s></span></span><b>0</b>`;
     f.num = f.row.querySelector('b');
+    f.pips = f.row.querySelectorAll('.pips s');
+    f.roundWins = 0;
     scoreBoardEl.appendChild(f.row);
   }
 }
@@ -1721,7 +1725,7 @@ document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
 requestAnimationFrame(animate);
 
 // --- Round timer + active power-up HUD (top right, under the bug counter) ---
-const ROUND_SECONDS = 120;
+const ROUND_SECONDS = 180; // 3-minute rounds, best of 3 (docs/DESIGN.md)
 const POWER_UP_INFO = {
   longTongue: { icon: '👅', name: 'Long Tongue' },
   heavy:      { icon: '🪨', name: 'Heavy' },
@@ -1735,15 +1739,17 @@ const roundTimerEl = document.getElementById('roundTimer');
 const powerListEl = document.getElementById('powerUps');
 const roundOverEl = document.getElementById('roundOver');
 const powerRows = new Map(); // id -> { row, bar, max }
-let roundLeft = ROUND_SECONDS, roundOver = false, shownSecond = -1;
+const roundClockEl = document.getElementById('roundClock');
+let roundLeft = ROUND_SECONDS, roundOver = false, roundFrozen = false, shownSecond = -1;
 
 function updateRoundAndPowerHud(realDt) {
-  if (!roundOver) {
-    roundLeft = Math.max(0, roundLeft - realDt);
+  if (!roundOver && frogController) {
+    roundLeft = Math.max(0, roundLeft - realDt * roundDebugSpeed);
+    firePhaseEvents(ROUND_SECONDS - roundLeft);
     const s = Math.ceil(roundLeft);
     if (s !== shownSecond) {
       shownSecond = s;
-      roundTimerEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      roundClockEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       roundTimerEl.classList.toggle('low', s <= 10);
     }
     if (roundLeft <= 0) endRound();
@@ -1773,20 +1779,197 @@ function updateRoundAndPowerHud(realDt) {
   document.body.classList.toggle('slowmo', powerUps.active.has('slowMo'));
 }
 
-function endRound() {
-  roundOver = true;
-  document.getElementById('finalCount').textContent = frogController?.bugsEaten ?? 0;
-  roundOverEl.hidden = false;
+// --- Match: best of 3 rounds ---
+// Tie rule: every frog tied for the most bugs gets the round (shared win). If nobody ate a
+// bug, nobody wins the round. The match is decided once no other frog can catch the leader
+// in the rounds left; a frog that reaches 2 wins first takes it. If decided 2–0 (or any time
+// before round 3), the results offer "play round 3 anyway" as an exhibition that awards no
+// round wins. If round 3 leaves a tie on round wins, the tied frogs share the match.
+const MATCH_ROUNDS = 3;
+const BUZZER_FREEZE = 1.6; // s of frozen play under the buzzer before the results panel
+// Debug: ?roundSpeed=20 (or window.__round.speed = 20) runs the timer faster. Off by default.
+let roundDebugSpeed = parseFloat(new URLSearchParams(location.search).get('roundSpeed')) || 1;
+let roundNumber = 1, exhibition = false, matchDone = false, matchChamps = [];
+const roundLabelEl = document.getElementById('roundLabel');
+const buzzerEl = document.getElementById('buzzer');
+const roTable = document.getElementById('roTable');
+const btnNextRound = document.getElementById('btnNextRound');
+const btnRound3 = document.getElementById('btnRound3');
+const btnPlayAgain = document.getElementById('btnPlayAgain');
+
+// In-round escalation boundaries, as events only (boiling / lava are built later).
+// Subscribe with window.__round.onPhase((phase, round) => ...); phase.id is 'calm' | 'boil' | 'lava'.
+const ROUND_PHASES = [
+  { id: 'calm', at: 0 },   // 0:00–1:00
+  { id: 'boil', at: 60 },  // 1:00–2:00: pads shrink, steam vents
+  { id: 'lava', at: 120 }, // 2:00–3:00: a lava pad cracks open every 15 s
+];
+const phaseListeners = [];
+let phaseIndex = -1;
+function firePhaseEvents(elapsed) {
+  while (phaseIndex + 1 < ROUND_PHASES.length && elapsed >= ROUND_PHASES[phaseIndex + 1].at) {
+    phaseIndex++;
+    for (const fn of phaseListeners) fn(ROUND_PHASES[phaseIndex], roundNumber);
+  }
+}
+const roundEndListeners = [];
+
+function playBuzzer() {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sawtooth'; o.frequency.value = 110;
+    g.gain.setValueAtTime(0.18, ac.currentTime);
+    g.gain.setValueAtTime(0.18, ac.currentTime + 0.9);
+    g.gain.linearRampToValueAtTime(0, ac.currentTime + 1.1);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 1.15);
+    o.onended = () => ac.close();
+  } catch { /* no audio */ }
 }
 
+function setPips() {
+  for (const f of scoreFrogs) f.pips.forEach((p, i) => p.classList.toggle('on', i < f.roundWins));
+}
+
+function endRound() {
+  roundOver = true;
+  roundFrozen = true;
+  updateScoreBoard(1); // final counts
+  const standings = [...scoreFrogs].sort((a, b) => b.count - a.count);
+  const top = standings[0].count;
+  const winners = top > 0 ? standings.filter(f => f.count === top) : [];
+  if (!exhibition) for (const f of winners) f.roundWins++;
+  setPips();
+  for (const fn of roundEndListeners) fn({ round: roundNumber, winners, standings, exhibition });
+
+  // Is the match settled? Nobody else can catch the leader in the rounds left.
+  const left = MATCH_ROUNDS - roundNumber;
+  const byWins = [...scoreFrogs].sort((a, b) => b.roundWins - a.roundWins);
+  const best = byWins[0].roundWins;
+  const leaders = byWins.filter(f => f.roundWins === best);
+  const settled = left === 0 || (leaders.length === 1 && byWins[1].roundWins + left < best)
+    || (best >= 2 && leaders.length === 1);
+  if (settled && !matchDone) { matchDone = true; matchChamps = leaders; }
+
+  // Results panel.
+  document.getElementById('roKicker').textContent = exhibition
+    ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
+  const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
+  const youIn = fs => fs.some(f => !f.self);
+  const roundLine = winners.length === 0 ? 'Nobody ate a bug!'
+    : `${names(winners)} ${winners.length > 1 ? 'tie for' : youIn(winners) ? 'win' : 'wins'} the round${exhibition ? ' (just for fun)' : ''}`;
+  if (matchDone) {
+    document.getElementById('roTitle').textContent = youIn(matchChamps)
+      ? (matchChamps.length > 1 ? 'You share the match!' : 'You win the match! 🏆')
+      : `${names(matchChamps)} ${matchChamps.length > 1 ? 'share' : 'wins'} the match`;
+    document.getElementById('roSub').textContent = roundLine;
+  } else {
+    document.getElementById('roTitle').textContent = "Time's up!";
+    document.getElementById('roSub').textContent = roundLine;
+  }
+  let html = '<tr><td></td><td class="n">🪰</td><td class="n">Rounds</td></tr>';
+  for (const f of standings) {
+    const win = winners.includes(f) ? ' class="win"' : '';
+    html += `<tr${win}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${'★'.repeat(f.roundWins) || '–'}</td></tr>`;
+  }
+  roTable.innerHTML = html;
+  btnNextRound.hidden = matchDone;
+  btnNextRound.textContent = `Round ${roundNumber + 1}`;
+  btnRound3.hidden = !(matchDone && roundNumber < MATCH_ROUNDS);
+  btnRound3.textContent = `Play round ${roundNumber + 1} anyway`;
+  btnPlayAgain.hidden = !matchDone;
+
+  playBuzzer();
+  buzzerEl.hidden = false;
+  setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
+}
+
+/** Reset bugs, positions and pads for a fresh round (scores reset; round wins kept). */
 function startRound() {
-  roundLeft = ROUND_SECONDS; roundOver = false; shownSecond = -1;
-  roundOverEl.hidden = true;
+  roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
+  roundOverEl.hidden = true; buzzerEl.hidden = true;
+  roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
+  lilyPads.regenerate({ seed: padSeed }); // fresh pads (sunk / ripped / swallowed ones back)
   if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
   bugCountEl.textContent = 0;
+  frogState.padIndex = -1;
   respawnFrog();
   rivals?.reset(frogState);
+  updateScoreBoard(1);
 }
-document.getElementById('btnPlayAgain').addEventListener('click', startRound);
+function newMatch() {
+  roundNumber = 1; exhibition = false; matchDone = false; matchChamps = [];
+  for (const f of scoreFrogs) f.roundWins = 0;
+  setPips();
+  startRound();
+}
+btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
+btnRound3.addEventListener('click', () => { roundNumber++; exhibition = true; startRound(); });
+btnPlayAgain.addEventListener('click', newMatch);
+roundLabelEl.textContent = 'R1';
+
+window.__round = {
+  get speed() { return roundDebugSpeed; }, set speed(v) { roundDebugSpeed = v; },
+  get left() { return roundLeft; }, set left(v) { roundLeft = v; },
+  get number() { return roundNumber; },
+  phases: ROUND_PHASES,
+  onPhase(fn) { phaseListeners.push(fn); },
+  onRoundEnd(fn) { roundEndListeners.push(fn); },
+  end() { roundLeft = 0; },
+};
+
+// --- Off-screen edge arrows: rivals, the hawk, and anything registered later (sparkle bugs) ---
+// Pooled DOM; each frame only writes transforms/opacity, text only when the distance changes.
+const edgeLayer = document.getElementById('edgeArrows');
+const edgeTargets = []; // { pos: Vector3, color, label, active?: () => bool, el, tri, lbl, shownD, shown }
+const _edgeV = new THREE.Vector3();
+const EDGE_MARGIN = 34;
+function addEdgeTarget(t) {
+  const el = document.createElement('div');
+  el.className = 'edge-arrow';
+  el.innerHTML = `<div class="tri" style="background:${t.color}"></div><div class="lbl"></div>`;
+  el.style.display = 'none';
+  edgeLayer.appendChild(el);
+  Object.assign(t, { el, tri: el.firstChild, lbl: el.lastChild, shownD: -1, shown: false });
+  edgeTargets.push(t);
+  return t;
+}
+function initEdgeArrows() {
+  for (const b of rivals.bots) addEdgeTarget({ pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && !b.eaten });
+}
+let hawkArrowAdded = false;
+function updateEdgeArrows() {
+  if (!hawkArrowAdded && hawk) {
+    hawkArrowAdded = true;
+    addEdgeTarget({ pos: hawk.root.position, color: '#e8e2d0', label: '🦅', active: () => hawk.root.visible });
+  }
+  const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
+  for (const t of edgeTargets) {
+    let show = !roundFrozen && (!t.active || t.active());
+    let dx = 0, dy = 0;
+    if (show) {
+      _edgeV.copy(t.pos).project(camera);
+      const behind = _edgeV.z > 1;
+      dx = behind ? -_edgeV.x : _edgeV.x; dy = behind ? -_edgeV.y : _edgeV.y;
+      if (!behind && Math.abs(dx) < 1 && Math.abs(dy) < 1) show = false; // on screen
+    }
+    if (show !== t.shown) { t.shown = show; t.el.style.display = show ? '' : 'none'; }
+    if (!show) continue;
+    // Pixel direction from screen centre, pushed out to the inset edge rectangle.
+    const px = dx * cx, py = -dy * cy;
+    const s = Math.min((cx - EDGE_MARGIN) / Math.max(Math.abs(px), 1e-4), (cy - EDGE_MARGIN) / Math.max(Math.abs(py), 1e-4));
+    const x = cx + px * s, y = cy + py * s;
+    const ang = Math.atan2(py, px);
+    const d = Math.round(Math.hypot(t.pos.x - frogState.pos.x, t.pos.z - frogState.pos.z));
+    const k = Math.max(0.85, Math.min(1.3, 1.45 - d / 60)); // closer = bigger
+    t.el.style.transform = `translate(${x}px,${y}px) scale(${k.toFixed(2)})`;
+    t.tri.style.transform = `rotate(${ang}rad)`;
+    // Label sits just inside the arrow, toward the screen centre.
+    t.lbl.style.transform = `translate(${(-Math.cos(ang) * 24).toFixed(1)}px,${(-Math.sin(ang) * 24 + 4).toFixed(1)}px)`;
+    if (d !== t.shownD) { t.shownD = d; t.lbl.textContent = `${t.label} ${d}m`; }
+  }
+}
+window.__addEdgeTarget = addEdgeTarget; // e.g. sparkle bug: { pos, color: '#7dff6a', label: '✨', active }
+

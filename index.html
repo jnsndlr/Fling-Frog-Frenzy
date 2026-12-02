@@ -55,6 +55,28 @@
     }
     .round-over-card h2 { margin: 0 0 8px; font-size: 32px; }
     .round-over-card p { font-size: 22px; margin: 0 0 16px; color: #b7f24b; }
+    .round-timer small { font-size: 12px; opacity: 0.6; margin-right: 4px; }
+    .ro-kicker { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
+    .ro-table { margin: 0 auto 16px; border-collapse: collapse; font-size: 17px; color: #e8f2da; }
+    .ro-table td { padding: 3px 10px; text-align: left; }
+    .ro-table td.n { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .ro-table tr.win { color: #ffd23a; }
+    .ro-table i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+    .ro-buttons { display: flex; gap: 10px; justify-content: center; }
+    .ro-buttons [hidden] { display: none; }
+    .pips { letter-spacing: 1px; margin-left: 6px; font-size: 11px; color: rgba(255,255,255,0.25); }
+    .pips s { text-decoration: none; }
+    .pips .on { color: #ffd23a; }
+    .edge-arrows { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+    .edge-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+    .edge-arrow .tri { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px;
+      clip-path: polygon(100% 50%, 0 0, 22% 50%, 0 100%); filter: drop-shadow(0 0 2px #000); }
+    .edge-arrow .lbl { position: absolute; left: -30px; top: -30px; width: 60px; text-align: center;
+      font: 800 12px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+    .buzzer { position: fixed; inset: 0; display: grid; place-items: center; z-index: 19; pointer-events: none;
+      font: 900 72px/1 system-ui, sans-serif; color: #ffd23a; text-shadow: 0 6px 24px #000; animation: buzz 0.12s linear 8; }
+    .buzzer[hidden] { display: none; }
+    @keyframes buzz { 50% { transform: translateX(6px) rotate(-1deg); } }
     .bug-counter {
       display: flex; align-items: center; gap: 8px;
       background: rgba(24, 24, 30, 0.82); backdrop-filter: blur(10px);
@@ -145,16 +167,24 @@
 <body>
   <canvas id="scene"></canvas>
   <div class="top-right">
-    <div class="round-timer" id="roundTimer" title="Round time left">2:00</div>
+    <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">3:00</span></div>
     <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span></div>
     <div class="score-board" id="scoreBoard"></div>
     <div class="power-ups" id="powerUps"></div>
   </div>
+  <div class="edge-arrows" id="edgeArrows"></div>
+  <div class="buzzer" id="buzzer" hidden>BZZZT!</div>
   <div class="round-over" id="roundOver" hidden>
     <div class="round-over-card">
-      <h2>Time's up!</h2>
-      <p><span class="bug-icon">🪰</span> <b id="finalCount">0</b> bugs eaten</p>
-      <button id="btnPlayAgain" class="primary">Play again</button>
+      <div class="ro-kicker" id="roKicker">Round 1 of 3</div>
+      <h2 id="roTitle">Time's up!</h2>
+      <p id="roSub"></p>
+      <table class="ro-table" id="roTable"></table>
+      <div class="ro-buttons">
+        <button id="btnNextRound" class="primary">Next round</button>
+        <button id="btnRound3" hidden>Play round 3 anyway</button>
+        <button id="btnPlayAgain" class="primary" hidden>Play again</button>
+      </div>
     </div>
   </div>
   <div class="hud">
