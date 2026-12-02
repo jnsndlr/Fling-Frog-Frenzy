@@ -495,11 +495,12 @@ loader.loadAsync('./bass.glb').then(gltf => {
       return;
     }
     // Jaw shut on the dumpling: the pad's gone; the frog goes with it if it was still aboard.
-    const onIt = pad >= 0 && frogState.padIndex === pad && !frogState.isAirborne && !frogState.inWater;
+    const onIt = pad >= 0 && (frogState.padIndex === pad || frogState.isPulling && frogState.launchPad === pad) && !frogState.isAirborne && !frogState.inWater;
     const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
     if (pad >= 0) lilyPads.hide(pad);
     if (!onIt && !inMouth) return; // escaped at the last second
     coughUpBugs(1); // eaten: every bug bursts out
+    abortSlingshotPull();
     frogState.eaten = true;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
@@ -535,6 +536,7 @@ loader.loadAsync('./hawk.glb').then(gltf => {
     }
     // Snatched: every bug bursts out; the frog rides in the talons until the hawk is off-screen.
     coughUpBugs(1);
+    abortSlingshotPull();
     frogState.eaten = true;
     frogState.carried = true;
     frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
@@ -674,6 +676,22 @@ function updateSlingshotPull(targetBodyXZ) {
     powerArrows.visible = false;
     updateFireArrows(null, null, null, 0);
   }
+}
+
+/** Eaten mid-pull: drop the slingshot without launching (the frog is gone). */
+function abortSlingshotPull() {
+  if (!frogState.isPulling && !isDragging) return;
+  isDragging = false;
+  useAimCamera = false;
+  controls.enabled = true;
+  demoPull.active = false;
+  frogState.isPulling = false;
+  frogState.pullT = 0;
+  powerArrows.visible = false;
+  updateFireArrows(null, null, null, 0);
+  frogController?.setPullStrength?.(0);
+  frogController?.releaseTongue();
+  anchorRing.visible = false;
 }
 
 function releaseSlingshotPull() {
@@ -1183,10 +1201,13 @@ function animate(now) {
     frogState.graceT = Math.max(0, (frogState.graceT || 0) - dt);
     const safe = frogState.graceT > 0 || powerUps.active.has('camo');
     // Hazards hunt any frog: refresh each frog's prey view, pick a target while idle.
+    frogState.pullT = frogState.isPulling ? (frogState.pullT ?? 0) + dt : 0;
     preyView(playerPrey, frogState, safe);
     for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
     if (bass && (bass.state === 'lurk' || !bassPrey)) bassPrey = pickBassPrey();
     if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
+    // Never bite a frog that's still dazed: call off a strike already lined up on it.
+    if (bassPrey?.stunned && !bassPrey.bassReady && (bass.state === 'stalk' || bass.state === 'warn')) { bass.onWarnCancel?.(); bass._go('lurk'); }
     if (bassPrey) bass.update(dt, bassPrey, lilyPads);
     if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
@@ -1455,29 +1476,39 @@ const playerBody = { x: 0, z: 0, mass: 1, grounded: false };
 const loadBodies = [playerBody];
 const playerPrey = { pos: frogState.pos, bot: null };
 let bassPrey = null, hawkPrey = null;
+// Hazard priorities: holding a pull-back too long, or just stomped, makes you the target.
+const PULL_HUNT = 1.0;      // s of pull-back before hazards prefer you
+const BASS_AFTER_STUN = 0.5; // s after a stun before the bass commits (+0.5 s warn → bite ≥ 1 s after)
 function preyView(v, f, safe) {
+  const pulling = f.isPulling && (f.pullT ?? 0) > 0;
   v.inWater = f.inWater && !f.eaten && !safe;
-  v.padIndex = f.eaten || safe ? -1 : f.padIndex;
-  v.idleT = f.idleT;
+  // Mid-pull the frog is tethered to its launch pad: hazards see it there.
+  v.padIndex = f.eaten || safe ? -1 : pulling && f.padIndex < 0 ? f.launchPad : f.padIndex;
+  v.pullHunt = !safe && f.isPulling && (f.pullT ?? 0) > PULL_HUNT;
+  v.stunned = !safe && (f.stunT > 0 || f.postStun >= 0);
+  v.bassReady = !(f.stunT > 0) && (f.postStun ?? -1) >= BASS_AFTER_STUN; // dazed and the stun is long enough over
+  // The bass only stalks once idleT passes its limit: force it for these, hold it off while stunned.
+  v.idleT = v.pullHunt || v.bassReady ? 1e3 : v.stunned ? 0 : f.idleT;
   v.grounded = !f.isAirborne && !f.inWater;
   v.available = !f.eaten && !f.inWater && !safe;
   v.count = (f.fc ?? frogController)?.bugsEaten ?? 0;
 }
 /** Bass: whoever is splashing in the water, else whoever has loitered longest. */
 function pickBassPrey() {
-  let best = playerPrey, bestS = playerPrey.inWater ? 1e6 : playerPrey.padIndex >= 0 ? playerPrey.idleT : -1;
+  const score = p => p.inWater ? 1e6 : p.padIndex < 0 ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
+  let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
-    const p = b.prey;
-    const s = p.inWater ? 1e6 : p.padIndex >= 0 ? p.idleT : -1;
-    if (s > bestS) { best = p; bestS = s; }
+    const s = score(b.prey);
+    if (s > bestS) { best = b.prey; bestS = s; }
   }
   return best;
 }
 /** Hawk: the leader (most bugs) among frogs it can actually grab; ties keep the player. */
 function pickHawkPrey() {
-  let best = playerPrey, bestS = playerPrey.available ? playerPrey.count : -1;
+  const score = p => !p.available ? -1 : p.pullHunt ? 1e6 : p.count;
+  let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
-    const p = b.prey, s = p.available ? p.count : -1;
+    const p = b.prey, s = score(p);
     if (s > bestS) { best = p; bestS = s; }
   }
   return best;

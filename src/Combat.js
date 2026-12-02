@@ -17,6 +17,7 @@ import * as THREE from 'three';
 
 export const STUN_TIME = 3;
 export const STOMP_SHARE = 0.25;
+export const POST_STUN_HUNT = 3; // s after a stun that the bass still prefers the dazed frog
 const BOUNCE_VY = 8;
 const BOUNCE_KEEP = 0.45;  // fraction of horizontal speed kept
 const BOUNCE_PUSH = 2.5;   // m/s away from the victim
@@ -198,7 +199,12 @@ export class Combat {
       if (s.inWater || s.eaten) s.puffedOff = false;
       if (s.stunT > 0) {
         s.stunT = Math.max(0, s.stunT - dt);
-        if (s.eaten || s.inWater) s.stunT = 0; // death clears the stun
+        s.postStun = 0;
+        if (s.eaten || s.inWater) s.stunT = 0, s.postStun = -1; // death clears the stun
+      } else if (s.postStun >= 0) {
+        // Seconds since the stun ended (the bass's window); dropped after POST_STUN_HUNT.
+        s.postStun += dt;
+        if (s.postStun > POST_STUN_HUNT || s.isAirborne || s.inWater || s.eaten) s.postStun = -1;
       }
     }
     let dirty = false;
