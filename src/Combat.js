@@ -30,18 +30,27 @@ const REPEL_H = 7, REPEL_VY = 5;
 const STARS_PER = 5;
 const MAX_STUNNED = 4;
 
+// Puffy low-poly star: 10 rim points on z=0, centre pushed out front and back
+// (20 triangles, non-indexed so flat shading gives crisp facets).
 function starGeometry() {
-  const s = new THREE.Shape();
+  const rim = [], D = 0.06, pos = [];
   for (let i = 0; i < 10; i++) {
-    const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.045 : 0.11;
-    const x = Math.cos(a) * r, y = Math.sin(a) * r;
-    i ? s.lineTo(x, y) : s.moveTo(x, y);
+    const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.05 : 0.12;
+    rim.push([Math.cos(a) * r, Math.sin(a) * r, 0]);
   }
-  return new THREE.ShapeGeometry(s);
+  for (let i = 0; i < 10; i++) {
+    const a = rim[i], b = rim[(i + 1) % 10];
+    pos.push(0, 0, D, ...a, ...b);   // front (CCW from +Z)
+    pos.push(0, 0, -D, ...b, ...a);  // back
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
-const _spin = new THREE.Quaternion(), _Z = new THREE.Vector3(0, 0, 1);
+const _e = new THREE.Euler();
 /** 0..1 inflation for a puff with `t` seconds left: fast pop in, slow sag out. */
 export function puffAmount(t) {
   if (!(t > 0)) return 0;
@@ -58,7 +67,7 @@ export class Combat {
   constructor(scene, hooks) {
     this.hooks = hooks;
     this.stars = new THREE.InstancedMesh(starGeometry(),
-      new THREE.MeshBasicMaterial({ color: '#ffe14d', side: THREE.DoubleSide, toneMapped: false }),
+      new THREE.MeshLambertMaterial({ color: '#ffd21f', emissive: '#a06a00', flatShading: true }),
       STARS_PER * MAX_STUNNED);
     this.stars.frustumCulled = false;
     this.stars.renderOrder = 6;
@@ -208,7 +217,7 @@ export class Combat {
     if (i >= 0) this.slots[i] = state;
   }
 
-  /** Tick stuns and animate the dizzy stars (billboarded with `camQuat`). Head height uses state.shownSize. */
+  /** Tick stuns and animate the dizzy 3D stars (`camQuat` unused, kept for the call signature). Head height uses state.shownSize. */
   update(dt, frogs, camQuat) {
     this.t += dt;
     for (const f of frogs) {
@@ -249,9 +258,9 @@ export class Combat {
         _p.set(s.pos.x + Math.cos(a) * ring,
           headY + Math.sin(this.t * 7 + j * 1.7) * 0.07 * size,
           s.pos.z + Math.sin(a) * ring);
-        // Billboard toward the camera, each star twirling in its own plane.
-        _q.copy(camQuat).multiply(_spin.setFromAxisAngle(_Z, this.t * 5 + j));
-        _s.setScalar(size * fade * 2.6);
+        // Cartoon-dizzy tumble: each star spins and wobbles on its own axes.
+        _q.setFromEuler(_e.set(this.t * (3 + j * 0.7) + j, this.t * 5 + j * 2.1, Math.sin(this.t * 3 + j) * 0.8));
+        _s.setScalar(size * fade * 4);
         this.stars.setMatrixAt(base + j, _m.compose(_p, _q, _s));
       }
     }
