@@ -10,28 +10,40 @@
  */
 export const BUG_TYPES = {
   fly: {
-    model: './flying-bug.glb?v=1',
+    model: './flying-bug.glb',
     count: 6, scale: 2.0, speed: 7, rest: 5, mass: 0.1, yawOffset: 0,
     powerUp: null, // plain snack: mass only
   },
   // From bug-kit.glb: `node` picks the bug's root, `clip` its animation.
-  bumblebee: { model: './bug-kit.glb?v=1', node: 'Bug_Bumblebee', clip: 'Bumblebee_Hover',
+  bumblebee: { model: './bug-kit.glb', node: 'Bug_Bumblebee', clip: 'Bumblebee_Hover',
     count: 2, scale: 2, speed: 5, rest: 8, mass: 0.4,
     powerUp: { id: 'heavy', duration: 6 } },
-  dragonfly: { model: './bug-kit.glb?v=1', node: 'Bug_Dragonfly', clip: 'Dragonfly_Hover',
+  dragonfly: { model: './bug-kit.glb', node: 'Bug_Dragonfly', clip: 'Dragonfly_Hover',
     count: 2, scale: 2, speed: 12, rest: 2, mass: 0.15,
     powerUp: { id: 'superFling', duration: 8 } },
-  ladybug: { model: './bug-kit.glb?v=1', node: 'Bug_Ladybug', clip: 'Ladybug_Hover',
+  ladybug: { model: './bug-kit.glb', node: 'Bug_Ladybug', clip: 'Ladybug_Hover',
     count: 2, scale: 2, speed: 7.5, rest: 6, mass: 0.1, trail: 'ember',
     powerUp: { id: 'fire', duration: 10 } }, // +2 burning power arrows
-  mosquito: { model: './bug-kit.glb?v=1', node: 'Bug_Mosquito', clip: 'Mosquito_Hover',
+  mosquito: { model: './bug-kit.glb', node: 'Bug_Mosquito', clip: 'Mosquito_Hover',
     count: 3, scale: 2, speed: 9, rest: 3, mass: 0.03,
     powerUp: { id: 'slowMo', duration: 4 } },
-  pondfly: { model: './bug-kit.glb?v=1', node: 'Bug_PondFly', clip: 'PondFly_Hover',
+  pondfly: { model: './bug-kit.glb', node: 'Bug_PondFly', clip: 'PondFly_Hover',
     count: 4, scale: 2, speed: 8, rest: 4, mass: 0.1, powerUp: null },
-  sparklebug: { model: './bug-kit.glb?v=1', node: 'Bug_SparkleBug', clip: 'SparkleBug_Hover',
+  sparklebug: { model: './bug-kit.glb', node: 'Bug_SparkleBug', clip: 'SparkleBug_Hover',
     count: 1, scale: 2, speed: 11, rest: 1, mass: 0.2, trail: 'sparkle',
     powerUp: { id: 'frenzy', duration: 6 } },
+  yellowjacket: { model: './meadow-bug-kit.glb', node: 'Bug_Yellowjacket', clip: 'Yellowjacket_Hover',
+    count: 1, scale: 2, speed: 11, rest: 3, mass: 0.12, powerUp: null },
+  jewelBeetle: { model: './meadow-bug-kit.glb', node: 'Bug_JewelBeetle', clip: 'JewelBeetle_Hover',
+    count: 1, scale: 2, speed: 6, rest: 7, mass: 0.25, powerUp: null },
+  hawkmoth: { model: './meadow-bug-kit.glb', node: 'Bug_Hawkmoth', clip: 'Hawkmoth_Hover',
+    count: 1, scale: 2, speed: 10, rest: 3, mass: 0.18, powerUp: null },
+  cicada: { model: './meadow-bug-kit.glb', node: 'Bug_Cicada', clip: 'Cicada_Hover',
+    count: 1, scale: 2, speed: 8, rest: 7, mass: 0.22, powerUp: null },
+  monarch: { model: './meadow-bug-kit.glb', node: 'Bug_Monarch', clip: 'Monarch_Hover',
+    count: 1, scale: 2, speed: 5, rest: 5, mass: 0.08, powerUp: null },
+  lunaMoth: { model: './meadow-bug-kit.glb', node: 'Bug_LunaMoth', clip: 'LunaMoth_Hover',
+    count: 1, scale: 2, speed: 6, rest: 6, mass: 0.12, powerUp: null },
 };
 
 /**

@@ -44,17 +44,23 @@ export async function unlockAudio() {
   if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
 }
 
-function playSample(file, offset = 0, playbackRate = 1) {
+function playSample(file, offset = 0, playbackRate = 1, volume = 1) {
   const buffer = samples.get(file);
   if (!buffer) return;
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.value = playbackRate;
-  source.connect(ctx.destination);
+  if (volume === 1) {
+    source.connect(ctx.destination);
+  } else {
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain).connect(ctx.destination);
+  }
   source.start(0, offset);
 }
 
-export function landingSplat() { playSample('frogsplat.mp3'); }
+export function landingSplat() { playSample('frogsplat.mp3', 0, 1, 0.35); }
 export function hawkScreech() { playSample('hawk-screech.mp3', 0.05); } // Skip leading silence.
 export function launchSwish(power) { playSample('swish2.mp3', 0.048, 1 + 0.12 * power); }
 export function waterSplash() { playSample('splash.mp3'); }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
-import { HawkPath, PATH_TUNE } from './HawkPath.js?v=1';
+import { HawkPath, PATH_TUNE } from './HawkPath.js';
 
 // ==============================================================================
 // Hawk — second enemy. The bass comes up from below; the hawk drops in from above.

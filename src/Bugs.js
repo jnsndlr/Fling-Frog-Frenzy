@@ -48,7 +48,7 @@ export class Bugs {
     mesh.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(mesh, true);
     return {
-      kind: key, def, mesh, mixer, trail, footOffset: bounds.isEmpty() ? 0 : -bounds.min.y,
+      kind: key, def, mesh, clip, mixer, trail, footOffset: bounds.isEmpty() ? 0 : -bounds.min.y,
       pad: null, padIndex: -1, flying: false, restLeft: 0,
       start: new THREE.Vector3(), vel: new THREE.Vector3(),
       alive: false, targeted: false, respawnT: 0,

@@ -1,17 +1,22 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+// Models are meshopt-compressed (npm run compress); the decoder is bundled, so loading works offline.
+const makeLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { FrogController } from './FrogController.js?v=tongue2';
-import { Pond } from './Pond.js?v=16';
-import { LilyPads } from './LilyPads.js?v=15';
-import { Splash } from './Splash.js?v=1';
-import { PadRipples } from './PadRipples.js?v=3';
-import { Bass } from './Bass.js?v=17';
-import { Hawk } from './PondHawk.js?v=15';
-import { Bugs } from './Bugs.js?v=5';
-import { BUG_TYPES, PowerUps } from './BugTypes.js?v=5';
-import { Bubbles } from './Bubbles.js?v=5';
-import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js?v=8';
+import { FrogController } from './FrogController.js';
+import { Pond } from './Pond.js';
+import { LilyPads } from './LilyPads.js';
+import { Splash } from './Splash.js';
+import { PadRipples } from './PadRipples.js';
+import { Bass } from './Bass.js';
+import { Hawk } from './PondHawk.js';
+import { Bugs } from './Bugs.js';
+import { BUG_TYPES, PowerUps } from './BugTypes.js';
+import { Bubbles } from './Bubbles.js';
+import { CoughBubble } from './CoughBubble.js';
+import { heartbeat, stopHeartbeat, fishSplash, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -226,7 +231,7 @@ const POWER_ARROW_START = 1.2, POWER_ARROW_SPACING = 0.75, POWER_ARROW_SIZE = 0.
 const powerArrows = new THREE.Group();
 powerArrows.visible = false;
 scene.add(powerArrows);
-new GLTFLoader().loadAsync('./lily-leaf-arrow.glb?v=1').then(gltf => {
+makeLoader().loadAsync('./lily-leaf-arrow.glb').then(gltf => {
   const src = gltf.scene;
   src.updateMatrixWorld(true);
   // Find the tip (vertex farthest from the XZ centre) so the arrow can be turned to point +Z.
@@ -433,7 +438,7 @@ const demoPull = {
 let frogController = null;
 let frogRoot = null;
 
-const loader = new GLTFLoader();
+const loader = makeLoader();
 
 // Compile every shader up front (hidden effects included) so nothing compiles mid-game
 // the first time it appears. Debounced: each asset load schedules one pass.
@@ -458,7 +463,7 @@ Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsyn
   console.error('Failed to load ' + u, err); return null;
 }))).then(([rocks, grass]) => { pond.populateBed({ rocks, grass }); warmShaders(); });
 let bass = null;
-loader.loadAsync('./bass.glb?v=1').then(gltf => {
+loader.loadAsync('./bass.glb').then(gltf => {
   bass = new Bass(gltf, pond);
   scene.add(bass.root);
   bass.viewer = camera;
@@ -495,7 +500,7 @@ loader.loadAsync('./bass.glb?v=1').then(gltf => {
   warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
 let hawk = null;
-loader.loadAsync('./hawk.glb?v=1').then(gltf => {
+loader.loadAsync('./hawk.glb').then(gltf => {
   hawk = new Hawk(gltf, pond);
   hawk.viewer = camera;
   hawk.onScreech = hawkScreech;
@@ -521,7 +526,7 @@ loader.loadAsync('./hawk.glb?v=1').then(gltf => {
   warmShaders();
 }).catch(err => console.error('Failed to load hawk.glb', err));
 loader.load(
-  './frog.glb?v=9',
+  './frog.glb',
   (gltf) => {
     frogRoot = gltf.scene;
     scene.add(frogRoot);
@@ -771,6 +776,8 @@ function holdSlingshotPull(dist = 1.65) {
 
 // --- Bugs fly between lily pads and can be caught in flight or at rest. ---
 let bugs = null;
+let coughBubble = null;
+const eatenKinds = []; // kinds swallowed since the last drowning, coughed up on drown
 const powerUps = new PowerUps();
 window.__powerUps = powerUps;
 const bugModelCache = {}; // kits are shared by several types: load each file once
@@ -779,6 +786,10 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
 )).then(kinds => {
   bugs = new Bugs(kinds, lilyPads);
   scene.add(bugs.group);
+  const templates = new Map();
+  for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
+  coughBubble = new CoughBubble(pond.waterLevel, templates);
+  scene.add(coughBubble.group);
   window.__bugs = bugs;
   warmShaders();
 });
@@ -797,6 +808,7 @@ function eatBugTarget(bug) {
     frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
     if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
     bugs.eat(bug, frogState.pos);
+    eatenKinds.push(bug.kind);
     gulpPulse = 1;
     updateBugCounter();
   }, () => { bug.targeted = false; }); // interrupted dart: let the bug fly on
@@ -1058,6 +1070,7 @@ function animate(now) {
       }
       frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
       frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
+      if (!frogState.coughed && frogState.waterT > COUGH_TIME && !frogState.eaten) coughUpBugs();
       if (frogState.waterT > WATER_RESPAWN_TIME && !frogState.eaten) respawnFrog();
     }
 
@@ -1252,6 +1265,8 @@ function animate(now) {
 
   lilyPads.update(elapsedTime, camera.position);
   splash.update(dt);
+  coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
+  updateRoundAndPowerHud(rawDt);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
@@ -1327,6 +1342,17 @@ function updatePadCapture(dt) {
 
 const RESPAWN_GRACE = 10; // seconds after respawn before the bass/hawk may target the frog
 const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
+const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
+
+/** Drowning: the frog loses every bug it ate — they rise in a bubble, pop free, and its mass resets. */
+function coughUpBugs() {
+  frogState.coughed = true;
+  if (!frogController || !coughBubble || !eatenKinds.length) return;
+  coughBubble.cough(frogState.pos, eatenKinds.splice(0));
+  frogController.bugsEaten = 0;
+  frogController.setMass(frogController.baseMass);
+  updateBugCounter();
+}
 
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
@@ -1336,6 +1362,7 @@ function enterWater(strength, fx = true) {
   waterSplash();
   frogState.isAirborne = false;
   frogState.waterT = 0;
+  frogState.coughed = false;
   frogState.vel.x *= 0.3;
   frogState.vel.z *= 0.3;
   frogState.vel.y = Math.min(frogState.vel.y * 0.25, -0.6);
@@ -1465,3 +1492,68 @@ document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
 });
 
 requestAnimationFrame(animate);
+
+// --- Round timer + active power-up HUD (top right, under the bug counter) ---
+const ROUND_SECONDS = 120;
+const POWER_UP_INFO = {
+  longTongue: { icon: '👅', name: 'Long Tongue' },
+  superFling: { icon: '💪', name: 'Super Fling' },
+  heavy:      { icon: '🪨', name: 'Heavy ×3' },
+  slowMo:     { icon: '🐌', name: 'Slow-Mo' },
+  fire:       { icon: '🔥', name: 'Fire Fling' },
+  frenzy:     { icon: '✨', name: 'Frenzy' },
+};
+const roundTimerEl = document.getElementById('roundTimer');
+const powerListEl = document.getElementById('powerUps');
+const roundOverEl = document.getElementById('roundOver');
+const powerRows = new Map(); // id -> { row, bar, max }
+let roundLeft = ROUND_SECONDS, roundOver = false, shownSecond = -1;
+
+function updateRoundAndPowerHud(realDt) {
+  if (!roundOver) {
+    roundLeft = Math.max(0, roundLeft - realDt);
+    const s = Math.ceil(roundLeft);
+    if (s !== shownSecond) {
+      shownSecond = s;
+      roundTimerEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      roundTimerEl.classList.toggle('low', s <= 10);
+    }
+    if (roundLeft <= 0) endRound();
+  }
+  for (const [id, p] of powerUps.active) {
+    let r = powerRows.get(id);
+    if (!r) {
+      const info = POWER_UP_INFO[id] ?? { icon: '⭐', name: id };
+      const row = document.createElement('div');
+      row.className = 'power-up';
+      row.innerHTML = `<span class="pu-icon">${info.icon}</span><span class="pu-name">${info.name}</span><span class="pu-bar"><i></i></span>`;
+      powerListEl.appendChild(row);
+      r = { row, bar: row.querySelector('i'), max: p.remaining };
+      powerRows.set(id, r);
+    }
+    r.max = Math.max(r.max, p.remaining); // refreshed by eating another
+    r.bar.style.width = `${(100 * p.remaining) / r.max}%`;
+    r.row.classList.toggle('ending', p.remaining < 1.5);
+  }
+  for (const [id, r] of powerRows) {
+    if (!powerUps.active.has(id)) { r.row.remove(); powerRows.delete(id); }
+  }
+  document.body.classList.toggle('slowmo', powerUps.active.has('slowMo'));
+}
+
+function endRound() {
+  roundOver = true;
+  document.getElementById('finalCount').textContent = frogController?.bugsEaten ?? 0;
+  roundOverEl.hidden = false;
+}
+
+function startRound() {
+  roundLeft = ROUND_SECONDS; roundOver = false; shownSecond = -1;
+  roundOverEl.hidden = true;
+  eatenKinds.length = 0;
+  for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
+  if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
+  bugCountEl.textContent = 0;
+  respawnFrog();
+}
+document.getElementById('btnPlayAgain').addEventListener('click', startRound);

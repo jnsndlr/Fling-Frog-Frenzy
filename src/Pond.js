@@ -84,17 +84,26 @@ vec2 surfaceSlope(vec2 p, float t){
   return s;
 }
 float crestFoam(vec2 q, vec2 dir, float len, float speed, float t, float seed){
-  float k=6.2831/len, ph=k*dot(dir,q)-speed*k*t, h=sin(ph);
-  float crest=smoothstep(0.9,0.99,h)+0.4*smoothstep(0.7,0.93,h)*step(0.0,cos(ph));
   vec2 along=vec2(-dir.y,dir.x);
-  vec2 np=vec2(dot(q,along)/0.98,(dot(q,dir)-speed*t)/0.53)+seed;
-  return crest*smoothstep(0.56,0.8,wNoise(np)*0.65+wNoise(np*2.7+3.1)*0.35);
+  float a=dot(q,along), d=dot(q,dir)-speed*t;
+  // Bend each crest line and vary its spacing so rows don't line up into a grid.
+  float k=6.2831/len;
+  float bend=(wNoise(vec2(a/(len*1.7),d/(len*2.3))+seed)-0.5)*3.2;
+  float ph=k*(d+bend)+seed*1.7, h=sin(ph);
+  float crest=smoothstep(0.9,0.99,h)+0.4*smoothstep(0.7,0.93,h)*step(0.0,cos(ph));
+  // Which crest row we're on: give each row its own breakup pattern + strength.
+  float row=floor(ph/6.2831+0.25);
+  float rowAmt=0.35+0.65*fract(sin(row*12.9898+seed*78.233)*43758.5453);
+  vec2 np=vec2(a/0.98,d/0.53)+seed+row*vec2(3.7,1.3);
+  float patchy=smoothstep(0.35,0.7,wNoise(vec2(a,d)/(len*0.9)+seed*2.1+row*0.61));
+  return crest*rowAmt*patchy*smoothstep(0.56,0.8,wNoise(np)*0.65+wNoise(np*2.7+3.1)*0.35);
 }
 float whitecaps(vec2 p, float t){
   vec2 q=waveDomain(p,t)+2.4*(vec2(wNoise(p/4.9+t*0.07),wNoise(p/4.9+2.9-t*0.06))-0.5);
   float gust=smoothstep(1.0-CAP_COVER,1.0-CAP_COVER+0.3,wNoise(p/31.0+vec2(t*0.025,-t*0.015)));
   if(gust<=0.0) return 0.0;
-  float f=crestFoam(q,vec2(0.80,0.60),9.3,0.98,t,0.0)+crestFoam(q,vec2(-0.45,0.89),6.0,0.80,t,5.3)*0.6;
+  float f=crestFoam(q,vec2(0.80,0.60),9.3,0.98,t,0.0)+crestFoam(q,vec2(-0.45,0.89),6.0,0.80,t,5.3)*0.6
+          +crestFoam(q,vec2(0.97,-0.24),3.7,0.62,t,11.9)*0.45;
   return min(f,1.0)*(0.55+0.45*wNoise(p/0.2+vec2(t*0.8,0.0)))*gust;
 }
 float cellEdge(vec2 p, float t){
