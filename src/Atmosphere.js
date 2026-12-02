@@ -231,6 +231,7 @@ export class Reeds {
         }
         im.computeBoundingSphere();
         im.castShadow = shadows;
+        im.userData.near = shadows;
         im.receiveShadow = shadows;   // far stand skips shadow lookups too
         im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;
         this.group.add(im);

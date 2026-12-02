@@ -399,6 +399,14 @@
         </select>
       </div>
       <div class="slider-row">
+        <label for="shadowQuality">Shadows</label>
+        <select id="shadowQuality">
+          <option value="high">High (2048, soft, reeds cast)</option>
+          <option value="medium" selected>Medium (1024, reeds cast)</option>
+          <option value="low">Low (1024, reeds don't cast)</option>
+        </select>
+      </div>
+      <div class="slider-row">
         <label for="camDistance">Camera Distance</label>
         <input id="camDistance" type="range" min="3" max="40" step="0.1" value="40" data-detents="5,10,14.1,20,30" />
       </div>

@@ -184,6 +184,25 @@ scene.add(skyDome.mesh);
 const reeds = new Reeds(pond);
 scene.add(reeds.group);
 window.__reeds = reeds;
+
+// --- Shadow quality: map resolution, filter, and whether the reed bed casts ---
+// The reeds are the bulk of the shadow pass, so Low drops them from it entirely
+// (they still receive shadows). Medium halves the map and uses plain PCF.
+const shadowQuality = document.getElementById('shadowQuality');
+function applyShadowQuality(q) {
+  const size = q === 'high' ? 2048 : 1024;
+  renderer.shadowMap.type = q === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  if (keyLight.shadow.mapSize.x !== size) {
+    keyLight.shadow.mapSize.set(size, size);
+    keyLight.shadow.map?.dispose();
+    keyLight.shadow.map = null;
+  }
+  for (const m of reeds.group.children) m.castShadow = q !== 'low' && m.userData.near;
+  renderer.shadowMap.needsUpdate = true;
+  scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((mm) => { mm.needsUpdate = true; }); });
+}
+shadowQuality.addEventListener('change', () => applyShadowQuality(shadowQuality.value));
+applyShadowQuality(shadowQuality.value);
 const motes = new Motes(pond);
 scene.add(motes.points);
 const syncMotePx = () => motes.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
