@@ -133,9 +133,8 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
 }
 
 function reedMaterial(pond, key) {
-  const mat = new THREE.MeshStandardMaterial({
-    map: reedAtlas(), alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide,
-  });
+  // Lambert: the reeds are flat-painted anyway, and it is much cheaper per pixel than PBR.
+  const mat = new THREE.MeshLambertMaterial({ map: reedAtlas(), alphaTest: 0.5, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
       uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway,
@@ -186,14 +185,14 @@ varying float vReedH;`)
 export class Reeds {
   constructor(pond, {
     sectors = 16, seed = 5,
-    nearIn = -3, nearOut = 7, nearSpacing = 1.7,
-    farOut = pond.bankWidth, farSpacing = 2.6,
+    nearIn = -3, nearOut = 8, nearSpacing = 1.3,
+    farOut = pond.bankWidth + 2, farSpacing = 1.8,
   } = {}) {
     const rand = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'Reeds';
-    const nearGeo = clumpGeometry(rand, { n: 10, segs: 3, heads: 2 });
-    const farGeo = clumpGeometry(rand, { n: 6, segs: 2, heads: 1, widthK: 1.2 });
+    const nearGeo = clumpGeometry(rand, { n: 12, segs: 3, heads: 1 });
+    const farGeo = clumpGeometry(rand, { n: 9, segs: 2, heads: 0, widthK: 1.5 });
     const nearMat = reedMaterial(pond, 'reeds-near');
     const farMat = reedMaterial(pond, 'reeds-far');
     this.triangles = 0;
@@ -232,14 +231,14 @@ export class Reeds {
         }
         im.computeBoundingSphere();
         im.castShadow = shadows;
-        im.receiveShadow = true;
+        im.receiveShadow = shadows;   // far stand skips shadow lookups too
         im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;
         this.group.add(im);
         this.triangles += (geo.index.count / 3) * im.count;
       }
     };
-    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1.35);
-    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.6);
+    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1.4);
+    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.9);
   }
 }
 

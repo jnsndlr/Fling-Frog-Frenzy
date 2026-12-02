@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { themeUniforms } from './themes.js';
+import { bankGrassTexture } from './grassTexture.js';
 
 // ==============================================================================
 // POND — organic wobbly-circle basin with depth, a muddy bank, and a live water
@@ -472,17 +473,22 @@ export class Pond {
   }
 
   _buildBank() {
-    const mud = new THREE.Color('#3d3923');
-    const grass = new THREE.Color('#2e4d22');
+    // Vertex colours multiply the painted grass tile: damp mud at the lip, grass beyond.
+    const mud = new THREE.Color('#8f7a5a');
+    const grass = new THREE.Color('#ffffff');
     const geo = this._polarGrid(20, 256, (u, t) => {
       const R = this.radiusAt(t) + u * this.bankWidth;
       // Lip rises just above water at the shore, rolls up, then levels off.
       const y = this.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(t * 9 + u * 3) * u;
       return new THREE.Vector3(Math.cos(t) * R, y, Math.sin(t) * R);
     }, (u, t, p, c) => {
-      c.copy(mud).lerp(grass, smoothstep(0.03, 0.22, u));
+      c.copy(mud).lerp(grass, smoothstep(0.02, 0.12, u));
     });
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+    // World-space UVs: one grass tile per 7 m.
+    const P = geo.attributes.position, uvs = new Float32Array(P.count * 2);
+    for (let i = 0; i < P.count; i++) { uvs[i * 2] = P.getX(i) / 7; uvs[i * 2 + 1] = P.getZ(i) / 7; }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, map: bankGrassTexture() });
     this.bankMat = mat;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
