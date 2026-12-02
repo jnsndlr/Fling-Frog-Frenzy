@@ -10,17 +10,17 @@ import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 
 export const RIVAL_DEFS = [
   {
-    name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet', hatColor: '#3a3a44',
+    name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
     think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0, puff: 0.12,
   },
   {
-    name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap', hatColor: '#2b6b4a',
+    name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
     think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0, puff: 0.2,
   },
   {
-    name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown', hatColor: '#f2d04a',
+    name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
     think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35, puff: 0.35,
   },
@@ -37,32 +37,6 @@ const COUGH_MEMORY = 8;  // s a cough site stays interesting to Sly
 const _v = new THREE.Vector3();
 const _vel = new THREE.Vector3();
 const _capT = new THREE.Vector3();
-
-function makeHat(kind, color) {
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: kind === 'crown' ? 0.6 : 0.1 });
-  const g = new THREE.Group();
-  if (kind === 'helmet') {
-    g.add(new THREE.Mesh(HAT_GEO.dome, mat));
-  } else if (kind === 'cap') {
-    const crown = new THREE.Mesh(HAT_GEO.cap, mat);
-    crown.position.y = 0.06;
-    const brim = new THREE.Mesh(HAT_GEO.brim, mat);
-    brim.position.set(0, 0.01, 0.1);
-    g.add(crown, brim);
-  } else {
-    const c = new THREE.Mesh(HAT_GEO.crown, mat);
-    c.position.y = 0.08;
-    g.add(c);
-  }
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  return g;
-}
-const HAT_GEO = {
-  dome: new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-  cap: new THREE.CylinderGeometry(0.15, 0.18, 0.12, 14),
-  brim: new THREE.CylinderGeometry(0.16, 0.16, 0.02, 14, 1, false, -Math.PI / 2, Math.PI),
-  crown: new THREE.CylinderGeometry(0.17, 0.15, 0.16, 6, 1, true),
-};
 
 export class Rivals {
   /**
@@ -98,10 +72,6 @@ export class Rivals {
     this.ctx.scene.add(root);
     this.ctx.pond.addSubmersible?.(root);
     const fc = new FrogController(root);
-    const hat = makeHat(def.hat, def.hatColor);
-    hat.position.set(0, 0.32, 0.02);
-    hat.scale.setScalar(1.6);
-    (fc.bones.Head ?? root).add(hat);
     return {
       def, index, name: def.name, root, fc,
       pos: new THREE.Vector3(), prevPos: new THREE.Vector3(), vel: new THREE.Vector3(),
@@ -113,6 +83,19 @@ export class Rivals {
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
+  }
+
+  equipHats(kit) {
+    for (const { def, fc } of this.bots) {
+      const hat = kit.getObjectByName(def.hat).clone();
+      // The child mesh is fitted in Head space. Its parent is posed for the kit display.
+      hat.position.set(0, 0, 0);
+      hat.quaternion.identity();
+      hat.scale.setScalar(1);
+      hat.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      fc.bones.Head.add(hat);
+      this.ctx.pond.addSubmersible?.(hat);
+    }
   }
 
   /** Is pad i taken by any frog (player included) or claimed as a bot's landing target? */
