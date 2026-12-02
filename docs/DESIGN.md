@@ -12,9 +12,9 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 ## Core loop (locked)
 - **Fling:** mouse-drag back from your frog, release. Jump energy = drag × (1 + belly bonus), so **fat frogs fly further** but **sink pads faster**.
 - **Score:** bugs eaten. 3-minute rounds, best of 3.
-- **Stomp:** land on a rival and they cough up bugs you can grab.
+- **Stomp (shared pads):** landing on a pad that already has frogs on it stomps **every** frog there: each coughs up ceil(25%) of its bugs as grabbable bugs and is stunned for 3 s (dizzy stars). The attacker stays on the pad.
 - **Death:** being eaten or drowning drops you to 0, and your bugs burst out in a pile-up scramble. Respawn on a safe pad after a short delay.
-- **Puff (Shift / right-click, cooldown):** a stomper bounces off into the water and loses bugs; or puff keeps you afloat on a sinking pad. It can't save you twice in a row.
+- **Puff (Shift / right-click, 5 s cooldown, 1.2 s active):** each occupant defends on its own. A frog puffed when the attacker lands isn't stunned, and the attacker is bounced into the water and loses ceil(25%) of its bugs; occupants who didn't puff are still stunned. Puff also keeps you afloat on a sinking pad (a puffed frog barely weighs on it). It can't save you twice in a row. Bots puff with a per-personality reaction chance (Gulp most, Brutus least).
 - **Hazards hunt:** the **hawk** dives at the bug leader (with a telegraphed shadow); **fish** lurk under crowded pads.
 - **Events:** the **green sparkle bug** is worth a lot, spawns mid-round, and pulls everyone together.
 - **In-round escalation:** calm (0:00–1:00), then boiling water (pads shrink, steam vents), then lava breakout (1 lava pad cracks open per 15 s).
@@ -43,10 +43,10 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 
 ## Pad and water rules (decided 2026-11-29)
 - **Sinking:** the frog respawns. Later this costs bugs: the frog burps them up in an air bubble and they fly loose around the map again.
-- **Overloaded pads recover** if the frog hops off before the pad fully sinks. Past a point of no return the pad rips and goes under, but the frog still gets a **0.5 s grace window** to hop off.
-- **One frog per pad.** Two frogs on one pad is not a supported state.
-- **The grace window starts when the pad starts sinking,** not on landing.
-- **Hopping methods to A/B test next:** (a) auto-grab, where the tongue snaps to a nearby pad if the frog is close enough and slow enough; (b) manual grab, where you mouse over a pad or press Space to tongue it.
+- **Shared pads (changed 2026-12-02):** any number of frogs may share a pad. Pad weight and sinking add up across every frog on it. Landing on an occupied pad stomps everyone already there (see Core loop). Bots may target occupied pads: Brutus prefers them, the others weigh the chance of being puffed.
+- **Overloaded pads recover** if frogs hop off before the point of no return (60% of the way under). Past it the pad rips and goes under, but frogs on it get a **0.5 s grace window** to hop off.
+- **The grace window starts when the pad starts going under** (when it rips), not on landing.
+- **Still open — hopping methods to A/B test:** (a) auto-grab, where the tongue snaps to a nearby pad if the frog is close enough and slow enough; (b) manual grab, where you mouse over a pad or press Space to tongue it.
 - **Landings stick:** touching a pad always holds the frog (no bounce-off). The fling preview shows the full arc and a landing ring: green for a pad, red for water.
 
 ## Schedule (today is Sun 2026-11-29, 19 days)

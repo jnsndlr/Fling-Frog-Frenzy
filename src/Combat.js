@@ -4,9 +4,10 @@ import * as THREE from 'three';
 // stomps it: the victim coughs up ceil(25%) of its bugs as loose, grabbable bugs
 // and is stunned for STUN_TIME (no flinging, no AI, no tongue) with dizzy stars.
 //
-// Stomper choice: it bounces straight back up (BOUNCE_VY) keeping some forward
-// speed, pushed away from the victim, and may not re-grab the victim's pad. The
-// mid-air pad auto-grab usually reels it onto a neighbour pad; otherwise it splashes.
+// Shared pads: any number of frogs may sit on one pad (loads add up). A frog
+// landing on an occupied pad hits EVERY frog already there: each one either puffed
+// in time (the attacker is repelled into the water) or is stomped (cough-up + stun).
+// A clean landing keeps the attacker on the pad; it does not bounce.
 //
 // PUFF (Shift / right-click, PUFF_COOLDOWN): the frog swells up like a puffer fish
 // for PUFF_TIME. A stomper hitting a puffed frog is flung off into the water
@@ -18,9 +19,6 @@ import * as THREE from 'three';
 export const STUN_TIME = 3;
 export const STOMP_SHARE = 0.25;
 export const POST_STUN_HUNT = 3; // s after a stun that the bass still prefers the dazed frog
-const BOUNCE_VY = 8;
-const BOUNCE_KEEP = 0.45;  // fraction of horizontal speed kept
-const BOUNCE_PUSH = 2.5;   // m/s away from the victim
 const HIT_R = 1.1;         // horizontal stomp radius (× frog size)
 const HIT_H = 0.9;         // stomper feet within this height above the victim
 
@@ -73,32 +71,49 @@ export class Combat {
 
   static stunned(state) { return state.stunT > 0; }
 
-  /** Per-frame stomp check: any descending airborne frog over a grounded one. */
+  /** Per-frame landing check: any descending airborne frog dropping onto an occupied pad. */
   check(frogs) {
     for (const a of frogs) {
       const A = a.state;
-      if (!A.isAirborne || A.vel.y >= 0 || A.eaten || A.inWater) continue;
-      for (const b of frogs) {
-        if (b === a) continue;
-        if (this.tryStomp(a, b)) break;
-      }
+      if (!A.isAirborne || A.vel.y >= 0 || A.eaten || A.inWater || A.puffedOff) continue;
+      this.landOn(a, frogs);
     }
   }
 
-  /** Stomp `b` with `a` if a is landing on it. Returns true on a stomp. */
-  tryStomp(a, b) {
+  /**
+   * Shared pads: `a` is landing (or just landed) on a pad. Every frog already sitting
+   * there is hit: puffed occupants repel `a` into the water and are spared; everyone
+   * else coughs up ceil(25%) and is stunned. A clean landing keeps `a` on the pad.
+   * Returns the number of occupants hit.
+   */
+  landOn(a, frogs) {
+    const A = a.state;
+    let pad = -1;
+    for (const b of frogs) if (b !== a && this._hittable(a, b)) { pad = b.state.padIndex; break; }
+    if (pad < 0) return 0;
+    // Resolve the whole pad at once (a puffed frog's taller reach must not shield the rest).
+    let hits = 0, repelBy = null;
+    for (const b of frogs) {
+      const B = b.state;
+      if (b === a || B.padIndex !== pad || B.isAirborne || B.isPulling || B.inWater || B.eaten || B.carried || B.stunT > 0) continue;
+      hits++;
+      if (b.state.puffT > 0 && !b.state.puffDud) { b.state.puffSaved = true; b.state.squashY = 0.8; repelBy ??= b; }
+      else this._stomp(a, b);
+    }
+    if (repelBy) this._repel(a, repelBy);
+    return hits;
+  }
+
+  _hittable(a, b) {
     const A = a.state, B = b.state;
-    // A frog mid-pull-back is mid-launch (its body is off its pad): it can't be stomped.
+    // A frog mid-pull-back is mid-launch (its body is off its pad): it can't be hit.
     if (B.isAirborne || B.isPulling || B.inWater || B.eaten || B.carried || B.stunT > 0 || B.padIndex < 0) return false;
-    // Landing anywhere on the victim's pad counts (one frog per pad), or right on top of it.
+    if (A.landedOn === B.padIndex && !A.isAirborne) return false; // already resolved this landing
     const r = HIT_R * Math.max(a.fc.size, b.fc.size);
     const onTop = Math.hypot(A.pos.x - B.pos.x, A.pos.z - B.pos.z) <= r;
     if (!onTop && this.hooks.padAt?.(A.pos.x, A.pos.z) !== B.padIndex) return false;
     const dy = A.pos.y - B.pos.y;
-    if (dy < -0.2 || dy > HIT_H * b.fc.size * (1 + 0.5 * puffAmount(B.puffT))) return false;
-    if (B.puffT > 0 && !B.puffDud) this._repel(a, b);
-    else this._stomp(a, b);
-    return true;
+    return dy >= -0.2 && dy <= HIT_H * b.fc.size * (1 + 0.5 * puffAmount(B.puffT));
   }
 
   /** Lose ceil(share) of a frog's bugs as loose, catchable bugs. Returns the count. */
@@ -129,8 +144,6 @@ export class Combat {
     A.launchPad = B.padIndex;
     A.targetPad = -1;
     if (A.capturePad >= 0) { A.capturePad = -1; a.fc.releaseTongue(); }
-    B.puffSaved = true;
-    B.squashY = 0.8;
     this.hooks.onRepel?.(a, b, n);
   }
 
@@ -155,6 +168,27 @@ export class Combat {
   /** Landed a fling on a pad: the puff save is ready again. */
   static landed(state) { state.puffSaved = false; state.puffedOff = false; }
 
+  /** Frogs sharing a pad shuffle apart so they don't overlap (no allocation). */
+  separate(frogs) {
+    for (let i = 0; i < frogs.length; i++) {
+      const A = frogs[i].state;
+      if (A.isAirborne || A.inWater || A.eaten || A.padIndex < 0) continue;
+      for (let j = i + 1; j < frogs.length; j++) {
+        const B = frogs[j].state;
+        if (B.padIndex !== A.padIndex || B.isAirborne || B.inWater || B.eaten) continue;
+        const min = 0.75 * (frogs[i].fc.size + frogs[j].fc.size);
+        let dx = B.pos.x - A.pos.x, dz = B.pos.z - A.pos.z, d = Math.hypot(dx, dz);
+        if (d >= min) continue;
+        if (d < 1e-3) { dx = 1; dz = 0; d = 1; } else { dx /= d; dz /= d; }
+        const push = (min - Math.max(d, 0)) * 0.5;
+        A.centerSlide = B.centerSlide = false;
+        A.pos.x -= dx * push; A.pos.z -= dz * push;
+        B.pos.x += dx * push; B.pos.z += dz * push;
+        this.hooks.clampToPad?.(A); this.hooks.clampToPad?.(B);
+      }
+    }
+  }
+
   _stomp(a, b) {
     const A = a.state, B = b.state;
     // Victim: cough up ceil(25%) and get stunned.
@@ -163,20 +197,8 @@ export class Combat {
     B.windupT = 0;
     B.squashY = 0.55;
     this._wear(B);
-    // Stomper: bounce up and away; never straight back onto the victim's pad.
-    let ax = A.pos.x - B.pos.x, az = A.pos.z - B.pos.z;
-    const l = Math.hypot(ax, az);
-    if (l < 1e-3) { ax = Math.sin(A.yaw ?? 0); az = Math.cos(A.yaw ?? 0); } else { ax /= l; az /= l; }
-    A.vel.x = A.vel.x * BOUNCE_KEEP + ax * BOUNCE_PUSH;
-    A.vel.z = A.vel.z * BOUNCE_KEEP + az * BOUNCE_PUSH;
-    A.vel.y = BOUNCE_VY;
-    A.isAirborne = true;
-    A.centerSlide = false;
-    A.pos.y = Math.max(A.pos.y, B.pos.y + 0.3);
-    A.squashY = 0.7;
-    A.launchPad = B.padIndex;
-    A.targetPad = -1;
-    if (A.capturePad >= 0) { A.capturePad = -1; a.fc.releaseTongue(); }
+    // The attacker keeps falling and lands on the shared pad (resolved once per landing).
+    A.landedOn = B.padIndex;
     this.hooks.onStomp?.(a, b, n);
   }
 
@@ -197,6 +219,7 @@ export class Combat {
         if (s.eaten || s.inWater) s.puffT = 0;
       }
       if (s.inWater || s.eaten) s.puffedOff = false;
+      if (s.isAirborne && s.vel.y > 0) s.landedOn = -1;
       if (s.stunT > 0) {
         s.stunT = Math.max(0, s.stunT - dt);
         s.postStun = 0;

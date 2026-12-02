@@ -45,6 +45,8 @@ export const PAD_DEFAULTS = {
   sinkExponent: 1.5,     // rate = baseSinkRate · (L − 1)^exp
   minSinkTime: 1.0,      // rate is capped so going under always takes ≥ this long
   recoverRate: 0.5,      // m/s a sinking pad rises once unloaded
+  noReturn: 0.6,         // fraction of sinkDepth: past it an overloaded pad rips and goes under
+  ripGrace: 0.5,         // seconds a ripped pad takes to go under (riders' window to hop off)
   resurfaceDelay: 2.5,   // seconds a sunk pad stays under before popping back
   // Bending (vertex-shader dent around each rider; up to 2 riders per pad).
   bendDepth: 0.14,       // dent depth (m) at 100% load
@@ -91,6 +93,7 @@ export class LilyPads {
       pad.sinkVel = 0;
       pad.sinking = false; // overloaded and on its way under
       pad.underTimer = 0;  // >0 while fully submerged (no riders allowed)
+      pad.ripT = 0;        // >0 while a ripped pad goes under (the riders' grace window)
       pad.swallowed = false; // eaten by the bass; regrows when underTimer runs out
       pad.shrink = 1;      // visual scale 0..1 (0 = gone down the bass's throat)
       pad.fold = 0;        // 0 = flat disc, 1 = closed dumpling pouch (wrapped around its rider)
@@ -118,7 +121,7 @@ export class LilyPads {
   release(i, delay = 1) {
     const pad = this.pads[i];
     if (!pad) return;
-    pad.sinking = false; pad.sink = 0; pad.sinkVel = 0;
+    pad.sinking = false; pad.sink = 0; pad.sinkVel = 0; pad.ripT = 0;
     pad.shrink = 0;
     pad.underTimer = delay;
   }
@@ -271,6 +274,19 @@ export class LilyPads {
         if (pad.underTimer <= 0) { pad.sinking = false; pad.sinkVel = -1.2; } // pop back up
         else continue;
       }
+      if (pad.ripT > 0) {
+        // Ripped: past the point of no return. Goes under in ripGrace regardless of load.
+        const left = pad.ripT;
+        pad.ripT = Math.max(0, pad.ripT - dt);
+        pad.sink += (o.sinkDepth - pad.sink) * Math.min(1, dt / left);
+        pad.sinkVel = 0;
+        if (pad.ripT <= 0) {
+          pad.sink = o.sinkDepth;
+          pad.underTimer = o.resurfaceDelay;
+          sunk.push(i);
+        }
+        continue;
+      }
       const L = pad.loadRatio;
       if (L > 1) {
         if (!pad.sinking) pad.sinkFrom = pad.sink; // cap measured from where sinking starts
@@ -279,11 +295,11 @@ export class LilyPads {
         const rate = Math.min(cap, o.baseSinkRate * Math.pow(L - 1, o.sinkExponent));
         pad.sink += rate * dt;
         pad.sinkVel = rate;
-        if (pad.sink >= o.sinkDepth) {
-          pad.sink = o.sinkDepth;
+        if (pad.sink >= o.sinkDepth * o.noReturn) {
+          // Point of no return: the pad rips. Riders get ripGrace to hop off.
+          pad.sink = o.sinkDepth * o.noReturn;
           pad.sinkVel = 0;
-          pad.underTimer = o.resurfaceDelay;
-          sunk.push(i);
+          pad.ripT = o.ripGrace;
         }
         continue;
       }

@@ -1112,6 +1112,7 @@ function animate(now) {
         frogState.vel.set(0, 0, 0);
         frogState.isAirborne = false;
         frogState.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
+        combat?.landOn(combatFrogs[0], combatFrogs); // shared pad: hit everyone already here
         }
       }
     } else if (!frogState.isPulling) {
@@ -1162,6 +1163,7 @@ function animate(now) {
     }
     rivals?.afterStep(dt, rawDt, sunkPads);
     frogState.shownSize = shownSize;
+    combat?.separate(combatFrogs);
     combat?.update(dt, combatFrogs, camera.quaternion);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of sunkPads) {
@@ -1386,7 +1388,7 @@ function updatePadCapture(dt) {
     let best = -1, bestD = Infinity;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
-      if (p.underTimer > 0 || i === fs.launchPad) continue; // a fling always leaves its pad
+      if (p.underTimer > 0 || p.ripT > 0 || i === fs.launchPad) continue; // a fling always leaves its pad
       const h = fs.pos.y - lilyPads.surfaceY(i);
       if (h < 0 || h > CAPTURE.maxHeight) continue;
       const d = Math.hypot(p.x - fs.pos.x, p.z - fs.pos.z);
@@ -1529,6 +1531,11 @@ const combatFrogs = [];
 function initCombat() {
   combat = new Combat(scene, {
     padAt: (x, z) => lilyPads.padAt(x, z, LAND_MARGIN),
+    clampToPad: (st) => {
+      const p = lilyPads.pads[st.padIndex]; if (!p) return;
+      const ox = st.pos.x - p.x, oz = st.pos.z - p.z, od = Math.hypot(ox, oz), m = p.r * 0.8;
+      if (od > m) { st.pos.x = p.x + ox / od * m; st.pos.z = p.z + oz / od * m; }
+    },
     releaseBugs: (pos, n) => { bugs?.release(pos, n); rivals.noteCough(pos.x, pos.z); },
     onPuff: (f, ok) => {
       if (!ok) return;
@@ -1552,7 +1559,7 @@ function initCombat() {
   combatFrogs.push({ name: 'You', isPlayer: true, state: frogState, get fc() { return frogController; }, kinds: eatenKinds, massMul: 1 });
   for (const b of rivals.bots) combatFrogs.push(b.view = { name: b.name, isPlayer: false, state: b, fc: b.fc, kinds: b.eatenKinds, massMul: b.def.bugMassMul });
   rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
-  rivals.onNearRival = (bot, f) => combat.tryStomp(bot.view, f.self ? f.self.view : combatFrogs[0]);
+  rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
 }
 

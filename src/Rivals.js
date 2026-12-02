@@ -6,7 +6,7 @@ import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 // RIVALS — three AI frogs sharing one brain, tuned by personality weights
 // (docs/DESIGN.md, "Meta wrapper" B). They fling with the player's launch physics
 // (main.js passes it in), eat with the tongue auto-snap, sink pads by weight, and
-// drown/respawn like the player. Stomps go through `onNearRival` (wired to Combat in main.js).
+// drown/respawn like the player. Shared-pad landings go through `onLandShared` (wired to Combat in main.js).
 
 export const RIVAL_DEFS = [
   {
@@ -30,6 +30,7 @@ const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
 const RESPAWN_GRACE = 4; // shorter than the player's: bots are fair game sooner
 const WINDUP = 0.32;     // s of visible pull-back before a bot flings
+const _sit = { n: 0, bugs: 0, leader: false, risk: 0 };
 const DROWN_SHARE = 0.25; // drowning burps up ceil(25%) of a frog's bugs (same as a stomp)
 const COUGH_MEMORY = 8;  // s a cough site stays interesting to Sly
 
@@ -72,7 +73,7 @@ export class Rivals {
     this.ctx = ctx;
     this.bots = [];
     this.coughSites = []; // { x, z, t } recent drown spots (Sly bait)
-    this.onNearRival = null; // hook for stomp combat: (bot, otherFrog) => stomped?
+    this.onLandShared = null; // hook for shared-pad landings: (bot) => occupants hit
     this.onPuff = null;      // hook for puffing up: (bot, onSinkingPad) => puffed?
     for (let i = 0; i < RIVAL_DEFS.length; i++) this.bots.push(this._makeBot(frogScene, RIVAL_DEFS[i], i));
   }
@@ -206,17 +207,15 @@ export class Rivals {
     let best = -1, bestS = -Infinity;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
-      if (i === b.padIndex || p.underTimer > 0 || p.swallowed) continue;
+      if (i === b.padIndex || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
       let s = -w.dist * d / maxR + Math.random() * 0.6;
-      if (this._occupied(i, b, player)) {
-        // Taken pad: only a stomp target (a sitting, un-stunned frog), and only for stompers.
-        const v = w.stomp > 0 ? this._sitterOn(i, b, frogs) : null;
-        if (!v) continue;
-        s += w.stomp * (0.6 + Math.min(v.count, 20) * 0.08) + (v === leader ? w.leader * 0.5 : 0);
-        if (s > bestS) { bestS = s; best = i; }
-        continue;
+      // Shared pads: landing on frogs stuns them all, unless one puffs (then I'm in the drink).
+      // Stompers (Brutus) love crowded pads; careful frogs weigh the puff risk.
+      if (this._sittersOn(i, b, frogs, _sit)) {
+        s += w.stomp * (0.6 + Math.min(_sit.bugs, 30) * 0.06) * _sit.n + (_sit.leader ? w.leader * 0.5 : 0);
+        s -= (0.5 + w.safety * 1.5) * _sit.risk * (1 + 0.3 * Math.min(b.count ?? b.fc.bugsEaten, 20) / 10);
       }
       // Bugs perched on or near the pad; loose (flying) ones count for Sly.
       if (bugs) for (const bug of bugs) {
@@ -264,14 +263,24 @@ export class Rivals {
     return true;
   }
 
-  /** Scoreboard entry of the grounded, un-stunned frog sitting on pad i (not `self`), or null. */
-  _sitterOn(i, self, frogs) {
+  /**
+   * Fill `out` with the grounded, un-stunned frogs on pad i (not `self`): count, their
+   * bugs, whether the leader is there, and `risk` = expected chance one of them puffs.
+   */
+  _sittersOn(i, self, frogs, out) {
+    out.n = 0; out.bugs = 0; out.leader = false;
+    let spare = 1;
+    const leader = Rivals.leaderOf(frogs);
     for (const f of frogs) {
       const s = f.self ?? f.state;
       if (f.self === self || f.gone || !s || s.padIndex !== i || s.isAirborne || s.stunT > 0) continue;
-      return f;
+      out.n++; out.bugs += f.count;
+      if (f === leader && f.count > 0) out.leader = true;
+      const ready = !(s.puffCd > 0) && !s.puffSaved;
+      if (ready) spare *= 1 - (f.self ? f.self.def.puff : 0.5); // assume a human puffs half the time
     }
-    return null;
+    out.risk = 1 - spare;
+    return out.n > 0;
   }
 
   // ---------------------------------------------------------------- update
@@ -393,8 +402,6 @@ export class Rivals {
     let landPad = lilyPads.padAt(b.pos.x, b.pos.z, P.LAND_MARGIN);
     if (b.capturePad >= 0) landPad = b.capturePad;
     if (b.puffedOff) landPad = -1; // bounced off a puffed frog: into the water
-    // One frog per pad: a taken pad is no landing spot.
-    if (landPad >= 0 && landPad !== b.targetPad && this._occupied(landPad, b, player)) landPad = -1;
     const groundY = lilyPads.surfaceY(landPad);
     if (b.pos.y > groundY) return;
     b.pos.y = groundY;
@@ -415,12 +422,8 @@ export class Rivals {
     b.isAirborne = false;
     b.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
     b.thinkT = Math.max(b.thinkT, b.def.think[0]);
-    // Stomp hook: landed next to another frog (combat decides if it was a stomp).
-    if (this.onNearRival) {
-      for (const f of this._frogsCache || []) {
-        if (f.self !== b && !f.gone && Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z) < lp.r + 3 && this.onNearRival(b, f)) break;
-      }
-    }
+    // Shared pad: landing hits every frog already on it (combat resolves puffs/stuns).
+    this.onLandShared?.(b);
   }
 
   /** Airborne pad auto-grab, the player's CAPTURE spring (free pads only). */
@@ -433,11 +436,11 @@ export class Rivals {
       let best = -1, bestD = Infinity;
       for (let i = 0; i < pads.length; i++) {
         const p = pads[i];
-        if (p.underTimer > 0 || i === b.launchPad) continue;
+        if (p.underTimer > 0 || p.ripT > 0 || i === b.launchPad) continue;
         const h = b.pos.y - lilyPads.surfaceY(i);
         if (h < 0 || h > C.maxHeight) continue;
         const d = Math.hypot(p.x - b.pos.x, p.z - b.pos.z);
-        if (d <= p.r * C.captureScale && d < bestD && (i === b.targetPad || !this._occupied(i, b, player))) { best = i; bestD = d; }
+        if (d <= p.r * C.captureScale && d < bestD && (i === b.targetPad || !this._occupied(i, b, player) || b.def.w.stomp >= 1)) { best = i; bestD = d; }
       }
       if (best < 0) return;
       b.capturePad = best;
