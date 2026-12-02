@@ -18,6 +18,7 @@ import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
 import { Rivals } from './Rivals.js';
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
+import { Barks } from './Barks.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
@@ -569,6 +570,7 @@ loader.load(
     initCombat();
     initScoreBoard();
     initEdgeArrows();
+    initBarks();
     window.__rivals = rivals;
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
@@ -1346,6 +1348,7 @@ function animate(now) {
   updateRoundAndPowerHud(rawDt);
   updateScoreBoard(rawDt);
   updateEdgeArrows();
+  if (rivalSpeakers.length) barks.update(rivalSpeakers, roundFrozen);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
   controls.update();
@@ -1548,12 +1551,15 @@ function initCombat() {
     onRepel: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
+      if (!b.isPlayer) barkFor(b.state, 'puff');
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
+      const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
+      if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       window.__lastStomp = { stomper: a.name, victim: b.name, coughed: n, at: performance.now() };
     },
   });
@@ -1803,7 +1809,7 @@ const MATCH_ROUNDS = 3;
 const BUZZER_FREEZE = 1.6; // s of frozen play under the buzzer before the results panel
 // Debug: ?roundSpeed=20 (or window.__round.speed = 20) runs the timer faster. Off by default.
 let roundDebugSpeed = parseFloat(new URLSearchParams(location.search).get('roundSpeed')) || 1;
-let roundNumber = 1, exhibition = false, matchDone = false, matchChamps = [];
+let roundNumber = 1, exhibition = false, matchDone = false, matchChamps = [], matchShown = false;
 const roundLabelEl = document.getElementById('roundLabel');
 const buzzerEl = document.getElementById('buzzer');
 const roTable = document.getElementById('roTable');
@@ -1844,6 +1850,7 @@ function endRound() {
   if (!exhibition) for (const f of winners) f.roundWins++;
   setPips();
   for (const fn of roundEndListeners) fn({ round: roundNumber, winners, standings, exhibition });
+  barks.clear();
 
   // Is the match settled? Nobody else can catch the leader in the rounds left.
   const left = MATCH_ROUNDS - roundNumber;
@@ -1873,7 +1880,7 @@ function endRound() {
   let html = '<tr><td></td><td class="n">🪰</td><td class="n">Rounds</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += `<tr${win}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${'★'.repeat(f.roundWins) || '–'}</td></tr>`;
+    html += `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${'★'.repeat(f.roundWins) || '–'}</td></tr>`;
   }
   roTable.innerHTML = html;
   btnNextRound.hidden = matchDone;
@@ -1883,6 +1890,11 @@ function endRound() {
   btnPlayAgain.hidden = !matchDone;
 
   playBuzzer();
+  // A winning rival gloats once the buzzer settles (match win beats round win).
+  const gloater = (matchDone && !matchShown ? matchChamps : winners).find(f => f.self);
+  const gloat = matchDone && !matchShown && matchChamps.includes(gloater) ? 'match' : 'round';
+  if (matchDone) matchShown = true;
+  if (gloater) setTimeout(() => barkFor(gloater.self, gloat, true), BUZZER_FREEZE * 1000 + 250);
   buzzerEl.hidden = false;
   setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
 }
@@ -1891,6 +1903,7 @@ function endRound() {
 function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
   roundOverEl.hidden = true; buzzerEl.hidden = true;
+  barks.clear();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
@@ -1903,7 +1916,7 @@ function startRound() {
   updateScoreBoard(1);
 }
 function newMatch() {
-  roundNumber = 1; exhibition = false; matchDone = false; matchChamps = [];
+  roundNumber = 1; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
   for (const f of scoreFrogs) f.roundWins = 0;
   setPips();
   startRound();
@@ -1976,3 +1989,26 @@ function updateEdgeArrows() {
 }
 window.__addEdgeTarget = addEdgeTarget; // e.g. sparkle bug: { pos, color: '#7dff6a', label: '✨', active }
 
+
+// --- Rival barks (voiced one-liners + speech bubble) ---
+const barks = new Barks(camera);
+const rivalSpeakers = [];
+function initBarks() {
+  for (const b of rivals.bots) {
+    b.speaker = { name: b.def.name, pos: b.pos, tint: b.def.tint, visible: () => b.root.visible && !b.eaten && !b.inWater };
+    rivalSpeakers.push(b.speaker);
+  }
+  rivals.onBark = (bot, event) => { if (!roundFrozen) barkFor(bot, event); };
+}
+function barkFor(bot, event, force = false) { return bot?.speaker ? barks.say(bot.speaker, event, force) : false; }
+window.__barks = barks;
+
+// --- Title screen: holds the round until Play ---
+const titleEl = document.getElementById('title');
+if (new URLSearchParams(location.search).has('skipTitle')) titleEl.hidden = true;
+else { roundOver = true; roundFrozen = true; }
+document.getElementById('btnPlay').addEventListener('click', () => {
+  unlockAudio();
+  titleEl.hidden = true;
+  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+});

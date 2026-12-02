@@ -44,6 +44,42 @@
     @keyframes puBlink { 50% { opacity: 0.45; } }
     body.slowmo #scene { filter: saturate(0.6) hue-rotate(15deg) brightness(0.95); transition: filter 0.3s; }
     #scene { transition: filter 0.3s; }
+    .bark-layer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+    .bark-bubble { position: absolute; left: 0; top: 0; max-width: 240px; padding: 7px 12px 8px; border-radius: 14px;
+      background: #fffdf3; color: #1c2416; font: 700 15px/1.25 system-ui, sans-serif; text-align: center;
+      border: 3px solid var(--tint); box-shadow: 0 6px 18px rgba(0,0,0,0.35); animation: barkPop 0.22s cubic-bezier(.3,1.6,.5,1); }
+    .bark-bubble::after { content: ''; position: absolute; left: 50%; bottom: -10px; margin-left: -8px;
+      border: 8px solid transparent; border-top-color: var(--tint); border-bottom: 0; }
+    .bark-bubble.pinned::after { display: none; }
+    .bark-bubble b { display: block; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--tint); }
+    @keyframes barkPop { from { scale: 0.4; opacity: 0; } }
+    .title { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; overflow: auto; padding: 16px;
+      background: radial-gradient(ellipse at 50% 30%, rgba(30,60,30,0.55), rgba(6,10,8,0.85)); backdrop-filter: blur(4px); }
+    .title[hidden] { display: none; }
+    .title-card { max-width: 760px; width: 100%; text-align: center; color: #eef6e4; }
+    .title-card h1 { font: 900 clamp(40px, 8vw, 76px)/0.95 system-ui, sans-serif; margin: 0 0 6px; color: #b7f24b;
+      text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); transform: rotate(-2deg); }
+    .title-card .tag { font-size: 18px; opacity: 0.8; margin: 0 0 22px; }
+    .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 22px; }
+    .how div { background: rgba(255,255,255,0.07); border-radius: 12px; padding: 10px; font-size: 14px; line-height: 1.35; }
+    .how b { display: block; font-size: 22px; margin-bottom: 4px; }
+    .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 26px; }
+    .rival { border-radius: 14px; padding: 12px 14px; text-align: left; background: rgba(20,22,26,0.85);
+      border-left: 6px solid var(--tint); animation: rivalIn 0.4s ease-out backwards; }
+    .rival:nth-child(2) { animation-delay: 0.08s; } .rival:nth-child(3) { animation-delay: 0.16s; }
+    .rival h3 { margin: 0; font-size: 20px; color: var(--tint); } .rival h3 small { color: #eef6e4; opacity: 0.7; font-size: 13px; }
+    .rival p { margin: 6px 0 0; font-size: 13px; opacity: 0.85; } .rival q { display: block; margin-top: 6px; font-style: italic; font-size: 13px; opacity: 0.7; }
+    @keyframes rivalIn { from { opacity: 0; transform: translateY(14px); } }
+    .btn-play { font: 900 26px/1 system-ui, sans-serif; padding: 16px 54px; border-radius: 40px; border: 0; cursor: pointer;
+      background: #b7f24b; color: #17300a; box-shadow: 0 6px 0 #5b8a1e, 0 14px 30px rgba(0,0,0,0.4); }
+    .btn-play:hover { filter: brightness(1.08); } .btn-play:active { transform: translateY(4px); box-shadow: 0 2px 0 #5b8a1e; }
+    .round-over-card { animation: cardIn 0.35s cubic-bezier(.3,1.4,.5,1); min-width: min(360px, 90vw); }
+    @keyframes cardIn { from { opacity: 0; transform: scale(0.85) translateY(20px); } }
+    .ro-table tr { animation: rivalIn 0.3s ease-out backwards; }
+    .ro-table tr:nth-child(2) { animation-delay: .1s } .ro-table tr:nth-child(3) { animation-delay: .18s }
+    .ro-table tr:nth-child(4) { animation-delay: .26s } .ro-table tr:nth-child(5) { animation-delay: .34s }
+    .ro-table tr[data-you] td:first-child { font-weight: 800; }
+    .ro-table tr.win td:first-child::after { content: ' 👑'; }
     .round-over {
       position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
       background: rgba(10, 12, 14, 0.55); backdrop-filter: blur(3px);
@@ -177,6 +213,26 @@
     <div class="power-ups" id="powerUps"></div>
   </div>
   <div class="edge-arrows" id="edgeArrows"></div>
+  <div class="bark-layer" id="barkLayer"></div>
+  <div class="title" id="title">
+    <div class="title-card">
+      <h1>Fling Frog Frenzy</h1>
+      <p class="tag">Four frogs. One pond. Every bug counts.</p>
+      <div class="how">
+        <div><b>🎯 Fling</b>Drag back and release to slingshot between lily pads.</div>
+        <div><b>👅 Eat</b>Land near bugs and your tongue zaps them. Most bugs wins the round.</div>
+        <div><b>💥 Stomp</b>Land on a rival to stun them and knock bugs loose.</div>
+        <div><b>🐡 Puff</b>Shift or right-click to puff up: bounce stompers, float off sinking pads.</div>
+      </div>
+      <div class="rivals">
+        <div class="rival" style="--tint:#c9503c"><h3>Brutus <small>the Bully</small></h3><p>Big, heavy, and stomps first.</p><q>This pond's MINE, tadpole!</q></div>
+        <div class="rival" style="--tint:#8c6bd6"><h3>Sly <small>the Scavenger</small></h3><p>Lurks near fights to grab the spilled bugs.</p><q>Finders keepers.</q></div>
+        <div class="rival" style="--tint:#d9b13a"><h3>Gulp <small>the Hoarder</small></h3><p>Eats everything. Sinks pads. Never shares.</p><q>Mine, all mine!</q></div>
+      </div>
+      <button class="btn-play" id="btnPlay">Play</button>
+      <p class="tag" style="margin-top:16px;font-size:13px">3-minute rounds · best of 3 · watch out for the hawk and the bass</p>
+    </div>
+  </div>
   <div class="buzzer" id="buzzer" hidden>BZZZT!</div>
   <div class="round-over" id="roundOver" hidden>
     <div class="round-over-card">

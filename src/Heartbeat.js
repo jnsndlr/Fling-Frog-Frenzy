@@ -30,7 +30,9 @@ async function loadSample(c, file) {
   }
 }
 
-const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3'];
+const BARKS = ['brutus', 'sly', 'gulp'].flatMap(r =>
+  ['taunt', 'stomp', 'stunned', 'drown', 'puff', 'haul', 'round', 'match'].map(e => `barks/${r}-${e}.mp3`));
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3', ...BARKS];
 
 /** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
 export async function preloadAudio() {
@@ -58,6 +60,15 @@ function playSample(file, offset = 0, playbackRate = 1, volume = 1) {
     source.connect(gain).connect(ctx.destination);
   }
   source.start(0, offset);
+}
+
+/** Rival voice line; returns its duration in seconds (0 if not loaded or audio is unavailable). */
+export function playBark(file, volume = 0.9) {
+  if (!ctx || ctx.state !== 'running') return 0;
+  const buffer = samples.get(file);
+  if (!buffer) return 0;
+  playSample(file, 0, 1, volume);
+  return buffer.duration;
 }
 
 export function landingSplat() { playSample('frogsplat.mp3', 0, 1, 0.35); }

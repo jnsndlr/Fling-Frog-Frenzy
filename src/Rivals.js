@@ -366,6 +366,7 @@ export class Rivals {
       bugs.eat(bug, b.pos);
       b.eatenKinds.push(bug.kind);
       b.gulpPulse = 1;
+      if ((bug.def.sparkle || b.fc.bugsEaten % 5 === 0)) this.onBark?.(b, 'haul');
     }, () => { bug.targeted = false; });
   }
 
@@ -455,6 +456,7 @@ export class Rivals {
 
   _enterWater(b, strength, fx = true) {
     if (b.inWater) return;
+    this.onBark?.(b, 'drown');
     if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
     b.inWater = true;
     b.isAirborne = false;
