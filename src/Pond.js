@@ -472,15 +472,15 @@ export class Pond {
   }
 
   _buildBank() {
-    const mud = new THREE.Color('#4a3b2a');
-    const grass = new THREE.Color('#4f7a34');
+    const mud = new THREE.Color('#3d3923');
+    const grass = new THREE.Color('#2e4d22');
     const geo = this._polarGrid(20, 256, (u, t) => {
       const R = this.radiusAt(t) + u * this.bankWidth;
       // Lip rises just above water at the shore, rolls up, then levels off.
       const y = this.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(t * 9 + u * 3) * u;
       return new THREE.Vector3(Math.cos(t) * R, y, Math.sin(t) * R);
     }, (u, t, p, c) => {
-      c.copy(mud).lerp(grass, smoothstep(0.08, 0.45, u));
+      c.copy(mud).lerp(grass, smoothstep(0.03, 0.22, u));
     });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
     this.bankMat = mat;

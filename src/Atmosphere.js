@@ -74,40 +74,50 @@ function reedAtlas() {
 function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
   const UV = stripUVs();
   const pos = [], uv = [], uv2 = [], idx = [];
-  const blade = (x, z, h, w, lean, yaw, strip) => {
+  // A leaf: wide at the root, arching out along `yaw` (lean = tip reach / height)
+  // and drooping as it goes, tapering to a point. `profile` shapes the width.
+  const blade = (x, y0, z, h, w, lean, yaw, strip, nSeg, profile) => {
     const A = UV[strip], B = UV[SCORCHED[strip] ?? strip];
     const base = pos.length / 3;
     const cx = Math.cos(yaw), sz = Math.sin(yaw);
-    for (let i = 0; i <= segs; i++) {
-      const v = i / segs, y = v * h, off = lean * v * v;
-      const ww = w * (strip === 'head' ? 1 : 1 - v * 0.8);   // taper to a point
+    for (let i = 0; i <= nSeg; i++) {
+      const v = i / nSeg;
+      const out = lean * h * v * v;                       // arcs outward...
+      const y = y0 + h * v * (1 - 0.45 * Math.min(lean, 1.2) * v); // ...and droops
+      const ww = w * profile(v);
       for (const s of [-1, 1]) {
-        pos.push(x + cx * off - sz * ww * s, y, z + sz * off + cx * ww * s);
+        pos.push(x + cx * out - sz * ww * s, y, z + sz * out + cx * ww * s);
         const u = s < 0 ? 0 : 1, row = A.v1 + (A.v0 - A.v1) * v;
         uv.push(A.u0 + (A.u1 - A.u0) * u, row);
         uv2.push(B.u0 + (B.u1 - B.u0) * u, row);
       }
     }
-    for (let i = 0; i < segs; i++) {
+    for (let i = 0; i < nSeg; i++) {
       const a = base + i * 2;
       idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
   };
+  const leaf = v => (1 - v) ** 0.7 * (0.75 + 0.25 * Math.sin(Math.PI * Math.min(1, v * 1.6)));
+  const stem = v => 1 - v * 0.5;
+  const spindle = v => Math.max(0.12, Math.sin(Math.PI * v) ** 0.45); // rounded cattail head
+  // Tuft: leaves fan out from one small root, splaying outward all round.
   for (let i = 0; i < n; i++) {
-    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.7;
+    const a = (i / n) * Math.PI * 2 + rand() * 0.9;
+    const r = rand() * 0.12;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const h = 1.6 + rand() * 2.0, lean = (rand() - 0.25) * 0.9, yaw = rand() * Math.PI * 2;
-    if (i < heads) {
-      // Cattail: thin stem strip, then a fat head strip high on it.
-      blade(x, z, h * 1.2, 0.035 * widthK, lean * 0.3, yaw, 'stem');
-      const hy = h * 0.82;
-      const k = (hy / (h * 1.2)) ** 2 * lean * 0.3;
-      const b0 = pos.length / 3;
-      blade(x + Math.cos(yaw) * k, z + Math.sin(yaw) * k, h * 0.2, 0.09 * widthK, 0, yaw + 1.2, 'head');
-      for (let j = b0 * 3 + 1; j < pos.length; j += 3) pos[j] += hy;
-    } else {
-      blade(x, z, h, (0.07 + rand() * 0.05) * widthK, lean, yaw, LEAVES[Math.floor(rand() * LEAVES.length)]);
-    }
+    const h = 1.5 + rand() * 1.7;
+    const lean = 0.1 + rand() * rand() * 0.9;              // most upright-ish, a few flop over
+    blade(x, 0, z, h, (0.11 + rand() * 0.07) * widthK, lean, a, LEAVES[Math.floor(rand() * LEAVES.length)], segs, leaf);
+  }
+  for (let i = 0; i < heads; i++) {
+    // Cattail: tall thin stem, then a round brown spindle as two crossed cards.
+    const a = rand() * Math.PI * 2, r = 0.1 + rand() * 0.25;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const h = 2.6 + rand() * 1.4, lean = 0.04 + rand() * 0.06;
+    blade(x, 0, z, h, 0.03 * widthK, lean, a, 'stem', Math.max(1, segs - 1), stem);
+    const hy = h * 0.68, hl = h * 0.22, off = lean * h * 0.68 ** 2;
+    const hx = x + Math.cos(a) * off, hz = z + Math.sin(a) * off;
+    for (const rot of [0, Math.PI / 2]) blade(hx, hy, hz, hl, 0.075 * widthK, 0, a + rot, 'head', 3, spindle);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -151,7 +161,7 @@ varying float vReedH;`)
     float gust = sin(uTime * 0.7 + ip.x * 0.05 + ip.z * 0.03) * 0.5 + 0.5;
     float ph = uTime * 1.6 + ip.x * 0.4 + ip.z * 0.3;
     float bend = h * h * 0.03 * uReedSway * (0.5 + gust);
-    transformed.x += bend * (sin(ph) * 0.6 + 0.5);
+    transformed.x += bend * (sin(ph) * 0.6 + 0.15);
     transformed.z += bend * 0.4 * sin(ph * 0.8 + 1.3);
   }`);
     sh.fragmentShader = sh.fragmentShader
@@ -176,14 +186,14 @@ varying float vReedH;`)
 export class Reeds {
   constructor(pond, {
     sectors = 16, seed = 5,
-    nearIn = -3, nearOut = 7, nearSpacing = 1.4,
-    farOut = pond.bankWidth, farSpacing = 2.3,
+    nearIn = -3, nearOut = 7, nearSpacing = 1.7,
+    farOut = pond.bankWidth, farSpacing = 2.6,
   } = {}) {
     const rand = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'Reeds';
-    const nearGeo = clumpGeometry(rand, { n: 9, segs: 2, heads: 2, widthK: 1.1 });
-    const farGeo = clumpGeometry(rand, { n: 6, segs: 1, heads: 1, widthK: 1.4 });
+    const nearGeo = clumpGeometry(rand, { n: 10, segs: 3, heads: 2 });
+    const farGeo = clumpGeometry(rand, { n: 6, segs: 2, heads: 1, widthK: 1.2 });
     const nearMat = reedMaterial(pond, 'reeds-near');
     const farMat = reedMaterial(pond, 'reeds-far');
     this.triangles = 0;
@@ -228,8 +238,8 @@ export class Reeds {
         this.triangles += (geo.index.count / 3) * im.count;
       }
     };
-    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1);
-    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.15);
+    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1.35);
+    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.6);
   }
 }
 
