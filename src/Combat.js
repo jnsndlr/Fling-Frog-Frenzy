@@ -54,7 +54,7 @@ const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
 export class Combat {
   /**
    * frogs(): array of { state, fc, kinds, isPlayer } views (reused, no allocation required).
-   * hooks: { releaseBugs(pos, n), onStomp(stomper, victim, n) }
+   * hooks: { releaseBugs(pos, n), padAt(x, z) → pad index, onStomp(stomper, victim, n), ... }
    */
   constructor(scene, hooks) {
     this.hooks = hooks;
@@ -88,8 +88,10 @@ export class Combat {
   tryStomp(a, b) {
     const A = a.state, B = b.state;
     if (B.isAirborne || B.inWater || B.eaten || B.carried || B.stunT > 0 || B.padIndex < 0) return false;
+    // Landing anywhere on the victim's pad counts (one frog per pad), or right on top of it.
     const r = HIT_R * Math.max(a.fc.size, b.fc.size);
-    if (Math.hypot(A.pos.x - B.pos.x, A.pos.z - B.pos.z) > r) return false;
+    const onTop = Math.hypot(A.pos.x - B.pos.x, A.pos.z - B.pos.z) <= r;
+    if (!onTop && this.hooks.padAt?.(A.pos.x, A.pos.z) !== B.padIndex) return false;
     const dy = A.pos.y - B.pos.y;
     if (dy < -0.2 || dy > HIT_H * b.fc.size * (1 + 0.5 * puffAmount(B.puffT))) return false;
     if (B.puffT > 0 && !B.puffDud) this._repel(a, b);

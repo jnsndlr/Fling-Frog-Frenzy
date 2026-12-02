@@ -12,17 +12,17 @@ export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet', hatColor: '#3a3a44',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
-    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0, puff: 0.25,
+    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0, puff: 0.12,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap', hatColor: '#2b6b4a',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
-    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0, puff: 0.45,
+    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0, puff: 0.2,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown', hatColor: '#f2d04a',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
-    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35, puff: 0.7,
+    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35, puff: 0.35,
   },
 ];
 

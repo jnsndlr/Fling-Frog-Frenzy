@@ -1497,6 +1497,7 @@ let combat = null;
 const combatFrogs = [];
 function initCombat() {
   combat = new Combat(scene, {
+    padAt: (x, z) => lilyPads.padAt(x, z, LAND_MARGIN),
     releaseBugs: (pos, n) => { bugs?.release(pos, n); rivals.noteCough(pos.x, pos.z); },
     cancelPull: () => { isDragging = false; controls.enabled = true; frogState.isPulling = false; frogController?.setPullStrength?.(0); anchorRing.visible = false; demoPull.active = false; },
     onPuff: (f, ok) => {
