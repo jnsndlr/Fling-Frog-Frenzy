@@ -499,6 +499,7 @@ loader.loadAsync('./bass.glb').then(gltf => {
     const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
     if (pad >= 0) lilyPads.hide(pad);
     if (!onIt && !inMouth) return; // escaped at the last second
+    coughUpBugs(1); // eaten: every bug bursts out
     frogState.eaten = true;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
@@ -532,7 +533,8 @@ loader.loadAsync('./hawk.glb').then(gltf => {
       bot.eaten = bot.carried = true; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
       return;
     }
-    // Snatched: the frog rides in the talons until the hawk is off-screen.
+    // Snatched: every bug bursts out; the frog rides in the talons until the hawk is off-screen.
+    coughUpBugs(1);
     frogState.eaten = true;
     frogState.carried = true;
     frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
@@ -1390,16 +1392,19 @@ const RESPAWN_GRACE = 10; // seconds after respawn before the bass/hawk may targ
 const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
 const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
 
-/** Drowning: the frog burps up ceil(25%) of its bugs in a bubble; they pop free as catchable bugs. */
-function coughUpBugs() {
+/**
+ * The frog burps up ceil(share) of its bugs in a bubble; they pop free as catchable bugs.
+ * Drowning uses 25%; being eaten by the bass or hawk drops everything (share 1).
+ */
+function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
   if (!frogController || !coughBubble) return;
-  const n = Math.ceil(frogController.bugsEaten * 0.25);
+  const n = Math.min(frogController.bugsEaten, Math.ceil(frogController.bugsEaten * share));
   if (n <= 0) return;
   coughBubble.cough(frogState.pos, eatenKinds.splice(Math.max(0, eatenKinds.length - n)), n);
   rivals?.noteCough(frogState.pos.x, frogState.pos.z);
   frogController.bugsEaten -= n;
-  frogController.setMass(frogController.mass - n * frogController.bugMass);
+  frogController.setMass(frogController.bugsEaten > 0 ? frogController.mass - n * frogController.bugMass : frogController.baseMass);
   updateBugCounter();
 }
 
