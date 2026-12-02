@@ -60,10 +60,7 @@
     .title-card h1 { font: 900 clamp(40px, 8vw, 76px)/0.95 system-ui, sans-serif; margin: 0 0 6px; color: #b7f24b;
       text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); transform: rotate(-2deg); }
     .title-card .tag { font-size: 18px; opacity: 0.8; margin: 0 0 22px; }
-    .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 22px; }
-    .how div { background: rgba(255,255,255,0.07); border-radius: 12px; padding: 10px; font-size: 14px; line-height: 1.35; }
-    .how b { display: block; font-size: 22px; margin-bottom: 4px; }
-    .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0 0 26px; }
+    .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .rival { border-radius: 14px; padding: 12px 14px; text-align: left; background: rgba(20,22,26,0.85);
       border-left: 6px solid var(--tint); animation: rivalIn 0.4s ease-out backwards; }
     .rival:nth-child(2) { animation-delay: 0.08s; } .rival:nth-child(3) { animation-delay: 0.16s; }
@@ -80,6 +77,47 @@
     .ro-table tr:nth-child(4) { animation-delay: .26s } .ro-table tr:nth-child(5) { animation-delay: .34s }
     .ro-table tr[data-you] td:first-child { font-weight: 800; }
     .ro-table tr.win td:first-child::after { content: ' 👑'; }
+    .title-buttons { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 30px; }
+    .btn-settings { font: 800 17px/1 system-ui, sans-serif; padding: 11px 34px; border-radius: 30px; cursor: pointer;
+      background: rgba(255,255,255,0.08); color: #eef6e4; border: 2px solid rgba(238,246,228,0.35); }
+    .btn-settings:hover { background: rgba(255,255,255,0.16); }
+    .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
+    .settings[hidden] { display: none; }
+    .settings-card { position: relative; width: min(900px, 100%); max-height: calc(100vh - 32px); overflow: auto; color: #eef6e4;
+      background: #16201a; border: 1px solid rgba(183,242,75,0.25); border-radius: 18px; padding: 20px 24px 24px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.6); animation: cardIn 0.3s cubic-bezier(.3,1.4,.5,1); }
+    .settings-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0;
+      background: rgba(255,255,255,0.08); color: #eef6e4; font-size: 16px; cursor: pointer; }
+    .settings-tabs { display: flex; gap: 6px; margin-bottom: 18px; }
+    .stab { font: 800 15px/1 system-ui, sans-serif; padding: 10px 18px; border-radius: 10px; border: 0; cursor: pointer;
+      background: transparent; color: rgba(238,246,228,0.6); }
+    .stab.active { background: #b7f24b; color: #17300a; }
+    .spanel { display: none; } .spanel.active { display: block; }
+    .goal { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .goal div { background: rgba(255,255,255,0.06); border-radius: 12px; padding: 12px; font-size: 14px; line-height: 1.4; }
+    .goal b { display: block; font-size: 16px; margin-bottom: 4px; }
+    .sh { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.6; }
+    .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .shot { margin: 0; }
+    .shot .frame { position: relative; border-radius: 12px; overflow: hidden; border: 3px solid #f4efd9;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.45); transform: rotate(-0.6deg); aspect-ratio: 16 / 10; background: #24524f; }
+    .shot:nth-child(even) .frame { transform: rotate(0.6deg); }
+    .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .anno { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #ffd23a; stroke-width: 5;
+      stroke-dasharray: 12 8; stroke-linecap: round; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.6)); }
+    .anno polygon { fill: #ffd23a; stroke: none; }
+    .callout { position: absolute; display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 9px;
+      background: rgba(255,253,243,0.95); color: #1c2416; font: 800 12px/1.2 system-ui, sans-serif; box-shadow: 0 3px 10px rgba(0,0,0,0.4); max-width: 46%; }
+    .callout em { font-style: normal; font-weight: 600; opacity: 0.6; }
+    .shot figcaption { margin-top: 10px; font-size: 13.5px; line-height: 1.4; opacity: 0.9; }
+    .shot figcaption b { color: #b7f24b; margin-right: 4px; }
+    kbd { display: inline-block; min-width: 18px; padding: 3px 7px; border-radius: 6px; text-align: center;
+      font: 800 11px/1.2 system-ui, sans-serif; background: linear-gradient(#fff, #ddd6bd); color: #1c2416;
+      border: 1px solid #a69f86; box-shadow: 0 2px 0 #8a836a; }
+    .mouse { width: 18px; height: 26px; flex: none; }
+    .mouse rect, .mouse line { fill: #fff; stroke: #1c2416; stroke-width: 2; }
+    .mouse .btn { fill: #ffd23a; stroke: #1c2416; stroke-width: 2; }
+    .keys-extra { margin: 18px 0 0; font-size: 13px; opacity: 0.75; text-align: center; }
     .round-over {
       position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
       background: rgba(10, 12, 14, 0.55); backdrop-filter: blur(3px);
@@ -218,19 +256,67 @@
     <div class="title-card">
       <h1>Fling Frog Frenzy</h1>
       <p class="tag">Four frogs. One pond. Every bug counts.</p>
-      <div class="how">
-        <div><b>🎯 Fling</b>Drag back and release to slingshot between lily pads.</div>
-        <div><b>👅 Eat</b>Land near bugs and your tongue zaps them. Most bugs wins the round.</div>
-        <div><b>💥 Stomp</b>Land on a rival to stun them and knock bugs loose.</div>
-        <div><b>🐡 Puff</b>Shift or right-click to puff up: bounce stompers, float off sinking pads.</div>
+      <div class="title-buttons">
+        <button class="btn-play" id="btnPlay">Play</button>
+        <button class="btn-settings" id="btnSettings">Settings</button>
       </div>
-      <div class="rivals">
-        <div class="rival" style="--tint:#c9503c"><h3>Brutus <small>the Bully</small></h3><p>Big, heavy, and stomps first.</p><q>This pond's MINE, tadpole!</q></div>
-        <div class="rival" style="--tint:#8c6bd6"><h3>Sly <small>the Scavenger</small></h3><p>Lurks near fights to grab the spilled bugs.</p><q>Finders keepers.</q></div>
-        <div class="rival" style="--tint:#d9b13a"><h3>Gulp <small>the Hoarder</small></h3><p>Eats everything. Sinks pads. Never shares.</p><q>Mine, all mine!</q></div>
+    </div>
+  </div>
+  <div class="settings" id="settings" hidden>
+    <div class="settings-card">
+      <button class="settings-close" id="btnSettingsClose" title="Close (Esc)">✕</button>
+      <div class="settings-tabs">
+        <button class="stab active" data-stab="objectives">Objectives</button>
+        <button class="stab" data-stab="controls">Controls</button>
       </div>
-      <button class="btn-play" id="btnPlay">Play</button>
-      <p class="tag" style="margin-top:16px;font-size:13px">3-minute rounds · best of 3 · watch out for the hawk and the bass</p>
+      <section class="spanel active" data-spanel="objectives">
+        <div class="goal">
+          <div><b>🪰 Eat the most bugs</b>Each round lasts 3 minutes. Whoever has eaten the most bugs when the buzzer sounds wins the round.</div>
+          <div><b>🏆 Best of 3</b>Win two rounds to take the match.</div>
+          <div><b>🌊 Stay dry</b>Heavy frogs sink pads. If you fall in, you cough up a quarter of your bugs.</div>
+          <div><b>🦅 Watch the skies and the deep</b>The hawk and the bass grab frogs that stay still too long, and every bug comes out.</div>
+        </div>
+        <h3 class="sh">Your rivals</h3>
+        <div class="rivals">
+          <div class="rival" style="--tint:#c9503c"><h3>Brutus <small>the Bully</small></h3><p>Big, heavy, and stomps first.</p><q>This pond's MINE, tadpole!</q></div>
+          <div class="rival" style="--tint:#8c6bd6"><h3>Sly <small>the Scavenger</small></h3><p>Lurks near fights to grab the spilled bugs.</p><q>Finders keepers.</q></div>
+          <div class="rival" style="--tint:#d9b13a"><h3>Gulp <small>the Hoarder</small></h3><p>Eats everything. Sinks pads. Never shares.</p><q>Mine, all mine!</q></div>
+        </div>
+      </section>
+      <section class="spanel" data-spanel="controls">
+        <div class="shots">
+          <figure class="shot">
+            <div class="frame"><img src="./howto/fling.jpg" alt="Frog pulled back on its tongue, ready to fling" loading="lazy">
+              <svg class="anno" viewBox="0 0 640 400"><path d="M330 190 Q250 235 170 245" /><polygon points="170,245 188,232 190,252"/><circle cx="330" cy="190" r="30"/></svg>
+              <span class="callout" style="left:6%;top:70%"><svg class="mouse" viewBox="0 0 24 34"><rect x="2" y="2" width="20" height="30" rx="10"/><line x1="12" y1="2" x2="12" y2="13"/><path class="btn" d="M12 2 A10 10 0 0 0 2 12 L2 13 L12 13 Z"/></svg><span>Drag back from your frog</span></span>
+              <span class="callout" style="left:58%;top:12%"><span>Release to fling the opposite way</span></span>
+            </div>
+            <figcaption><b>Fling</b> Click your frog, pull back, and let go. A longer pull flings you farther.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="frame"><img src="./howto/tongue.jpg" alt="Frog's tongue snapping a bug" loading="lazy">
+              <svg class="anno" viewBox="0 0 640 400"><circle cx="318" cy="205" r="34"/></svg>
+              <span class="callout" style="left:62%;top:58%"><kbd>Space</kbd><span>Tongue</span></span>
+            </div>
+            <figcaption><b>Eat</b> Your tongue snaps up nearby bugs on its own. Press <kbd>Space</kbd> to lash at the closest one.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="frame"><img src="./howto/stomp.jpg" alt="A stomped rival spilling bugs" loading="lazy">
+              <svg class="anno" viewBox="0 0 640 400"><circle cx="300" cy="165" r="62"/></svg>
+              <span class="callout" style="left:64%;top:66%"><span>Land on a rival → stunned, bugs spill out</span></span>
+            </div>
+            <figcaption><b>Stomp</b> Fling onto a rival's pad to stun them for 3 s and knock a quarter of their bugs loose.</figcaption>
+          </figure>
+          <figure class="shot">
+            <div class="frame"><img src="./howto/puff.jpg" alt="Frog puffed up like a ball" loading="lazy">
+              <svg class="anno" viewBox="0 0 640 400"><circle cx="318" cy="185" r="72"/></svg>
+              <span class="callout" style="left:60%;top:66%"><kbd>Shift</kbd><em>or</em><svg class="mouse" viewBox="0 0 24 34"><rect x="2" y="2" width="20" height="30" rx="10"/><line x1="12" y1="2" x2="12" y2="13"/><path class="btn" d="M12 2 A10 10 0 0 1 22 12 L22 13 L12 13 Z"/></svg><span>Puff</span></span>
+            </div>
+            <figcaption><b>Puff</b> Swell up to bounce off stompers and float off a sinking pad. It needs a moment to recharge.</figcaption>
+          </figure>
+        </div>
+        <p class="keys-extra"><kbd>F</kbd> demo fling · drag the empty pond to orbit the camera · <kbd>`</kbd> tuning panel</p>
+      </section>
     </div>
   </div>
   <div class="buzzer" id="buzzer" hidden>BZZZT!</div>

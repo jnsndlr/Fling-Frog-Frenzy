@@ -51,7 +51,7 @@ const CAMERA_DEFAULTS = { distance: 30, pitchDeg: 37.5, yawDeg: 112.2 };
 }
 
 const controls = new OrbitControls(camera, renderer.domElement);
-window.__camera = camera; window.__controls = controls; window.__frogState = () => frogState; // debug handles
+window.__camera = camera; window.__controls = controls; window.__renderer = renderer; window.__scene = scene; window.__frogState = () => frogState; // debug handles
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enableZoom = false;
@@ -2007,6 +2007,16 @@ window.__barks = barks;
 const titleEl = document.getElementById('title');
 if (new URLSearchParams(location.search).has('skipTitle')) titleEl.hidden = true;
 else { roundOver = true; roundFrozen = true; }
+const settingsEl = document.getElementById('settings');
+const openSettings = (open) => { settingsEl.hidden = !open; };
+document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
+document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
+settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !settingsEl.hidden) openSettings(false); });
+document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', () => {
+  document.querySelectorAll('.stab').forEach((x) => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.spanel').forEach((p) => p.classList.toggle('active', p.dataset.spanel === t.dataset.stab));
+}));
 document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
   titleEl.hidden = true;
