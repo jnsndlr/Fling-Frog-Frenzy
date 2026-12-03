@@ -1507,6 +1507,7 @@ const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
  */
 function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
+  frogState.deathX = frogState.pos.x; frogState.deathZ = frogState.pos.z; // respawn near here
   if (!frogController || !coughBubble) return;
   const n = Math.min(frogController.bugsEaten, Math.ceil(frogController.bugsEaten * share));
   if (n <= 0) return;
@@ -1702,8 +1703,23 @@ function updateScoreBoard(realDt) {
   }
 }
 
+/** Nearest usable, unoccupied pad to (x, z) — where a dead frog drops back in. */
+function nearestRespawnPad(x, z) {
+  let best = null, bestD = Infinity;
+  for (let i = 0; i < lilyPads.pads.length; i++) {
+    const p = lilyPads.pads[i];
+    if (p.underTimer > 0 || p.ripT > 0 || p.swallowed || p.sinking || p.capacity < frogController?.baseMass * 1.5) continue;
+    if (rivals?.bots.some(b => b.padIndex === i || b.targetPad === i)) continue; // don't drop onto a rival
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+
 function respawnFrog() {
-  const spawn = lilyPads.pads[0];
+  // Back in near where you died, so you can go after the bugs you coughed up.
+  const spawn = (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
+  frogState.deathX = frogState.deathZ = null;
   frogState.inWater = false;
   frogState.eaten = false;
   frogState.carried = false;
@@ -2072,6 +2088,7 @@ function startRound() {
   if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
   bugCountEl.textContent = 0;
   frogState.padIndex = -1;
+  frogState.deathX = null; // round start: back on the spawn pad
   respawnFrog();
   rivals?.reset(frogState);
   updateScoreBoard(1);

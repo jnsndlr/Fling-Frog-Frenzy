@@ -98,7 +98,7 @@ export class Rivals {
       stunT: 0, puffT: 0, puffCd: 0, puffSaved: false, puffedOff: false, puffRollT: 0, isAirborne: false, inWater: false, waterT: 0, coughed: false, eaten: false, carried: false,
       padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
       idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
-      thinkT: 1 + index * 0.4, windupT: 0, launchVel: new THREE.Vector3(),
+      thinkT: 1 + index * 0.4, deathX: null, deathZ: null, windupT: 0, launchVel: new THREE.Vector3(),
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
@@ -137,11 +137,13 @@ export class Rivals {
     let best = -1, bestS = -Infinity;
     for (let i = 1; i < pads.length; i++) {
       const p = pads[i];
-      if (p.underTimer > 0 || p.swallowed || p.capacity < b.fc.baseMass * 1.5 || this._occupied(i, b, player)) continue;
-      const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
-      const s = Math.min(d, 25) + Math.random() * 10; // not on top of the player, a bit random
+      if (p.underTimer > 0 || p.ripT > 0 || p.swallowed || p.capacity < b.fc.baseMass * 1.5 || this._occupied(i, b, player)) continue;
+      // Died somewhere: drop back on the nearest free pad so it can chase its coughed-up bugs.
+      const s = b.deathX !== null ? -Math.hypot(p.x - b.deathX, p.z - b.deathZ)
+        : Math.min(Math.hypot(p.x - player.pos.x, p.z - player.pos.z), 25) + Math.random() * 10; // not on top of the player
       if (s > bestS) { bestS = s; best = i; }
     }
+    b.deathX = b.deathZ = null;
     const p = pads[Math.max(0, best)];
     b.inWater = b.eaten = b.carried = b.onShore = false;
     b.root.visible = true;
@@ -526,6 +528,7 @@ export class Rivals {
    */
   coughUp(b, share = HAZARD_SHARE) {
     b.coughed = true;
+    b.deathX = b.pos.x; b.deathZ = b.pos.z; // respawn near here
     const n = Math.min(b.fc.bugsEaten, Math.ceil(b.fc.bugsEaten * share));
     if (n <= 0) return;
     const kinds = b.eatenKinds.splice(Math.max(0, b.eatenKinds.length - n));
@@ -620,6 +623,7 @@ export class Rivals {
       b.eatenKinds.length = 0;
       b.fc.bugsEaten = 0;
       b.fc.setMass(b.fc.baseMass);
+      b.deathX = null; // round start: usual spread-out spawn
       this._respawn(b, player);
     }
   }
