@@ -1420,6 +1420,7 @@ function animate(now) {
   updateRoundAndPowerHud(rawDt);
   updateScoreBoard(rawDt);
   updateEdgeArrows();
+  updatePadBubbles();
   if (rivalSpeakers.length) barks.update(rivalSpeakers, roundFrozen);
   padRipples.update(dt, lilyPads.pads);
   bubbles.update(dt);
@@ -2143,6 +2144,101 @@ function updateEdgeArrows() {
     // Label sits just inside the arrow, toward the screen centre.
     t.lbl.style.transform = `translate(${(-Math.cos(ang) * 24).toFixed(1)}px,${(-Math.sin(ang) * 24 + 4).toFixed(1)}px)`;
     if (d !== t.shownD) { t.shownD = d; t.lbl.textContent = `${t.label} ${d}m`; }
+  }
+}
+
+// --- Off-screen pad bubbles: the nearest landable pads within fling range, on the same edge layer ---
+// Quieter than rival/hawk arrows: a small teal badge with a lily dot and a pale-green pointer.
+// Always shown (faint) so you can plan the next hop while airborne; full strength while aiming.
+const PAD_BUBBLES = 4, PAD_BUBBLE_MARGIN = 26;
+const padBubbles = [];          // pooled: { el, ptr, pad, fade, x, y, ang, prox, init }
+const _pbPick = new Array(PAD_BUBBLES).fill(null), _pbD = new Float64Array(PAD_BUBBLES);
+function initPadBubbles() {
+  for (let i = 0; i < PAD_BUBBLES; i++) {
+    const el = document.createElement('div');
+    el.className = 'edge-arrow pad-bubble';
+    el.innerHTML = '<div class="ptr"></div><div class="badge"></div>';
+    el.style.display = 'none';
+    edgeLayer.appendChild(el);
+    padBubbles.push({ el, ptr: el.firstChild, pad: null, fade: 0, x: 0, y: 0, ang: 0, prox: 0, init: false, vis: false });
+  }
+}
+// Rough full-pull hop length with current sliders, belly weight and the max fire bonus.
+function maxFlingRange() {
+  const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
+  const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
+  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * massFlingFactor() * 1.3;
+}
+const padUsable = (p) => !p.sinking && p.ripT <= 0 && p.underTimer <= 0 && !p.swallowed && p.shrink > 0.5;
+// Off-screen test with hysteresis (NDC, pad radius included) so a bubble never flickers at the edge.
+function padOffscreen(p, wasShown) {
+  _edgeV.set(p.x, pond.waterLevel, p.z).project(camera);
+  if (_edgeV.z > 1) return true;
+  const pad = 1 + (wasShown ? 0 : 0.06);
+  return Math.abs(_edgeV.x) > pad || Math.abs(_edgeV.y) > pad;
+}
+let _pbLast = performance.now();
+function updatePadBubbles() {
+  if (!padBubbles.length) initPadBubbles();
+  const now = performance.now(), dt = Math.min(0.1, (now - _pbLast) / 1000); _pbLast = now;
+  const fx = frogState.pos.x, fz = frogState.pos.z;
+  const range = maxFlingRange(), reach = range * 1.25;
+  const aiming = frogState.isPulling;
+  // Pick the nearest usable off-screen pads in reach (fixed arrays, insertion sort, no allocation).
+  let n = 0;
+  if (!roundFrozen && !frogState.inWater) {
+    const pads = lilyPads.pads, cur = frogState.isPulling ? frogState.launchPad : frogState.padIndex;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (i === cur || !padUsable(p)) continue;
+      const d = Math.hypot(p.x - fx, p.z - fz) - p.r;
+      if (d > reach || (n === PAD_BUBBLES && d >= _pbD[n - 1])) continue;
+      let wasShown = false;
+      for (const b of padBubbles) if (b.pad === p && b.fade > 0) { wasShown = true; break; }
+      if (!padOffscreen(p, wasShown)) continue;
+      let j = Math.min(n, PAD_BUBBLES - 1);
+      while (j > 0 && _pbD[j - 1] > d) { _pbD[j] = _pbD[j - 1]; _pbPick[j] = _pbPick[j - 1]; j--; }
+      _pbD[j] = d; _pbPick[j] = p; if (n < PAD_BUBBLES) n++;
+    }
+  }
+  // Slots keep their pad while it stays picked; freed slots fade out before taking a new pad.
+  for (const b of padBubbles) {
+    let keep = false;
+    if (b.pad) for (let k = 0; k < n; k++) if (_pbPick[k] === b.pad) { keep = true; _pbPick[k] = null; break; }
+    if (!keep) { b.fade = Math.max(0, b.fade - dt / 0.3); if (b.fade === 0) { b.pad = null; b.init = false; } }
+  }
+  for (let k = 0; k < n; k++) {
+    if (!_pbPick[k]) continue;
+    for (const b of padBubbles) if (!b.pad) { b.pad = _pbPick[k]; b.fade = 0; break; }
+    _pbPick[k] = null;
+  }
+  const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
+  const sm = 1 - Math.exp(-dt * 14);
+  for (const b of padBubbles) {
+    const p = b.pad;
+    const show = !!p;
+    if (p) {
+      if (padUsable(p) && !roundFrozen) b.fade = Math.min(1, b.fade + dt / 0.3);
+      _edgeV.set(p.x, pond.waterLevel, p.z).project(camera);
+      const behind = _edgeV.z > 1;
+      const px = (behind ? -_edgeV.x : _edgeV.x) * cx, py = -(behind ? -_edgeV.y : _edgeV.y) * cy;
+      const s = Math.min((cx - PAD_BUBBLE_MARGIN) / Math.max(Math.abs(px), 1e-4), (cy - PAD_BUBBLE_MARGIN) / Math.max(Math.abs(py), 1e-4));
+      const tx = cx + px * s, ty = cy + py * s, ta = Math.atan2(py, px);
+      const d = Math.hypot(p.x - fx, p.z - fz) - p.r;
+      const tp = Math.max(0, Math.min(1, 1.3 - d / range)); // 1 = an easy hop, 0 = out of reach
+      if (!b.init) { b.x = tx; b.y = ty; b.ang = ta; b.prox = tp; b.init = true; }
+      else {
+        b.x += (tx - b.x) * sm; b.y += (ty - b.y) * sm; b.prox += (tp - b.prox) * sm;
+        b.ang += Math.atan2(Math.sin(ta - b.ang), Math.cos(ta - b.ang)) * sm;
+      }
+    }
+    const vis = show && b.fade > 0.01;
+    if (vis !== b.vis) { b.vis = vis; b.el.style.display = vis ? '' : 'none'; }
+    if (!vis) continue;
+    const k = 0.6 + 0.4 * b.prox;
+    b.el.style.transform = `translate(${b.x.toFixed(1)}px,${b.y.toFixed(1)}px) scale(${k.toFixed(2)})`;
+    b.el.style.opacity = (b.fade * (0.25 + 0.6 * b.prox) * (aiming ? 1 : 0.6)).toFixed(2);
+    b.ptr.style.transform = `rotate(${b.ang.toFixed(3)}rad)`;
   }
 }
 window.__addEdgeTarget = addEdgeTarget; // e.g. sparkle bug: { pos, color: '#7dff6a', label: '✨', active }
