@@ -142,6 +142,68 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
   return g;
 }
 
+/**
+ * A dead tree: a stiff snapped trunk with bare branches forking up and out, each limb
+ * two crossed bark cards. Shares the reed material (bark strip both ways), stiff sway.
+ */
+function treeGeometry(rand) {
+  const UV = stripUVs(), B = UV.bark;
+  const pos = [], uv = [], uv2 = [], idx = [], sway = [];
+  const H = 4.2 + rand() * 1.2;
+  const sw = [rand() * 6.28, 0.12, 1.4, H];
+  const _a = new THREE.Vector3(), _b = new THREE.Vector3(), d = new THREE.Vector3(), sd = new THREE.Vector3();
+  const limb = (p0, p1, w0, w1, nSeg) => {
+    d.subVectors(p1, p0).normalize();
+    for (const rot of [0, Math.PI / 2]) {
+      const yaw = Math.atan2(d.z, d.x) + rot + Math.PI / 4;
+      sd.set(Math.cos(yaw), 0, Math.sin(yaw));
+      if (Math.abs(d.dot(sd)) > 0.9) sd.set(0, 0, 1);
+      const base = pos.length / 3;
+      for (let i = 0; i <= nSeg; i++) {
+        const v = i / nSeg, w = w0 + (w1 - w0) * v;
+        _a.lerpVectors(p0, p1, v);
+        for (const s of [-1, 1]) {
+          pos.push(_a.x + sd.x * w * s, _a.y + sd.y * w * s, _a.z + sd.z * w * s);
+          sway.push(...sw);
+          const u = s < 0 ? B.u0 : B.u1, row = B.v1 + (B.v0 - B.v1) * v;
+          uv.push(u, row); uv2.push(u, row);
+        }
+      }
+      for (let i = 0; i < nSeg; i++) { const a = base + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+  };
+  // Trunk: a slight kink halfway, snapped off at the top.
+  const k = new THREE.Vector3((rand() - 0.5) * 0.5, H * 0.5, (rand() - 0.5) * 0.5);
+  const top = new THREE.Vector3(k.x + (rand() - 0.5) * 0.6, H, k.z + (rand() - 0.5) * 0.6);
+  limb(new THREE.Vector3(0, -0.3, 0), k, 0.26, 0.17, 3);
+  limb(k, top, 0.17, 0.06, 3);
+  const nb = 3 + Math.floor(rand() * 3);
+  for (let i = 0; i < nb; i++) {
+    const t = 0.35 + rand() * 0.5, a = rand() * 6.28;
+    _b.lerpVectors(k, top, (t - 0.5) * 2).setY(H * t);
+    if (t < 0.5) _b.set(k.x * t * 2, H * t, k.z * t * 2);
+    const L = (0.9 + rand() * 1.1) * (1.2 - t * 0.6), up = 0.6 + rand() * 0.8;
+    const e = new THREE.Vector3(_b.x + Math.cos(a) * L, _b.y + L * up, _b.z + Math.sin(a) * L);
+    const p0 = _b.clone();
+    limb(p0, e, 0.09, 0.025, 2);
+    if (rand() < 0.6) {   // a twig forking off the branch
+      const m = p0.clone().lerp(e, 0.55), a2 = a + (rand() < 0.5 ? 0.9 : -0.9);
+      limb(m, new THREE.Vector3(m.x + Math.cos(a2) * L * 0.45, m.y + L * 0.5, m.z + Math.sin(a2) * L * 0.45), 0.045, 0.015, 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('uvScorch', new THREE.Float32BufferAttribute(uv2, 2));
+  g.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 4));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal;
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, nrm.getX(i) * 0.4, 1, nrm.getZ(i) * 0.4);
+  g.normalizeNormals();
+  return g;
+}
+
 // Wind + shove uniforms shared by both reed materials (Reeds.update fills them).
 const SHOVES = 8, PUSHERS = 4;
 const reedU = {
@@ -177,7 +239,7 @@ vec2 reedWind(vec2 p, float t){
   return w + gd * uGust.w * env * waves;
 }`;
 
-function reedMaterial(pond, key) {
+function reedMaterial(pond, key, tree = false) {
   // Lambert: the reeds are flat-painted anyway, and it is much cheaper per pixel than PBR.
   const mat = new THREE.MeshLambertMaterial({ map: reedAtlas(), alphaTest: 0.5, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
@@ -186,12 +248,16 @@ function reedMaterial(pond, key) {
       uReedScorch: U.uReedScorch, uTime: pond.rippleTime,
       uReedEmber: U.uReedEmber, uEmberColor: U.uEmberColor,
     });
+    if (tree) sh.defines = { ...sh.defines, REED_TREE: '' };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec2 uvScorch;
 uniform float uTime, uReedSway, uReedScorch;
 varying float vReedH;
 varying float vBurn;
+#ifdef REED_TREE
+float vTreeHide;
+#endif
 ${SWAY_GLSL}`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>
   {
@@ -202,9 +268,16 @@ ${SWAY_GLSL}`)
     // Burnt clumps smoulder, each on its own slow flicker.
     float hb = fract(sin(dot(ip0.xz, vec2(39.3, 11.7))) * 24634.63);
     vBurn = burn * (0.55 + 0.45 * sin(uTime * (1.5 + hb * 2.0) + hb * 40.0));
+#ifdef REED_TREE
+    // Dead trees only stand on burnt clumps; collapsed to a point otherwise.
+    vTreeHide = 1.0 - burn;
+#endif
   }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vReedH = position.y;`)
+  vReedH = position.y;
+#ifdef REED_TREE
+  transformed *= 1.0 - vTreeHide;
+#endif`)
       // Bend in world space after the instance transform, so wind and shoves have one
       // direction for every clump whatever its random yaw.
       .replace('#include <project_vertex>', `
@@ -256,12 +329,18 @@ ${SWAY_GLSL}`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
   normal = normalize(vNormal); // same light on both faces (no dark back sides)`)
       .replace('#include <map_fragment>', `#include <map_fragment>
+  float reedHot = smoothstep(0.25, 0.6, sampledDiffuseColor.r - sampledDiffuseColor.b);
   diffuseColor.rgb *= mix(uReedColor, uReedTip, smoothstep(1.0, 3.5, vReedH));`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   if (uReedEmber > 0.0) {
     // Embers glow in the dark char near the root, fading up the stalk.
     float dark = 1.0 - smoothstep(0.05, 0.3, dot(diffuseColor.rgb, vec3(0.33)));
-    totalEmissiveRadiance += uEmberColor * uReedEmber * max(vBurn, 0.0) * dark * (1.0 - smoothstep(0.2, 1.6, vReedH));
+    float burnt = step(0.001, vBurn);
+    totalEmissiveRadiance += uEmberColor * uReedEmber * max(vBurn, 0.0) * dark * 0.3 * (1.0 - smoothstep(0.1, 0.6, vReedH));
+    // Ash catches a neutral glow of its own, so the greys survive the red sky light.
+    totalEmissiveRadiance += vec3(dot(diffuseColor.rgb, vec3(0.3, 0.4, 0.3))) * 0.45 * burnt;
+    // Painted embers (smouldering tips, glowing roots, bark seams) burn bright.
+    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.72, 0.3), reedHot * 0.5) * reedHot * uReedEmber * burnt * (0.9 + 0.8 * max(vBurn, 0.0));
   }`);
   };
   mat.customProgramCacheKey = () => key;
@@ -304,6 +383,8 @@ export class Reeds {
     };
     shadowMat.customProgramCacheKey = () => 'reeds-shadow-proxy';
 
+    const treeSpots = [], treeChance = 0.035;
+    const d0Bank = (th, R) => R - pond.radiusAt(th) > 1.5;
     const bankY = (th, R) => pond.bankY(th, Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth));
     // Jittered grid in (arc length, distance-from-shore), per sector.
     const layer = (geo, mat, dIn, dOut, shadows) => {
@@ -332,6 +413,12 @@ export class Reeds {
           const k = size * (1 - sizeJitter / 2 + rand() * sizeJitter);
           sc.set(k, k * (1 - heightJitter / 2 + rand() * heightJitter), k);
           im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
+          // Some clumps on the bank hide a dead tree that stands once they burn.
+          if (d0Bank(t, R) && rand() < treeChance) {
+            e.set((rand() - 0.5) * 0.15, rand() * Math.PI * 2, (rand() - 0.5) * 0.15);
+            const tk = size * (0.85 + rand() * 0.5);
+            treeSpots.push(m.compose(p, q.setFromEuler(e), sc.set(tk, tk * (0.8 + rand() * 0.5), tk)).clone());
+          }
         }
         im.computeBoundingSphere();
         // The whole bed shades the ground (no darker landing band). The inner band casts
@@ -360,6 +447,21 @@ export class Reeds {
     };
     layer(nearGeo, nearMat, nearIn, nearOut, true);
     layer(farGeo, farMat, nearOut, farOut, false);
+
+    // Dead trees (lava bank): one instanced mesh; shown only while any clump is scorched.
+    const treeGeos = [0, 1, 2].map(i => treeGeometry(mulberry32(seed + 31 + i)));
+    this.trees = treeGeos.map((g, i) => {
+      const spots = treeSpots.filter((_, j) => j % 3 === i);
+      const im = new THREE.InstancedMesh(g, reedMaterial(pond, 'reeds-tree', true), Math.max(1, spots.length));
+      spots.forEach((mm, j) => im.setMatrixAt(j, mm));
+      im.count = spots.length;
+      im.frustumCulled = false;
+      im.visible = false;
+      im.receiveShadow = true;
+      im.name = `DeadTrees_${i}`;
+      this.group.add(im);
+      return im;
+    });
 
     this.pond = pond;
     this.reach = nearIn;           // reeds start this far out into the water (negative)
@@ -396,6 +498,8 @@ export class Reeds {
    * states with pos, vel, isAirborne, inWater, onShore) and pad bumps ({x, z, speed}).
    */
   update(dt, frogs, bumps) {
+    const scorched = U.uReedScorch.value > 0;
+    for (const tr of this.trees) tr.visible = scorched;
     const t = this.pond.rippleTime.value, r = this._rand, g = this._gust;
     if (t > g.blowAt + g.blow + 8) {
       const turn = (0.7 + r() * 1.9) * (r() < 0.5 ? -1 : 1);

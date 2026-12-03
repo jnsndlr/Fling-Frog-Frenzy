@@ -100,7 +100,7 @@ export const lava = {
   bedTint: '#3a2a24', bankTint: '#5a4a42',
   padDark: '#4a5226', padMid: '#7a702e', padLight: '#a8823a', padHi: '#c89440',
   padCore: '#3a2a14', padRim: '#5a1a08', padEmissive: 0.2,
-  reedColor: '#8a7a70', reedTip: '#6a5a52', reedSway: 0.6, reedScorch: 1,
+  reedColor: '#e2d6cc', reedTip: '#c8bcb2', reedSway: 0.6, reedScorch: 1,
   reedShove: 1, windBreeze: 0.35, windGust: 0.6,
   moteColor: '#ff9a3a', moteSize: 0.2, moteRise: 2.2, moteGlow: 2.2,
   reedEmber: 1.2, bankScorch: 1,

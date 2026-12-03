@@ -32,10 +32,10 @@ const STRAW_A = { dark: "#76572c", mid: "#a4814a", light: "#c9a865", hi: "#ead39
 const STRAW_B = { dark: "#664b29", mid: "#907042", light: "#b8955e", hi: "#d9c08a" }
 const HEAD = { dark: "#361c0f", mid: "#552e17", light: "#774426", hi: "#9a643a" }
 // The lava lake's burnt bank: charred grass, ash-grey stalks and dead-tree bark.
-const CHAR_A = { dark: "#0e0a09", mid: "#1d1613", light: "#31261f", hi: "#4a3a2e" }
-const CHAR_B = { dark: "#15110f", mid: "#2a2420", light: "#463d36", hi: "#6b6157" }
-const ASH = { dark: "#3a3531", mid: "#5c554e", light: "#837a70", hi: "#aaa196" }
-const BARK = { dark: "#1c1512", mid: "#3b2e27", light: "#5e4c40", hi: "#85705f" }
+const CHAR_A = { dark: "#120e0c", mid: "#2a221d", light: "#4a3f37", hi: "#7a6c60" }
+const CHAR_B = { dark: "#1a1614", mid: "#3a332e", light: "#625951", hi: "#958a7f" }
+const ASH = { dark: "#4a4440", mid: "#78706a", light: "#a69d94", hi: "#d2cac0" }
+const BARK = { dark: "#2a221e", mid: "#4e423a", light: "#77685c", hi: "#a08e7e" }
 const EMBER = { dark: "#8a1a06", mid: "#e04a0c", light: "#ff8f1e", hi: "#ffdc72" }
 
 const LEAF = {
@@ -60,7 +60,7 @@ const STYLES = {
   charB: { ...LEAF, ramp: CHAR_B, dry: CHAR_A, dryReach: 0.4, streaks: 0.5 },
   ash: { ...LEAF, ramp: ASH, dry: CHAR_B, dryReach: 0.3, streaks: 0.55, mottle: 0.65, speckle: 0.65 },
   bark: { ...LEAF, ramp: BARK, streaks: 0.6, blotch: 0.4, streakFreq: 6, edgeDark: 0.5, midrib: 0, grain: 0.22,
-    mottle: 0.6, speckle: 0.7, seams: 0.5 },
+    mottle: 0.6, speckle: 0.7, seams: 0.65 },
 }
 
 export const STRIP_NAMES = Object.keys(STYLES) 
