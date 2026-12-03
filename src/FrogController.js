@@ -427,7 +427,7 @@ export class FrogController {
     // Mass is the source of truth; size is derived (volume ∝ size³, so size = ∛(mass/base)).
     // Lily pads read `mass` for load; the "looks fatter" pass will read `size`.
     this.baseMass = options.baseMass ?? 1.0;
-    this.bugMass = options.bugMass ?? 0.1; // mass gained per bug eaten
+    this.bugMass = options.bugMass ?? 0.2; // mass gained per bug eaten (fallback; bugs set their own in BugTypes.js)
     this.mass = this.baseMass;
     this.bugsEaten = 0;
   }
