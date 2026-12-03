@@ -30,7 +30,6 @@ export const BASS_TUNE = {
   shoreMargin: 1.5,     // m of water kept over the bass's back; it stays out of the shallow shelf
   turnRate: 2.6,        // rad/s
   pitchUp: 1.4,         // rad nose-up at the surface (near vertical: the gape opens to the sky)
-  mouthLocal: new THREE.Vector3(0, 0.79, 1.8), // just past the lips (jaw tips ≈ z 1.2, y 0.68–0.89), unscaled
   // Ambush timeline (s). `peak` = mouth reaches the surface, wide open.
   glide: 0.08,          // slip in under the pad (0.3 for a frog in open water)
   rise: 0.11,           // under the pad → peak
@@ -41,6 +40,22 @@ export const BASS_TUNE = {
   sink: 0.6,            // ease back under
 };
 const T = BASS_TUNE;
+
+// Bone names per model. Marsh: bass.glb's own Swim/Gulp clips. Lava: Meshy "Hell Bone Fish"
+// (lava-bass.glb; faces +Z, origin at belly, 1.01 × 1.7 × 2.85 m unscaled, rigged, NO clips),
+// so lavaClips() builds a Swim and a Gulp with the same key times as the marsh Gulp.
+const MARSH_RIG = {
+  jaws: ['Bone_005', 'Bone_003'], lipLo: 'Bone_004', lipHi: 'Bone_002', // lower, upper jaw (tips)
+  mouthLocal: new THREE.Vector3(0, 0.79, 1.8), // just past the lips (jaw tips ≈ z 1.2, y 0.68–0.89), unscaled
+};
+const LAVA_RIG = {
+  jaws: ['Bone_020', 'Bone_018'], lipLo: 'Bone_019', lipHi: 'Bone_017',
+  jawOpen: [0.42, -0.16],     // rad about model X at full gape (lower down, upper up), before jawBoost
+  tail: ['Bone_016', 'Bone_015', 'Bone_014', 'Bone_013', 'Bone_012', 'Bone_011', 'Bone_010', 'Bone_009'],
+  fins: ['Bone_005', 'Bone_007'],
+  mouthLocal: new THREE.Vector3(0, 0.6, 1.4),
+  glow: 0.7,           // base colour also lights itself (the lava scene is dark; embers and eyes read)
+};
 const MODEL_H = 1.7;    // unscaled model height
 const MODEL_L = 2.68;   // unscaled model length
 // Gulp clip key times.
@@ -50,27 +65,18 @@ const smooth = k => { k = THREE.MathUtils.clamp(k, 0, 1); return k * k * (3 - 2 
 const lerp = THREE.MathUtils.lerp;
 
 export class Bass {
-  constructor(gltf, pond) {
+  constructor(gltf, pond, lavaGltf = null) {
     this.pond = pond;
-    this.root = gltf.scene;
+    // Holder: carries position, rotation and scale. The marsh bass and (optionally) the lava
+    // bone fish sit inside it; only one is shown, swapped while it lurks deep (see setLava).
+    this.root = new THREE.Group();
     this.root.scale.setScalar(T.scale);
     this.root.rotation.order = 'YXZ';
-    this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    const marsh = this._skin(gltf.scene, gltf.animations, MARSH_RIG);
+    this.skins = { marsh, lava: lavaGltf ? this._skin(lavaGltf.scene, null, LAVA_RIG) : null };
     pond.addSubmersible(this.root);
-
-    this.mixer = new THREE.AnimationMixer(this.root);
-    const clip = name => gltf.animations.find(a => a.name === name);
-    this.swim = this.mixer.clipAction(clip('Swim')).play();
-    this.gulp = this.mixer.clipAction(clip('Gulp'));
-    this.gulp.setLoop(THREE.LoopOnce, 1);
-    this.gulp.clampWhenFinished = true;
-    this.gulpLen = clip('Gulp').duration;
-
-    // Jaw rig: lower jaw Bone_005 (tip Bone_004), upper jaw Bone_003 (tip Bone_002).
-    const bone = n => this.root.getObjectByName(n);
-    this.jaws = ['Bone_005', 'Bone_003'].map(n => ({ b: bone(n), rest: bone(n).quaternion.clone() }));
-    this.lipLo = bone('Bone_004');
-    this.lipHi = bone('Bone_002');
+    this.wantLava = false;
+    this._use(marsh);
 
     this.pos = new THREE.Vector3(25, this._deepY(25, 25), 25);
     this.yaw = 0;
@@ -101,6 +107,8 @@ export class Bass {
   /** frog: { pos, inWater, padIndex, idleT }, pads: LilyPads */
   update(dt, frog, pads) {
     this._pads = pads;
+    if (this.state === 'lurk' && this.wantLava !== (this.skin === this.skins.lava))
+      this._use(this.wantLava ? this.skins.lava : this.skins.marsh);
     this.mixer.update(dt);
     if (this.state === 'ambush') this._boostJaw();
     this.t += dt;
@@ -249,7 +257,7 @@ export class Bass {
   }
 
   _bodyFor(mx, my, mz, pitch, out) {
-    const off = T.mouthLocal.clone().multiplyScalar(T.scale).applyEuler(new THREE.Euler(-pitch, this.yaw, 0, 'YXZ'));
+    const off = this.mouthLocal.clone().multiplyScalar(T.scale).applyEuler(new THREE.Euler(-pitch, this.yaw, 0, 'YXZ'));
     return out.set(mx - off.x, my - off.y, mz - off.z);
   }
 
@@ -353,6 +361,38 @@ export class Bass {
     }
   }
 
+  /** One model inside the holder: its mixer, Swim/Gulp actions and jaw/lip bones. */
+  _skin(model, clips, rig) {
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    if (rig.glow) glowFromMap(model, rig.glow);
+    model.visible = false;
+    this.root.add(model);
+    const bone = n => model.getObjectByName(n);
+    clips ??= lavaClips(model, rig);
+    const mixer = new THREE.AnimationMixer(model);
+    const clip = name => clips.find(a => a.name === name);
+    const swim = mixer.clipAction(clip('Swim')).play();
+    const gulp = mixer.clipAction(clip('Gulp'));
+    gulp.setLoop(THREE.LoopOnce, 1);
+    gulp.clampWhenFinished = true;
+    return {
+      model, mixer, swim, gulp, gulpLen: clip('Gulp').duration, mouthLocal: rig.mouthLocal,
+      jaws: rig.jaws.map(n => ({ b: bone(n), rest: bone(n).quaternion.clone() })),
+      lipLo: bone(rig.lipLo), lipHi: bone(rig.lipHi),
+    };
+  }
+
+  _use(skin) {
+    if (this.skin) this.skin.model.visible = false;
+    this.skin = skin;
+    skin.model.visible = true;
+    ({ mixer: this.mixer, swim: this.swim, gulp: this.gulp, gulpLen: this.gulpLen, jaws: this.jaws,
+      lipLo: this.lipLo, lipHi: this.lipHi, mouthLocal: this.mouthLocal } = skin);
+  }
+
+  /** Marsh bass or lava bone fish. Takes effect the next time it is lurking deep (no pop on screen). */
+  setLava(on) { this.wantLava = on && !!this.skins.lava; }
+
   _go(state) { this.state = state; this.t = 0; }
 
   _steer(tx, tz, speed, dt) {
@@ -396,3 +436,46 @@ export class Bass {
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _ax = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _prep = new THREE.Vector3();
+
+/** Procedural Swim (tail wave + fin paddle, 1 s loop) and Gulp (jaw, marsh key times) clips. */
+const SHUT = 0.55;   // lava jaw closing past its (open) rest pose, × jawOpen
+function lavaClips(model, rig) {
+  model.updateMatrixWorld(true);
+  const rootInv = model.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const prep = n => {
+    const b = model.getObjectByName(n);
+    const w = b.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
+    return { b, rest: b.quaternion.clone(), w, wInv: w.clone().invert() };
+  };
+  // Model-space rotation (axis, angle) applied to a bone: local = rest · (W⁻¹ · D · W).
+  const pose = (j, axis, a, out) => out.copy(j.rest).multiply(_q.copy(j.wInv)
+    .multiply(new THREE.Quaternion().setFromAxisAngle(axis, a)).multiply(j.w));
+  const track = (j, times, angleAt, axis) => {
+    const vals = [];
+    for (const t of times) vals.push(...pose(j, axis, angleAt(t), new THREE.Quaternion()).toArray());
+    return new THREE.QuaternionKeyframeTrack(j.b.name + '.quaternion', times, vals);
+  };
+  const Y = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+  const N = 24, swimT = Array.from({ length: N + 1 }, (_, i) => i / N);
+  const swim = [
+    ...rig.tail.map((n, i) => track(prep(n), swimT,
+      t => Math.sin(t * Math.PI * 2 - i * 0.55) * (0.05 + 0.035 * i), Y)),
+    ...rig.fins.map((n, i) => track(prep(n), swimT, t => Math.sin(t * Math.PI * 2 + i * Math.PI) * 0.35, Z)),
+  ];
+  // Gulp: rest → wide 0.38–0.50 s, hold to 0.75 s, snap shut by 0.88 s, ease back to rest by
+  // 1.375 s. The model's rest pose already gapes, so "shut" is past rest (negative gape).
+  const gulpT = [0, 0.38, 0.44, 0.5, 0.75, 0.82, 0.88, 1.15, 1.375];
+  const gape = [0, 0, 0.7, 1, 1, 0.2, -SHUT, -SHUT, 0];
+  const gulp = rig.jaws.map((n, k) => track(prep(n), gulpT, t => gape[gulpT.indexOf(t)] * rig.jawOpen[k], X));
+  return [new THREE.AnimationClip('Swim', 1, swim), new THREE.AnimationClip('Gulp', 1.375, gulp)];
+}
+
+/** Self-light a model by its own base-colour texture (bright embers glow, dark bone stays dark). */
+function glowFromMap(model, k) {
+  model.traverse(o => {
+    if (!o.isMesh || !o.material.map) return;
+    o.material.emissiveMap = o.material.map;
+    o.material.emissive.set(0xffffff);
+    o.material.emissiveIntensity = k;
+  });
+}

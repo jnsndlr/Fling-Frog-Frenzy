@@ -20,7 +20,6 @@ import { HawkPath, PATH_TUNE } from './HawkPath.js';
 // ==============================================================================
 
 export const HAWK_TUNE = {
-  scale: 2.6,           // ~5 m wingspan
   soarHeight: 55,       // m above the water: above the camera's view, only its shadow shows
   soarRadius: 18,
   soarSpeed: 9,
@@ -37,9 +36,21 @@ export const HAWK_TUNE = {
   grabR: 1.2,           // m beyond the pad radius that still counts as "there"
   grabH: 3.0,           // m above the pad that still counts (a low hop doesn't save you)
   climb: 2.2,           // s coasting away after the pass
-  talonLocal: new THREE.Vector3(0, 0.2, 0.5),
 };
 const T = HAWK_TUNE;
+
+// Per model. Marsh: hawk.glb as described above. Lava: Meshy "HellHawk" (lava-hawk.glb; faces +Z,
+// origin at feet, wings spread, 3.8 m span × 1.7 m unscaled, rigged, NO clips).
+// wing = [left shoulder, left outer, right shoulder, right outer]; talon = unscaled.
+const SIL_E = 1.15;   // marsh silhouette half-extent (model units); the decal geometry is built for it
+const MARSH_RIG = {
+  scale: 2.6, wing: ['Bone_046', 'Bone_044', 'Bone_051', 'Bone_049'], legs: ['Bone_008', 'Bone_012'],
+  talon: new THREE.Vector3(0, 0.2, 0.5), silE: SIL_E,
+};
+const LAVA_RIG = {
+  scale: 1.45, wing: ['Bone_022', 'Bone_020', 'Bone_027', 'Bone_025'], legs: ['Bone_009', 'Bone_013'],
+  talon: new THREE.Vector3(0, 0.1, 0), silE: 2.05, glow: 0.7,
+};
 
 const smooth = k => { k = THREE.MathUtils.clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 const lerp = THREE.MathUtils.lerp;
@@ -47,76 +58,21 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 
 export class Hawk {
-  constructor(gltf, pond) {
+  constructor(gltf, pond, lavaGltf = null) {
     this.pond = pond;
-    this.root = gltf.scene;
-    this.root.scale.setScalar(T.scale);
+    // Holder: carries position, rotation and the model's scale. The marsh hawk and (optionally)
+    // the lava hell hawk sit inside it; only one shows, swapped while soaring out of view.
+    this.root = new THREE.Group();
     this.root.rotation.order = 'YXZ';
-    // No shadow-map shadow: the flat sky shadow below is its only shadow (no doubling up).
-    this.root.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
-
-    // Wing rig: store each bone's rest local rotation and its model-space rest rotation, so a
-    // model-space delta (e.g. "rotate about the body's forward axis") can be applied per bone.
-    this.root.updateMatrixWorld(true);
-    const rootInv = new THREE.Quaternion().copy(this.root.getWorldQuaternion(new THREE.Quaternion())).invert();
-    const rig = (name, side, weight, lag) => {
-      const b = this.root.getObjectByName(name);
-      const w = b.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
-      return { b, side, weight, lag, rest: b.quaternion.clone(), w, wInv: w.clone().invert() };
-    };
-    // Shoulder carries the stroke; outer joints follow with a lag (wingtip whip).
-    this.wing = [
-      rig('Bone_046', -1, 1.0, 0), rig('Bone_044', -1, 0.45, 0.6),
-      rig('Bone_051', +1, 1.0, 0), rig('Bone_049', +1, 0.45, 0.6),
-    ];
-
-    // Legs: thighs swing back to tuck the talons up under the tail in flight.
-    this.legs = [rig('Bone_008', 0, 1, 0), rig('Bone_012', 0, 1, 0)];
-    this.legTuck = 1;
-    this.pos = new THREE.Vector3(T.soarRadius, pond.waterLevel + T.soarHeight, 0);
-    this.yaw = 0; this.pitch = 0; this.roll = 0;
-    this.orbit = 0;
-    this.flapT = 0; this.flapAmp = 0.2; this.flapRate = 3; this.tuck = 0;
-    this.state = 'soar';
-    this.t = 0;
-    this.cool = T.firstDelay;
-    this.target = null;
-    this.carrying = false;
-
-    // Motion blur: a dense smear of faint copies spread along the last shutter-time of
-    // travel (same pose), so it reads as a blur rather than separate ghosts.
-    this.ghosts = [];
-    for (let i = 0; i < T.blurSamples; i++) {
-      const g = skClone(this.root);
-      g.traverse(o => {
-        if (!o.isMesh) return;
-        o.castShadow = false;
-        o.material = o.material.clone();
-        o.material.transparent = true;
-        o.material.depthWrite = false;
-      });
-      g.visible = false;
-      g.bones = []; g.traverse(o => { if (o.isBone) g.bones.push(o); });
-      this.ghosts.push(g);
-    }
-    this.myBones = []; this.root.traverse(o => { if (o.isBone) this.myBones.push(o); });
-    this.prevPos = new THREE.Vector3(); this.prevQuat = new THREE.Quaternion();
-    this.blur = 0;
 
     // Sky shadow: each frame the hawk's silhouette is rendered top-down (white on black)
     // into a small texture, which masks a flat black decal on the water. One layer, so no
     // overlapping-feather streaks, and it keeps the wingbeat. (The shadow map can't reach
     // soaring height, so the hawk casts no regular shadow.)
-    this.silBird = skClone(this.root);
-    const silMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    this.silBird.traverse(o => { if (o.isMesh) { o.material = silMat; o.castShadow = false; } });
-    this.silBird.scale.setScalar(1);
-    this.silBird.rotation.order = 'YXZ';
-    this.silBones = []; this.silBird.traverse(o => { if (o.isBone) this.silBones.push(o); });
     this.silScene = new THREE.Scene();
     this.silScene.background = new THREE.Color(0x000000);
-    this.silScene.add(this.silBird);
-    const E = 1.15;                                  // half-extent, model units
+    this.silMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const E = SIL_E;                                 // half-extent, model units (marsh)
     this.silCam = new THREE.OrthographicCamera(-E, E, E, -E, 0.1, 20);
     this.silCam.position.set(0, 10, 0);
     this.silCam.up.set(0, 0, -1);
@@ -127,6 +83,24 @@ export class Hawk {
     });
     this.skyShadow = new THREE.Mesh(new THREE.PlaneGeometry(2 * E, 2 * E).rotateX(-Math.PI / 2), this.skyShadowMat);
     this.skyShadow.renderOrder = 10;                 // after the water
+
+    const marsh = this._skin(gltf.scene, MARSH_RIG);
+    this.skins = { marsh, lava: lavaGltf ? this._skin(lavaGltf.scene, LAVA_RIG) : null };
+    this.ghosts = [marsh, this.skins.lava].flatMap(k => k ? k.ghosts : []);   // all, for scene.add
+    this.wantLava = false;
+    this._use(marsh);
+    this.legTuck = 1;
+    this.pos = new THREE.Vector3(T.soarRadius, pond.waterLevel + T.soarHeight, 0);
+    this.yaw = 0; this.pitch = 0; this.roll = 0;
+    this.orbit = 0;
+    this.flapT = 0; this.flapAmp = 0.2; this.flapRate = 3; this.tuck = 0;
+    this.state = 'soar';
+    this.t = 0;
+    this.cool = T.firstDelay;
+    this.target = null;
+    this.carrying = false;
+    this.prevPos = new THREE.Vector3(); this.prevQuat = new THREE.Quaternion();
+    this.blur = 0;
 
     // Shadow telegraph on the marked pad.
     const g = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
@@ -151,13 +125,15 @@ export class Hawk {
   /** World position of the talons (where a carried frog hangs). */
   talons(out) {
     this.root.updateMatrixWorld(true);
-    return out.copy(T.talonLocal).applyMatrix4(this.root.matrixWorld);
+    return out.copy(this.skin.talon).applyMatrix4(this.root.matrixWorld);
   }
 
   /** frog: { pos, padIndex, grounded, available }, pads: LilyPads, busy: another enemy is mid-attack */
   update(dt, frog, pads, busy, timeScale = 1) {
     this.t += dt;
     const wl = this.pond.waterLevel;
+    if (this.state === 'soar' && this.wantLava !== (this.skin === this.skins.lava))
+      this._use(this.wantLava ? this.skins.lava : this.skins.marsh);
 
     switch (this.state) {
       case 'soar': {
@@ -301,7 +277,7 @@ export class Hawk {
     const remaining = Math.max(0, T.approachDist - ahead * T.swoopSpeed);
     const { x, z, pad } = this.target;
     _birdBounds.center.set(x - this.entryDir.x * remaining,
-      pads.surfaceY(pad) + T.approachHeight * remaining / T.approachDist + T.scale,
+      pads.surfaceY(pad) + T.approachHeight * remaining / T.approachDist + this.skin.scale,
       z - this.entryDir.z * remaining);
     _view.setFromProjectionMatrix(_viewProjection.multiplyMatrices(this.viewer.projectionMatrix, this.viewer.matrixWorldInverse));
     if (_view.intersectsSphere(_birdBounds)) {
@@ -321,7 +297,7 @@ export class Hawk {
     }
     sh.position.set(this.pos.x + ox, wl + 0.22, this.pos.z + oz);   // just above pad tops
     sh.rotation.set(0, this.yaw, 0);
-    sh.scale.setScalar(T.scale);
+    sh.scale.setScalar(this.skin.scale * this.skin.silE / SIL_E);
     // Pose the silhouette bird: same bones, pitch and roll (yaw is on the decal).
     this.silBird.rotation.set(-this.pitch, 0, this.roll);
     this.silBones.forEach((b, j) => b.quaternion.copy(this.myBones[j].quaternion));
@@ -347,7 +323,7 @@ export class Hawk {
     const L = Math.max(10, d);
     this.swoop = {
       dir: new THREE.Vector3(dx / d, 0, dz / d), L, ty,
-      H: Math.max(3, this.pos.y - ty - T.talonLocal.y * T.scale), dur: 2 * L / T.swoopSpeed, s: 0,
+      H: Math.max(3, this.pos.y - ty - this.skin.talon.y * this.skin.scale), dur: 2 * L / T.swoopSpeed, s: 0,
     };
     this.entry = null;
     this._go('swoop');
@@ -365,6 +341,74 @@ export class Hawk {
     this.cool = lerp(T.cooldown[0], T.cooldown[1], Math.random()) * 0.5;
     this._go('soar');
   }
+
+  /** One model: its wing/leg rig, motion-blur ghosts and top-down silhouette copy. */
+  _skin(model, rig) {
+    // No shadow-map shadow: the flat sky shadow is its only shadow (no doubling up).
+    model.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
+    if (rig.glow) glowFromMap(model, rig.glow);
+    model.visible = false;
+    this.root.add(model);
+    // Wing rig: store each bone's rest local rotation and its model-space rest rotation, so a
+    // model-space delta (e.g. "rotate about the body's forward axis") can be applied per bone.
+    model.updateMatrixWorld(true);
+    const rootInv = model.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const bone = (name, side, weight, lag) => {
+      const b = model.getObjectByName(name);
+      const w = b.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
+      return { b, side, weight, lag, rest: b.quaternion.clone(), w, wInv: w.clone().invert() };
+    };
+    const [l1, l2, r1, r2] = rig.wing;
+    // Shoulder carries the stroke; outer joints follow with a lag (wingtip whip).
+    const wing = [bone(l1, -1, 1.0, 0), bone(l2, -1, 0.45, 0.6), bone(r1, +1, 1.0, 0), bone(r2, +1, 0.45, 0.6)];
+    // Legs: thighs swing back to tuck the talons up under the tail in flight.
+    const legs = rig.legs.map(n => bone(n, 0, 1, 0));
+    const bonesOf = o => { const a = []; o.traverse(c => { if (c.isBone) a.push(c); }); return a; };
+
+    // Motion blur: a dense smear of faint copies spread along the last shutter-time of
+    // travel (same pose), so it reads as a blur rather than separate ghosts.
+    const ghosts = [];
+    for (let i = 0; i < T.blurSamples; i++) {
+      const g = new THREE.Group(), m = skClone(model);
+      m.visible = true;
+      m.traverse(o => {
+        if (!o.isMesh) return;
+        o.material = o.material.clone();
+        o.material.transparent = true;
+        o.material.depthWrite = false;
+      });
+      g.add(m);
+      g.visible = false;
+      g.bones = bonesOf(m);
+      ghosts.push(g);
+    }
+    const silBird = skClone(model);
+    silBird.traverse(o => { if (o.isMesh) o.material = this.silMat; });
+    silBird.rotation.order = 'YXZ';
+    this.silScene.add(silBird);
+    return {
+      model, scale: rig.scale, talon: rig.talon, silE: rig.silE, wing, legs, ghosts, silBird,
+      myBones: bonesOf(model), silBones: bonesOf(silBird),
+    };
+  }
+
+  _use(k) {
+    const old = this.skin;
+    if (old) {
+      old.model.visible = old.silBird.visible = false;
+      for (const g of old.ghosts) g.visible = false;
+    }
+    this.skin = k;
+    k.model.visible = k.silBird.visible = true;
+    this.root.scale.setScalar(k.scale);
+    ({ wing: this.wing, legs: this.legs, myBones: this.myBones, silBird: this.silBird, silBones: this.silBones } = k);
+    const E = k.silE, c = this.silCam;
+    c.left = c.bottom = -E; c.right = c.top = E; c.updateProjectionMatrix();
+    _birdBounds.radius = 0.95 * k.scale * k.silE / SIL_E;
+  }
+
+  /** Marsh hawk or lava hell hawk. Takes effect while it soars out of view (no pop on screen). */
+  setLava(on) { this.wantLava = on && !!this.skins.lava; }
 
   _go(s) { this.state = s; this.t = 0; }
 
@@ -388,7 +432,7 @@ export class Hawk {
   _feetAt(p) {
     this._apply();
     this.root.updateMatrixWorld(true);
-    const off = _v3.copy(T.talonLocal).multiplyScalar(T.scale)
+    const off = _v3.copy(this.skin.talon).multiplyScalar(this.skin.scale)
       .applyEuler(_e.set(-this.pitch, this.yaw, this.roll, 'YXZ'));
     this.pos.copy(p).sub(off);
   }
@@ -454,4 +498,14 @@ const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vecto
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _view = new THREE.Frustum(), _viewProjection = new THREE.Matrix4();
-const _birdBounds = new THREE.Sphere(new THREE.Vector3(), 0.95 * T.scale);
+const _birdBounds = new THREE.Sphere(new THREE.Vector3(), 0.95 * MARSH_RIG.scale);
+
+/** Self-light a model by its own base-colour texture (bright embers glow, dark bone stays dark). */
+function glowFromMap(model, k) {
+  model.traverse(o => {
+    if (!o.isMesh || !o.material.map) return;
+    o.material.emissiveMap = o.material.map;
+    o.material.emissive.set(0xffffff);
+    o.material.emissiveIntensity = k;
+  });
+}

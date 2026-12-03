@@ -558,8 +558,10 @@ Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsyn
   console.error('Failed to load ' + u, err); return null;
 }))).then(([rocks, grass]) => { pond.populateBed({ rocks, grass }); warmShaders(); });
 let bass = null;
-loader.loadAsync('./bass.glb').then(gltf => {
-  bass = new Bass(gltf, pond);
+// Each enemy loads its marsh and lava models together; the lava one shows past lavaMix 0.5.
+const loadLava = u => loader.loadAsync(u).catch(err => { console.warn('Failed to load ' + u, err); return null; });
+Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(([gltf, lavaGltf]) => {
+  bass = new Bass(gltf, pond, lavaGltf);
   scene.add(bass.root);
   bass.viewer = camera;
   bass.onWarn = (pad, x, z, secs) => {
@@ -608,8 +610,8 @@ loader.loadAsync('./bass.glb').then(gltf => {
   warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
 let hawk = null;
-loader.loadAsync('./hawk.glb').then(gltf => {
-  hawk = new Hawk(gltf, pond);
+Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
+  hawk = new Hawk(gltf, pond, lavaGltf);
   hawk.viewer = camera;
   hawk.onScreech = hawkScreech;
   hawk.light = keyLight;
@@ -1390,6 +1392,8 @@ function animate(now) {
     if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
     // Never bite a frog that's still dazed: call off a strike already lined up on it.
     if (bassPrey?.stunned && !bassPrey.bassReady && (bass.state === 'stalk' || bass.state === 'warn')) { bass.onWarnCancel?.(); bass._go('lurk'); }
+    if (bass) bass.setLava(theme.lavaMix > 0.5);
+    if (hawk) hawk.setLava(theme.lavaMix > 0.5);
     if (bassPrey) bass.update(dt, bassPrey, lilyPads);
     if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
