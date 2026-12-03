@@ -11,6 +11,7 @@ import { THEMES, SCHEMA, applyTheme, lerpTheme } from './themes.js';
 import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
+import { LavaFx } from './LavaFx.js';
 import { PadRipples } from './PadRipples.js';
 import { Bass } from './Bass.js';
 import { Hawk } from './PondHawk.js';
@@ -252,10 +253,12 @@ function syncPadRing() {
   for (let k = 0; k < MAX_PAD_RING; k++) {
     if (k >= n) { ring[k].w = 0; continue; }
     const p = pads[ringIdx[k]];
-    ring[k].set(p.x, p.z, p.r * (p.shrink ?? 1), 1);
+    ring[k].set(p.x, p.z, p.r * (p.shrink ?? 1), theme.padStone > 0 ? p.heat : 1); // stone pads: only hot pads shimmer
   }
 }
 const splash = new Splash(pond.waterLevel);
+const lavaFx = new LavaFx(pond, lilyPads);
+scene.add(lavaFx.group);
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
 scene.add(splash.group);
@@ -1316,6 +1319,7 @@ function animate(now) {
     const onPad = frogState.padIndex;
     const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
     const sunkPads = lilyPads.step(dt);
+    for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
       // Ride the drifting pad.
       frogState.pos.x += lilyPads.pads[onPad].x - rideFrom.x;
@@ -1510,6 +1514,7 @@ function animate(now) {
   lilyPads.update(elapsedTime, camera.position);
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   splash.update(dt);
+  lavaFx.update(dt, theme);
   coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
   bugs?.updatePiles(dt);
   updatePileArrow();

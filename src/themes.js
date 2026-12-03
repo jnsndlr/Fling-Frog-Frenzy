@@ -44,6 +44,9 @@ export const SCHEMA = [
   ['lavaCrust', 'num', 'Lava', 0, 1, 0.01], ['lavaFlow', 'num', 'Lava', 0, 3, 0.01],
   ['emberColor', 'color', 'Lava'],
   ['padHeat', 'num', 'Lava', 0, 1, 0.01], ['padChar', 'num', 'Lava', 0, 1, 0.01], ['padBoil', 'num', 'Lava', 0, 1, 0.01],
+  // Stone pads: leaves turn to cracked rock that heats up under a rider (glow shows through the cracks).
+  ['padStone', 'num', 'Lava', 0, 1, 0.01], ['stoneCol', 'color', 'Lava'], ['crackGlow', 'num', 'Lava', 0, 2, 0.01],
+  ['bubbleGlow', 'num', 'Lava', 0, 3, 0.05],
 ].map(([key, type, group, min, max, step]) => ({ key, type, group, min, max, step }));
 
 /** Lily Marsh: lush, sunny late-morning pond. */
@@ -69,6 +72,7 @@ export const marsh = {
   lavaMix: 0, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
   lavaHeat: 0.4, lavaRiver: 0.5, lavaCrust: 0.85, lavaFlow: 1,
   emberColor: '#ff6a1a', padHeat: 0, padChar: 0, padBoil: 0,
+  padStone: 0, stoneCol: '#5a4440', crackGlow: 0.35, bubbleGlow: 1.2,
   // Reed bed layout (built once, not blended): ONE mix from the waterline to the
   // outer edge so the landing band never reads as its own zone. Only the mesh detail
   // (segments, shadow casting) changes past nearOut, which the eye can't pick out.
@@ -102,7 +106,8 @@ export const lava = {
   reedEmber: 1.2, bankScorch: 1,
   lavaMix: 1, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
   lavaHeat: 0.28, lavaRiver: 0.4, lavaCrust: 0.85, lavaFlow: 1,
-  emberColor: '#ff6a1a', padHeat: 0.5, padChar: 0.4, padBoil: 0.8,
+  emberColor: '#ff6a1a', padHeat: 0.5, padChar: 0.4, padBoil: 0,
+  padStone: 1, stoneCol: '#3e3438', crackGlow: 0.35, bubbleGlow: 1.2,
 };
 
 export const THEMES = { marsh, lava };
@@ -180,6 +185,7 @@ export function applyTheme(th, t) {
   t.padMat.emissive.set(th.padMid).multiplyScalar(th.padEmissive);
   P.uPadHeat.value = th.padHeat; P.uPadChar.value = th.padChar; P.uPadEmber.value.set(th.emberColor);
   U.uPadHeat.value = th.padHeat; U.uPadBoil.value = th.padBoil;
+  P.uPadStone.value = th.padStone; P.uStoneCol.value.set(th.stoneCol); P.uCrackGlow.value = th.crackGlow;
 
   U.uReedColor.value.set(th.reedColor); U.uReedTip.value.set(th.reedTip); U.uReedSway.value = th.reedSway; U.uReedScorch.value = th.reedScorch;
   U.uReedShove.value = th.reedShove; U.uWindBreeze.value = th.windBreeze; U.uWindGust.value = th.windGust;

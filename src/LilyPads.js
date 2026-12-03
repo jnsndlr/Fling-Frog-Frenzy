@@ -48,6 +48,10 @@ export const PAD_DEFAULTS = {
   noReturn: 0.6,         // fraction of sinkDepth: past it an overloaded pad rips and goes under
   ripGrace: 0.5,         // seconds a ripped pad takes to go under (riders' window to hop off)
   resurfaceDelay: 2.5,   // seconds a sunk pad stays under before popping back
+  // Stone pads (lava theme, scaled by padStone): standing heats the rock; at full heat it crumbles.
+  heatTime: 4.5,         // seconds of standing from cold to crumbling
+  coolRate: 0.3,         // heat lost per second while nobody stands on it
+  crumbleRegrow: 3.0,    // seconds before a fresh stone pad replaces a crumbled one
   // Bending (vertex-shader dent around each rider; up to 2 riders per pad).
   bendDepth: 0.14,       // dent depth (m) at 100% load
   bendK: 90,             // dent spring stiffness (wobble after landings)
@@ -78,6 +82,7 @@ export class LilyPads {
     this.group = new THREE.Group();
     this.group.name = 'LilyPads';
     this.pads = [];
+    this.crumbled = []; // pad indices that crumbled this step (stone pads)
     this.regenerate();
   }
 
@@ -100,6 +105,7 @@ export class LilyPads {
       pad.dent = 0;        // current dent amount (m), springs toward load target
       pad.dentVel = 0;
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
+      pad.heat = 0;        // stone pads: 0 cold .. 1 crumbles (lava theme only)
     }
     this._buildMeshes();
     return this.pads;
@@ -240,6 +246,8 @@ export class LilyPads {
       const ddx = px - b.x, ddz = pz - b.z;
       y += amt * (-Math.exp(-(ddx * ddx + ddz * ddz) / 0.22) - (px * b.x + pz * b.z) * 0.35);
     }
+    const stone = this.material.userData.paintUniforms.uPadStone.value;
+    if (stone > 0) y = y * (1 - stone) + stone * stoneDomeH(Math.min(1, Math.hypot(px, pz)));
     return this.surfaceY(i) + y;
   }
 
@@ -253,6 +261,8 @@ export class LilyPads {
     const o = this.opts;
     const maxRate = o.sinkDepth / o.minSinkTime;
     const sunk = [];
+    this.crumbled.length = 0;
+    const stone = this.material.userData.paintUniforms.uPadStone.value;
     this.bumps = this._drift(dt);
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
@@ -268,8 +278,20 @@ export class LilyPads {
       // While swallowed the bass drives fold/shrink/lift; afterwards the pad unfurls back in place.
       if (!pad.swallowed && pad.fold > 0) pad.fold = 0;
       if (!pad.swallowed && pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
+      if (stone > 0 && pad.underTimer <= 0 && !pad.swallowed) {
+        if (pad.load > 0) pad.heat = Math.min(1, pad.heat + dt * stone / o.heatTime);
+        else pad.heat = Math.max(0, pad.heat - dt * o.coolRate);
+        if (pad.heat >= 1) {
+          // Burnt through: the stone breaks apart (LavaFx throws the chunks) and riders fall in.
+          pad.sink = o.sinkDepth; pad.sinkVel = 0; pad.sinking = false; pad.ripT = 0;
+          pad.shrink = 0; pad.underTimer = o.crumbleRegrow;
+          this.crumbled.push(i); sunk.push(i);
+          continue;
+        }
+      } else if (pad.heat > 0 && stone <= 0) pad.heat = 0;
       if (pad.underTimer > 0) {
         pad.underTimer -= dt;
+        if (pad.underTimer <= 0) pad.heat = 0;
         if (pad.underTimer <= 0 && pad.swallowed) { pad.swallowed = false; pad.shrink = 0.05; continue; }
         if (pad.underTimer <= 0) { pad.sinking = false; pad.sinkVel = -1.2; } // pop back up
         else continue;
@@ -322,7 +344,7 @@ export class LilyPads {
   update(time, cameraPosition) {
     this.material.userData.paintUniforms.uTime.value = time;
     for (const batch of this.batches) {
-      const { mesh, pads, bend, fold } = batch;
+      const { mesh, pads, bend, fold, heat } = batch;
       batchBounds.makeEmpty();
       let margin = 0;
       for (let i = 0; i < pads.length; i++) {
@@ -346,6 +368,7 @@ export class LilyPads {
         margin = Math.max(margin, scale * (1.2 * pad.r + 0.25 + 2 * Math.abs(pad.dent)));
         const f = pad.fold;
         fold.setXY(i, f * f * (3 - 2 * f), pad.r);
+        heat.setX(i, pad.heat);
         const total = pad.bendPts.reduce((sum, c) => sum + c.mass, 0) || 1;
         for (let k = 0; k < MAX_CONTACTS; k++) {
           const c = pad.bendPts[k];
@@ -362,6 +385,7 @@ export class LilyPads {
       }
       mesh.instanceMatrix.needsUpdate = true;
       fold.needsUpdate = true;
+      heat.needsUpdate = true;
       for (const attr of bend) attr.needsUpdate = true;
     }
   }
@@ -388,6 +412,7 @@ export class LilyPads {
       const fold = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage);
       const bend = Array.from({ length: MAX_CONTACTS }, () =>
         new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      const heat = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
       const seed = new THREE.InstancedBufferAttribute(Float32Array.from(pads, p => p.phase / TAU * 50), 1);
       // Both detail levels use the same instance slots, paint seeds and rider contacts.
       function geometryFor(shape) {
@@ -395,8 +420,10 @@ export class LilyPads {
         geo.setIndex(shape.index);
         geo.setAttribute('position', shape.attributes.position);
         geo.setAttribute('normal', shape.attributes.normal);
+        geo.setAttribute('aTop', shape.attributes.aTop);
         geo.setAttribute('aSeed', seed);
         geo.setAttribute('aFold', fold);
+        geo.setAttribute('aHeat', heat);
         bend.forEach((attr, k) => geo.setAttribute('aBend' + k, attr));
         return geo;
       }
@@ -409,7 +436,7 @@ export class LilyPads {
       const color = new THREE.Color();
       pads.forEach((p, i) => mesh.setColorAt(i, color.setRGB(1 + p.tint * 0.05, 1 + p.tint * 0.03, 1 - p.tint * 0.05)));
       this.group.add(mesh);
-      this.batches.push({ pads, mesh, near, far, fold, bend });
+      this.batches.push({ pads, mesh, near, far, fold, bend, heat });
     }
     this.update(0);
   }
@@ -422,6 +449,9 @@ export class LilyPads {
 const CURL_START = 0.86;  // fraction of radius where the lip begins to lift
 const CURL_HEIGHT = 0.13; // lift at the very edge (m, unscaled by pad radius)
 const THICK = 0.06;
+// Stone pads (lava): a low rock dome whose sides drop into the lava. Matches STONE_GLSL.
+const STONE_H = 0.55, STONE_BASE = -0.4;
+const stoneDomeH = t => STONE_H * (1 - t * t * t);
 
 function padGeometry(segs, rings) {
   const notch = 0.42; // radians removed for the classic lily-pad slit
@@ -434,7 +464,7 @@ function padGeometry(segs, rings) {
     return CURL_HEIGHT * u * u;
   };
 
-  const pos = [], idx = [];
+  const pos = [], idx = [], top = [];
   const cols = segs + 1, perLayer = (rings + 1) * cols;
   for (const layer of [0, 1]) { // 0 = top, 1 = bottom
     for (let j = 0; j <= rings; j++) {
@@ -444,6 +474,7 @@ function padGeometry(segs, rings) {
         const r = t * edgeR(a);
         const y = lift(t) + (layer === 0 ? THICK : 0);
         pos.push(Math.cos(a) * r, y, -Math.sin(a) * r);
+        top.push(layer === 0 ? 1 : 0);
       }
     }
   }
@@ -470,6 +501,7 @@ function padGeometry(segs, rings) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('aTop', new THREE.Float32BufferAttribute(top, 1));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
@@ -670,6 +702,7 @@ function padMaterial() {
     uBias: { value: P.bias },
     // Lava look (themes.js): 0 in the marsh, so the paint is untouched there.
     uPadHeat: { value: 0 }, uPadChar: { value: 0 }, uPadEmber: { value: new THREE.Color('#ff6a1a') },
+    uPadStone: { value: 0 }, uStoneCol: { value: new THREE.Color('#5a4440') }, uCrackGlow: { value: 0.35 },
     uTime: { value: 0 },
   };
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
@@ -679,10 +712,30 @@ function padMaterial() {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float aSeed;
+attribute float aHeat;
+attribute float aTop;
+uniform float uPadStone;
 varying vec2 vPadP;
 varying float vSeed;
+varying float vHeat;
 ${BEND_GLSL}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vec3 stoneP = position;
+if (uPadStone > 0.0) {
+  // Rock outcrop: close the notch, lumpy rim, domed top, sides sunk into the lava.
+  vec3 sp = stoneShape(position);
+  float e = 0.02;
+  vec2 q = sp.xz;
+  float hx = (stoneTopH(q + vec2(e, 0.0)) - stoneTopH(q - vec2(e, 0.0))) / (2.0 * e) / aFold.y;
+  float hz = (stoneTopH(q + vec2(0.0, e)) - stoneTopH(q - vec2(0.0, e))) / (2.0 * e) / aFold.y;
+  vec3 topN = normalize(vec3(-hx, 1.0, -hz));
+  float wall = aTop > 0.5 ? smoothstep(0.93, 1.0, length(position.xz)) : 1.0;
+  vec2 outD = normalize(sp.xz + 1e-4);
+  vec3 sideN = normalize(vec3(outD.x / aFold.y, 0.25, outD.y / aFold.y));
+  vec3 sn = aTop > 0.5 ? normalize(mix(topN, sideN, wall)) : sideN;
+  objectNormal = normalize(mix(objectNormal, sn, uPadStone));
+  stoneP = mix(position, sp, uPadStone);
+}
 {
   const float e = 0.02;
   vec2 q = position.xz;
@@ -697,19 +750,22 @@ ${BEND_GLSL}`)
   }
 }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-transformed.y += padBend(position.xz) * (1.0 - aFold.x);
+transformed = stoneP;
+transformed.y += padBend(position.xz) * (1.0 - aFold.x) * (1.0 - uPadStone);
 if (aFold.x > 1e-3) { vec3 fn; transformed = padFold(transformed, fn); }
-vPadP = vec2(position.x, -position.z);
-vSeed = aSeed;`);
+vPadP = mix(vec2(position.x, -position.z), vec2(stoneP.x, -stoneP.z), uPadStone);
+vSeed = aSeed;
+vHeat = aHeat;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 ${PAINT_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-diffuseColor.rgb *= paintPad(vPadP, vSeed);`)
+diffuseColor.rgb *= paintPad(vPadP, vSeed);
+if (uPadStone > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, stonePad(vPadP, vSeed, vHeat), uPadStone);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += padEmit;`);
   };
-  mat.customProgramCacheKey = () => 'lilypad-paint-bend';
+  mat.customProgramCacheKey = () => 'lilypad-paint-bend-stone';
   return mat;
 }
 
@@ -717,6 +773,29 @@ totalEmissiveRadiance += padEmit;`);
 // Each contact c = (x, z, amount): a soft dent under the rider, the pad tilting
 // toward it, and the far rim lifting like a sheet being pressed on one side.
 const BEND_GLSL = /* glsl */ `
+float stHash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+float stNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(stHash(i), stHash(i + vec2(1, 0)), u.x), mix(stHash(i + vec2(0, 1)), stHash(i + vec2(1, 1)), u.x), u.y);
+}
+// Dome height (m) over the unit disc, with knobbly lumps. Matches stoneDomeH in JS (minus lumps).
+float stoneTopH(vec2 q) {
+  float t = min(1.0, length(q));
+  float lump = (stNoise(q * 2.2 + aSeed * 3.0) - 0.5) * 0.28 + (stNoise(q * 5.5 + aSeed) - 0.5) * 0.08;
+  return ${STONE_H.toFixed(3)} * (1.0 - t * t * t) + lump * (1.0 - t * t * t);
+}
+vec3 stoneShape(vec3 p) {
+  float r = length(p.xz);
+  if (r < 1e-4) return vec3(0.0, aTop > 0.5 ? ${THICK.toFixed(3)} + stoneTopH(vec2(0.0)) : ${STONE_BASE.toFixed(3)}, 0.0); // atan(0,0) is undefined
+  float a = atan(-p.z, p.x); if (a < 0.0) a += 6.2831853;
+  a = (a - 0.21) * 6.2831853 / (6.2831853 - 0.42);   // close the lily notch
+  float rim = 0.92 + (stNoise(vec2(a * 1.6, aSeed * 5.0)) - 0.5) * 0.24 + (stNoise(vec2(a * 5.0, aSeed * 2.0)) - 0.5) * 0.08;
+  if (aTop < 0.5) rim *= 1.1; // base flares out under the lava
+  float rr = r * rim;
+  vec2 q = vec2(cos(a), -sin(a)) * rr;
+  float y = aTop > 0.5 ? ${THICK.toFixed(3)} + stoneTopH(q) : ${STONE_BASE.toFixed(3)};
+  return vec3(q.x, y, q.y);
+}
 attribute vec3 aBend0;
 attribute vec3 aBend1;
 float padBendOne(vec2 p, vec3 c) {
@@ -757,6 +836,9 @@ vec3 padFold(vec3 p, out vec3 n) {
 const PAINT_GLSL = /* glsl */ `
 varying vec2 vPadP;
 varying float vSeed;
+varying float vHeat;
+uniform float uPadStone, uCrackGlow;
+uniform vec3 uStoneCol;
 uniform vec3 uDark, uMid, uLight, uHi, uCore, uRimCol;
 uniform float uPadHeat, uPadChar, uTime;
 uniform vec3 uPadEmber;
@@ -825,6 +907,47 @@ vec3 paintPad(vec2 p, float seed) {
     float pulse = 0.75 + 0.25 * sin(uTime * 3.0 + s * 9.0 + rw * 6.0);
     padEmit = uPadEmber * (vein * charred * uPadChar * 1.6 + edge * uPadHeat * 0.9) * pulse;
   }
+  return c;
+}
+// Stone pad: Voronoi cobbles with bevelled edges, dark seams between them. Heat (per pad,
+// 0..1 from standing) glows up through the seams, reddens the stone and flickers before
+// it bursts. Also writes padEmit (mixed by uPadStone).
+vec2 padHash2(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+vec3 stonePad(vec2 p, float seed, float heat) {
+  float s = seed * 7.31;
+  vec2 q = p * 1.9 + vec2(s * 1.7, s * 2.3);
+  q += (vec2(padNoise(vec3(p * 4.0, s)), padNoise(vec3(p * 4.0 + 7.0, s))) - 0.5) * 0.35;
+  vec2 i = floor(q), f = fract(q);
+  float d1 = 8.0, d2 = 8.0; float id = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y));
+    vec2 o = padHash2(i + g);
+    vec2 r = g + 0.15 + 0.7 * o - f;
+    float d = dot(r, r);
+    if (d < d1) { d2 = d1; d1 = d; id = o.x; } else if (d < d2) d2 = d;
+  }
+  float edge = sqrt(d2) - sqrt(d1);              // 0 on a seam
+  float rw = length(p);
+  float seam = 1.0 - smoothstep(0.02, 0.06, edge);
+  float bevel = smoothstep(0.03, 0.3, edge);
+  float g = padNoise(vec3(p * 18.0, s + 2.0));
+  vec3 c = uStoneCol * (0.65 + 0.55 * id) * (0.55 + 0.55 * bevel) * (0.85 + 0.3 * g);
+  // lit top-left bevel
+  c *= 1.0 + 0.25 * smoothstep(0.0, 0.3, edge) * (0.5 + 0.5 * dot(normalize(f - 0.5 + 1e-4), vec2(-0.7, 0.7)));
+  float rimDark = smoothstep(0.86, 1.0, rw);
+  c *= 1.0 - rimDark * 0.45;
+  // Heat: stone flushes red from the seams, which glow hotter (orange → yellow).
+  float h = clamp(heat, 0.0, 1.0);
+  c = mix(c, c * vec3(1.6, 0.7, 0.5), h * 0.6 * (1.0 - bevel * 0.5));
+  c = mix(c, vec3(0.03, 0.02, 0.02), seam);
+  float flick = 0.85 + 0.15 * sin(uTime * (6.0 + 18.0 * h * h) + s * 9.0 + id * 6.0);
+  float glow = uCrackGlow * (0.4 + rimDark) + h * h * 1.4;
+  vec3 hotCol = mix(uPadEmber, vec3(1.0, 0.7, 0.25), smoothstep(0.7, 1.0, h));
+  vec3 e = hotCol * seam * glow * flick + uPadEmber * h * h * 0.35 * (1.0 - bevel);
+  padEmit = mix(padEmit, e, uPadStone);
   return c;
 }
 `;

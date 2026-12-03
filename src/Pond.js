@@ -188,7 +188,7 @@ vec4 padBoilRing(vec2 w, float t){
     vec2 dv=w-pr.xy; float R=pr.z, d=length(dv), rn=d/R;
     if(rn<0.92||rn>1.6) continue;
     // hot shimmer band pressed against the pad
-    float band=smoothstep(1.55,1.0,rn)*smoothstep(0.92,1.02,rn)*uPadHeat;
+    float band=smoothstep(1.55,1.0,rn)*smoothstep(0.92,1.02,rn)*uPadHeat*pr.w;
     acc.rgb+=mix(vec3(1.0,0.85,0.7),uLavaHot,uLavaMix)*band*(0.08+0.06*wNoise(w*3.0+t*1.5));
     float cells=floor(10.0+R*4.0);
     float ang=atan(dv.y,dv.x)/6.2831+0.5;
