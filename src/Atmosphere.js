@@ -341,11 +341,11 @@ ${SWAY_GLSL}`)
     // Ash catches a neutral glow of its own, so the greys survive the red sky light.
     totalEmissiveRadiance += vec3(dot(diffuseColor.rgb, vec3(0.3, 0.4, 0.3))) * 0.45 * burnt;
     // Painted embers (smouldering tips, glowing roots, bark seams) burn bright.
-    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.72, 0.3), reedHot * 0.5) * reedHot * uReedEmber * burnt * (1.8 + 1.4 * max(vBurn, 0.0));
+    totalEmissiveRadiance += mix(vec3(1.0, 0.55, 0.12), vec3(1.0, 0.78, 0.32), reedHot * 0.5) * reedHot * uReedEmber * burnt * (1.8 + 1.4 * max(vBurn, 0.0));
 #ifndef REED_TREE
     // Every burnt blade smoulders at its very tip (v = 0 is the tip row of each strip).
     float tipGlow = 1.0 - smoothstep(0.0, 0.09, vMapUv.y);
-    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.75, 0.35), tipGlow * 0.6) * tipGlow * uReedEmber * burnt * (0.8 + 1.6 * max(vBurn, 0.0));
+    totalEmissiveRadiance += mix(vec3(1.0, 0.5, 0.08), vec3(1.0, 0.72, 0.2), tipGlow * 0.6) * tipGlow * uReedEmber * burnt * (0.5 + 1.0 * max(vBurn, 0.0));
 #endif
   }`);
   };
@@ -654,7 +654,7 @@ varying float vA; varying float vHot;
 void main(){
   float d = length(gl_PointCoord - 0.5);
   float core = 1.0 - smoothstep(0.05, 0.22, d), halo = 1.0 - smoothstep(0.1, 0.5, d);
-  vec3 c = mix(uColor, vec3(1.0, 0.85, 0.45), vHot * 0.7);
+  vec3 c = mix(mix(uColor, vec3(1.0, 0.62, 0.16), 0.75), vec3(1.0, 0.86, 0.42), vHot * 0.6);
   gl_FragColor = vec4(c * (core * 4.0 + halo * 1.1) * vA, 1.0);
 }`,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
