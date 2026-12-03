@@ -109,6 +109,7 @@ export class Bass {
     this._pads = pads;
     if (this.state === 'lurk' && this.wantLava !== (this.skin === this.skins.lava))
       this._use(this.wantLava ? this.skins.lava : this.skins.marsh);
+    this._unboostJaw();
     this.mixer.update(dt);
     if (this.state === 'ambush') this._boostJaw();
     this.t += dt;
@@ -347,9 +348,20 @@ export class Bass {
     }
   }
 
+  /**
+   * Put back the clip's own jaw pose before the mixer runs. The mixer only rewrites a bone
+   * when the clip value changes, so during a held pose it would leave last frame's boosted
+   * jaw in place and _boostJaw would boost it again every frame (the gape compounds and the
+   * mesh tears apart).
+   */
+  _unboostJaw() {
+    for (const j of this.jaws) if (j.src) { j.b.quaternion.copy(j.src); j.src = null; }
+  }
+
   /** Scale each jaw bone's swing away from its rest pose by jawBoost (wider gape). */
   _boostJaw() {
     for (const j of this.jaws) {
+      (j.src ??= new THREE.Quaternion()).copy(j.b.quaternion);
       _q.copy(j.rest).invert().multiply(j.b.quaternion);       // delta from rest
       if (_q.w < 0) { _q.x *= -1; _q.y *= -1; _q.z *= -1; _q.w *= -1; }
       const ang = 2 * Math.acos(Math.min(1, _q.w));
