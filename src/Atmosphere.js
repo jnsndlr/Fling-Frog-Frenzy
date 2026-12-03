@@ -184,12 +184,14 @@ function reedMaterial(pond, key) {
     Object.assign(sh.uniforms, reedU, {
       uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway, uReedShove: U.uReedShove,
       uReedScorch: U.uReedScorch, uTime: pond.rippleTime,
+      uReedEmber: U.uReedEmber, uEmberColor: U.uEmberColor,
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec2 uvScorch;
 uniform float uTime, uReedSway, uReedScorch;
 varying float vReedH;
+varying float vBurn;
 ${SWAY_GLSL}`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>
   {
@@ -197,6 +199,9 @@ ${SWAY_GLSL}`)
     // Each clump burns once the scorch level passes its own threshold.
     float burn = step(fract(sin(dot(ip0.xz, vec2(12.9898, 78.233))) * 43758.5453) * 0.98 + 0.01, uReedScorch);
     vMapUv = mix(uv, uvScorch, burn);
+    // Burnt clumps smoulder, each on its own slow flicker.
+    float hb = fract(sin(dot(ip0.xz, vec2(39.3, 11.7))) * 24634.63);
+    vBurn = burn * (0.55 + 0.45 * sin(uTime * (1.5 + hb * 2.0) + hb * 40.0));
   }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
   vReedH = position.y;`)
@@ -247,11 +252,17 @@ ${SWAY_GLSL}`)
   mvPosition = modelViewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uReedColor, uReedTip;\nvarying float vReedH;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uReedColor, uReedTip, uEmberColor;\nuniform float uReedEmber;\nvarying float vReedH;\nvarying float vBurn;')
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
   normal = normalize(vNormal); // same light on both faces (no dark back sides)`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-  diffuseColor.rgb *= mix(uReedColor, uReedTip, smoothstep(1.0, 3.5, vReedH));`);
+  diffuseColor.rgb *= mix(uReedColor, uReedTip, smoothstep(1.0, 3.5, vReedH));`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  if (uReedEmber > 0.0) {
+    // Embers glow in the dark char near the root, fading up the stalk.
+    float dark = 1.0 - smoothstep(0.05, 0.3, dot(diffuseColor.rgb, vec3(0.33)));
+    totalEmissiveRadiance += uEmberColor * uReedEmber * max(vBurn, 0.0) * dark * (1.0 - smoothstep(0.2, 1.6, vReedH));
+  }`);
   };
   mat.customProgramCacheKey = () => key;
   return mat;

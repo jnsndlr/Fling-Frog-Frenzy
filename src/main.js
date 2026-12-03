@@ -6,8 +6,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const makeLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js';
-import { Pond } from './Pond.js';
-import { THEMES, SCHEMA, applyTheme } from './themes.js';
+import { Pond, MAX_PAD_RING } from './Pond.js';
+import { THEMES, SCHEMA, applyTheme, lerpTheme } from './themes.js';
 import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
@@ -216,11 +216,45 @@ const themeTargets = {
   basinMat: pond.basinMat, bankMat: pond.bankMat,
   padUniforms: lilyPads.material.userData.paintUniforms, padMat: lilyPads.material,
 };
-let themeName = 'marsh';
+let themeName = 'marsh';           // the theme the Look tab is editing
+let themeBlend = 0;                // 0 = marsh .. 1 = lava (what is on screen)
+const THEME_DEFAULTS = JSON.parse(JSON.stringify(THEMES));
 const theme = { ...THEMES[themeName] };
-applyTheme(theme, themeTargets);
+/** Show lerpTheme(marsh, lava, t). Hook for the in-round lava transition (not wired yet). */
+function setThemeBlend(t) {
+  themeBlend = Math.min(1, Math.max(0, t));
+  lerpTheme(THEMES.marsh, THEMES.lava, themeBlend, theme);
+  applyTheme(theme, themeTargets);
+}
+setThemeBlend(0);
 setupLookPanel();
-window.__theme = { get current() { return theme; }, THEMES, apply: (th) => { Object.assign(theme, th); applyTheme(theme, themeTargets); } };
+window.__theme = {
+  get current() { return theme; }, THEMES, get blend() { return themeBlend; }, setBlend: setThemeBlend,
+  apply: (th) => { Object.assign(theme, th); applyTheme(theme, themeTargets); },
+};
+// Boiling-ring pad list for the water shader: the pads nearest the camera, refreshed
+// only while the lava look wants it. Insertion sort over reused arrays (no allocation).
+const ringIdx = new Int16Array(256), ringD = new Float32Array(256);
+function syncPadRing() {
+  const ring = pond.padRing, pads = lilyPads.pads, cx = camera.position.x, cz = camera.position.z;
+  let n = 0;
+  for (let i = 0; i < pads.length && i < 256; i++) {
+    const p = pads[i];
+    if (p.underTimer > 0 || p.swallowed) continue;
+    const d = (p.x - cx) ** 2 + (p.z - cz) ** 2;
+    let j = Math.min(n, MAX_PAD_RING);
+    if (j === MAX_PAD_RING && d >= ringD[j - 1]) continue;
+    if (j === MAX_PAD_RING) j--;
+    while (j > 0 && ringD[j - 1] > d) { ringD[j] = ringD[j - 1]; ringIdx[j] = ringIdx[j - 1]; j--; }
+    ringD[j] = d; ringIdx[j] = i;
+    if (n < MAX_PAD_RING) n++;
+  }
+  for (let k = 0; k < MAX_PAD_RING; k++) {
+    if (k >= n) { ring[k].w = 0; continue; }
+    const p = pads[ringIdx[k]];
+    ring[k].set(p.x, p.z, p.r * (p.shrink ?? 1), 1);
+  }
+}
 const splash = new Splash(pond.waterLevel);
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
@@ -1474,6 +1508,7 @@ function animate(now) {
   }
 
   lilyPads.update(elapsedTime, camera.position);
+  if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   splash.update(dt);
   coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
   bugs?.updatePiles(dt);
@@ -1829,35 +1864,46 @@ function setupLookPanel() {
     } else {
       el.type = 'range'; el.min = p.min; el.max = p.max; el.step = p.step;
       const val = document.createElement('span');
+      val.id = id + 'Val'; // so the generic readout pass doesn't add a second, stale one
       label.append(' — ', val);
       el.addEventListener('input', () => { val.textContent = el.value; });
       inputs[p.key + 'Val'] = val;
     }
     el.addEventListener('input', () => {
-      theme[p.key] = p.type === 'color' ? el.value : parseFloat(el.value);
-      applyTheme(theme, themeTargets);
+      // Edits go into the selected theme; the screen shows the current blend of both.
+      THEMES[themeName][p.key] = p.type === 'color' ? el.value : parseFloat(el.value);
+      setThemeBlend(themeBlend);
     });
     inputs[p.key] = el;
     row.append(label, el);
     box.append(row);
   }
+  const blendEl = document.getElementById('themeBlend');
+  const blendVal = document.getElementById('themeBlendVal');
   const sync = () => {
+    const src = THEMES[themeName];
     for (const p of SCHEMA) {
-      inputs[p.key].value = theme[p.key];
-      if (inputs[p.key + 'Val']) inputs[p.key + 'Val'].textContent = theme[p.key];
+      inputs[p.key].value = src[p.key];
+      if (inputs[p.key + 'Val']) inputs[p.key + 'Val'].textContent = src[p.key];
     }
+    blendEl.value = themeBlend; blendVal.textContent = (+themeBlend).toFixed(2);
   };
+  // Picking a theme edits it and snaps the preview to it (marsh = 0, lava = 1).
   const load = (name) => {
     themeName = name;
-    Object.assign(theme, THEMES[name]);
-    applyTheme(theme, themeTargets);
+    setThemeBlend(name === 'lava' ? 1 : 0);
     sync();
   };
+  blendEl.addEventListener('input', () => { setThemeBlend(parseFloat(blendEl.value)); blendVal.textContent = (+themeBlend).toFixed(2); });
   sel.addEventListener('change', () => load(sel.value));
-  document.getElementById('btnResetTheme').addEventListener('click', () => load(themeName));
+  document.getElementById('btnResetTheme').addEventListener('click', () => {
+    Object.assign(THEMES[themeName], JSON.parse(JSON.stringify(THEME_DEFAULTS[themeName])));
+    load(themeName);
+  });
   document.getElementById('btnCopyTheme').addEventListener('click', (e) => {
     const r = {};
-    for (const p of SCHEMA) r[p.key] = p.type === 'num' ? +(+theme[p.key]).toFixed(3) : theme[p.key];
+    const src = THEMES[themeName];
+    for (const p of SCHEMA) r[p.key] = p.type === 'num' ? +(+src[p.key]).toFixed(3) : src[p.key];
     navigator.clipboard?.writeText(`export const ${themeName} = ${JSON.stringify(r, null, 2)};`);
     e.target.textContent = 'Copied!';
     setTimeout(() => { e.target.textContent = 'Copy theme JSON'; }, 1200);

@@ -14,6 +14,7 @@ const SWELL_A = new THREE.Vector4(0.25, 0, 0.9, 0.05);
 const SWELL_B = new THREE.Vector4(0.08, 0.31, -1.1, 0.04);
 
 const MAX_RIPPLES = 8;
+export const MAX_PAD_RING = 32; // nearest pads the boiling-edge ring circles (lava look)
 // Basin drops to full depth by this normalised radius (shallows = the band beyond it).
 const SHELF_IN = 0.5;
 
@@ -50,6 +51,10 @@ uniform float uWaterGlow, uAbsorb, uFresnel, uCausticGain, uGlintGain, uCapGain,
 #define GLINT_GAIN    uGlintGain
 #define CAP_GAIN      uCapGain
 #define CAP_COVER     uCapCover
+// Lava look (off in the marsh: every lava branch is skipped while its amount is 0).
+uniform vec3 uLavaCool, uLavaHot, uLavaBright, uLavaCrustCol;
+uniform float uLavaMix, uLavaHeat, uLavaRiver, uLavaCrust, uLavaFlow, uPadBoil, uPadHeat;
+uniform vec4 uPadRing[${MAX_PAD_RING}];   // (x, z, radius, 1 = live pad)
 
 float wHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
 vec2 wHash2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
@@ -123,6 +128,96 @@ float caustic(vec2 world, float t){
   float c1=1.0-smoothstep(0.0,wv,e1), c2=1.0-smoothstep(0.0,wv*0.8,e2);
   return c1*0.65+c2*0.4+c1*c2*0.9;
 }
+// ---- Lava: one heat value through a black-body ramp ----
+vec2 lavaCells(vec2 p, float t){
+  vec2 i=floor(p), f=fract(p); float d1=8.0, d2=8.0, id=0.0;
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+    vec2 g=vec2(x,y), h=wHash2(i+g), o=0.5+0.4*sin(t+6.2831*h), r=g+o-f; float d=dot(r,r);
+    if(d<d1){d2=d1;d1=d;id=h.x;} else if(d<d2){d2=d;}
+  }
+  return vec2(sqrt(d2)-sqrt(d1), id);
+}
+vec3 lavaRamp(float k){
+  vec3 c=mix(uLavaCool*0.7,uLavaCool,smoothstep(0.0,0.2,k));
+  c=mix(c,uLavaHot,smoothstep(0.2,0.56,k));
+  c=mix(c,uLavaBright,smoothstep(0.6,0.95,k));
+  return c*(1.0+0.5*smoothstep(1.0,1.4,k));
+}
+// Churning pools with bright rivers along the seams, a fine crackle, sparks, and a
+// cooled crust skinning over against the bank. Metres; stir = splash ripple energy.
+vec3 lavaSurface(vec2 w, float tReal, float stir){
+  float t=tReal*uLavaFlow;
+  vec2 p=w/15.0;
+  vec2 flow=vec2(wNoise(p+vec2(t*0.022,-t*0.016)),wNoise(p+5.2+vec2(-t*0.018,t*0.02)))-0.5;
+  flow+=0.25*(vec2(wNoise(p*3.1-t*0.04),wNoise(p*3.1+8.3+t*0.035))-0.5);
+  vec2 q=w+flow*8.0;
+  float hot=smoothstep(0.4,0.72,wNoise(p*0.7+3.1+vec2(t*0.01,t*0.007)));
+  vec2 pool=lavaCells(q/9.0,t*0.1);
+  float width=0.2*(0.16+0.84*hot*hot);
+  float river=exp(-pool.x/width);
+  float core=1.0-smoothstep(0.0,width*0.35,pool.x);
+  float cool=smoothstep(0.12,0.8,pool.y)*smoothstep(0.05,0.42,pool.x);
+  float lip=smoothstep(0.02,0.12,pool.x)*(1.0-smoothstep(0.12,0.3,pool.x));
+  vec2 fq=q+0.9*(vec2(wNoise(q/2.1),wNoise(q/2.1+4.7))-0.5);
+  float fine=cellEdge(fq/2.8+7.7,t*0.16+2.0);
+  float crack=exp(-fine/(0.03+0.05*wNoise(q/4.5+2.2)));
+  float body=wNoise(q/3.2+flow*1.6+vec2(t*0.03,-t*0.02))*0.65+wNoise(q/1.3+flow*3.0)*0.35;
+  float k=uLavaHeat+(body-0.5)*0.4+0.08*hot;
+  k-=cool*0.35*(0.75+0.5*body);
+  k+=lip*0.07*cool;
+  k+=crack*0.17*(0.6+0.8*hot)*(1.0-0.45*cool);
+  k+=river*uLavaRiver*(0.5+0.5*hot)+core*0.2*(0.4+0.6*hot);
+  k*=1.0+0.06*sin(t*0.8+pool.y*40.0);
+  vec2 sp=q/0.6;
+  float spark=step(0.965,wHash(floor(sp)))*(1.0-smoothstep(0.1,0.34,length(fract(sp)-0.5)));
+  k+=spark*0.45*(0.5+0.5*sin(t*3.0+wHash(floor(sp)+9.1)*40.0))*(0.25+0.75*river);
+  k+=stir*0.4;
+  vec3 col=lavaRamp(k)+uLavaHot*0.16*river*hot;
+  float dC=length(w), sr=shoreR(w);
+  float shore=smoothstep(sr-7.0,sr-0.4,dC);
+  float crust=shore*smoothstep(0.03,0.2,min(pool.x,fine*0.6+0.04))*uLavaCrust;
+  return mix(col,uLavaCrustCol*(0.7+0.6*body),crust);
+}
+// Boiling ring hugging each pad's edge: bubbles in water, swelling domes that
+// burst in lava. Returns premultiplied-ish colour + coverage.
+vec4 padBoilRing(vec2 w, float t){
+  vec4 acc=vec4(0.0);
+  for(int i=0;i<${MAX_PAD_RING};i++){
+    vec4 pr=uPadRing[i];
+    if(pr.w<=0.0) continue;
+    vec2 dv=w-pr.xy; float R=pr.z, d=length(dv), rn=d/R;
+    if(rn<0.92||rn>1.6) continue;
+    // hot shimmer band pressed against the pad
+    float band=smoothstep(1.55,1.0,rn)*smoothstep(0.92,1.02,rn)*uPadHeat;
+    acc.rgb+=mix(vec3(1.0,0.85,0.7),uLavaHot,uLavaMix)*band*(0.08+0.06*wNoise(w*3.0+t*1.5));
+    float cells=floor(10.0+R*4.0);
+    float ang=atan(dv.y,dv.x)/6.2831+0.5;
+    for(int ring=0;ring<2;ring++){
+      float off=float(ring)*0.5;
+      float cell=mod(floor(ang*cells+off),cells);
+      float h1=wHash(vec2(cell,float(i)*3.7+off)), h2=wHash(vec2(cell+3.1,float(i)*1.3+off));
+      if(h1>uPadBoil*1.15) continue;
+      float life=fract(t*mix(0.9+1.6*uPadBoil,0.4+0.45*uPadBoil,uLavaMix)*(0.7+0.6*h2)+h1*7.0+off*3.0);
+      float a=(cell+0.5-off)/cells*6.2831-3.14159;
+      vec2 c=pr.xy+vec2(cos(a),sin(a))*R*(1.1+0.26*h2);
+      float full=R*mix(0.04+0.08*h1,0.08+0.1*h1,uLavaMix);
+      float size=full*(0.3+0.7*pow(min(life/0.8,1.0),0.6));
+      float bd=length(w-c), e=0.04;
+      float fade=1.0-smoothstep(0.8,1.0,life);
+      float top=1.0-clamp(bd/size,0.0,1.0);
+      float dome=(1.0-smoothstep(size-e,size+e,bd))*fade;
+      float rim=(1.0-smoothstep(e,e*3.0,abs(bd-size)))*fade;
+      // water: a bright rim and faint fill; lava: a dark skin stretched hot over the top
+      vec3 skin=mix(uLavaCool,uLavaHot,smoothstep(0.0,0.5,top));
+      skin=mix(skin,uLavaBright,smoothstep(0.15,0.95,top)*life*life);
+      vec3 bc=mix(uWaterFoam*(rim*0.85+dome*0.2),skin*dome+uLavaBright*rim*smoothstep(0.6,0.8,life)*0.7,uLavaMix);
+      float cov=mix(clamp(rim*0.85+dome*0.25,0.0,1.0),dome,uLavaMix);
+      acc.rgb=bc+acc.rgb*(1.0-cov); acc.a=cov+acc.a*(1.0-cov);
+    }
+  }
+  return acc;
+}
+
 // Splash ripples: travelling ring packets that tilt the surface.
 void ripples(vec2 p, inout vec2 slope, inout float foam){
   for(int i=0;i<${MAX_RIPPLES};i++){
@@ -173,6 +268,16 @@ vec4 pondWater(vec2 world, vec3 viewDir, float tReal, out vec2 slope, out float 
   alpha=max(alpha,cap);
   alpha=max(alpha,sparkle);
 
+  if(uLavaMix>0.0){
+    col=mix(col,lavaSurface(world,tReal,foam),uLavaMix);
+    alpha=mix(alpha,1.0,uLavaMix);
+  }
+  if(uPadBoil>0.0||uPadHeat>0.0){
+    vec4 b=padBoilRing(world,tReal);
+    col=b.rgb+col*(1.0-b.a);
+    alpha=max(alpha,b.a);
+  }
+
   // Shade under the bank.
   float dC=length(world);
   col*=mix(1.0,0.86,smoothstep(shoreR(world)-6.0,shoreR(world)+1.0,dC));
@@ -212,6 +317,8 @@ export class Pond {
     this.rippleUniforms = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
     this.rippleRadii = new Array(MAX_RIPPLES).fill(0);
     this.rippleTime = { value: 0 };
+    /** (x, z, r, live) per pad for the lava boiling ring; main.js fills it while padBoil > 0. */
+    this.padRing = Array.from({ length: MAX_PAD_RING }, () => new THREE.Vector4());
     this._rippleNext = 0;
     this._buildBasin();
     this._buildBank();
@@ -502,6 +609,31 @@ export class Pond {
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, map: bankGrassTexture() });
     this.bankMat = mat;
+    // Lava look: the bank chars and smoulders with ember speckle (skipped while bankScorch is 0).
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, { uBankScorch: themeUniforms.uBankScorch, uEmberColor: themeUniforms.uEmberColor, uTime: this.rippleTime });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vBankW;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBankW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec2 vBankW;
+uniform float uBankScorch, uTime;
+uniform vec3 uEmberColor;
+float bkHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+float bkNoise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
+  return mix(mix(bkHash(i),bkHash(i+vec2(1,0)),u.x), mix(bkHash(i+vec2(0,1)),bkHash(i+vec2(1,1)),u.x), u.y); }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  if (uBankScorch > 0.0) {
+    // Burnt patches go to ash; the driest stretches still glow in thin seams.
+    float patchN = bkNoise(vBankW / 6.0);
+    diffuseColor.rgb *= mix(1.0, mix(0.35, 0.75, patchN), uBankScorch);
+    float seam = 1.0 - smoothstep(0.0, 0.06, abs(bkNoise(vBankW / 1.7 + 3.3) - 0.5));
+    float smoulder = smoothstep(0.55, 0.8, patchN) * seam * (0.6 + 0.4 * sin(uTime * 2.0 + patchN * 30.0));
+    totalEmissiveRadiance += uEmberColor * smoulder * uBankScorch * 1.5;
+  }`);
+    };
+    mat.customProgramCacheKey = () => 'pond-bank-scorch';
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -529,6 +661,7 @@ export class Pond {
         uHarm: { value: harm },
         uShelfIn: { value: SHELF_IN },
         uDepth: { value: this.depth },
+        uPadRing: { value: this.padRing },
       });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>

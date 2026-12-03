@@ -36,6 +36,14 @@ export const SCHEMA = [
   ['windBreeze', 'num', 'Props', 0, 1, 0.01], ['windGust', 'num', 'Props', 0, 1.5, 0.01],
   ['moteColor', 'color', 'Props'], ['moteSize', 'num', 'Props', 0, 0.6, 0.01], ['moteRise', 'num', 'Props', -1, 4, 0.05],
   ['moteGlow', 'num', 'Props', 0, 3, 0.05],
+  ['reedEmber', 'num', 'Props', 0, 3, 0.05], ['bankScorch', 'num', 'Props', 0, 1, 0.01],
+  // Lava: the molten surface fades in over the water as lavaMix goes 0 -> 1
+  ['lavaMix', 'num', 'Lava', 0, 1, 0.01],
+  ['lavaCool', 'color', 'Lava'], ['lavaHot', 'color', 'Lava'], ['lavaBright', 'color', 'Lava'], ['lavaCrustCol', 'color', 'Lava'],
+  ['lavaHeat', 'num', 'Lava', 0, 1, 0.01], ['lavaRiver', 'num', 'Lava', 0, 1.5, 0.01],
+  ['lavaCrust', 'num', 'Lava', 0, 1, 0.01], ['lavaFlow', 'num', 'Lava', 0, 3, 0.01],
+  ['emberColor', 'color', 'Lava'],
+  ['padHeat', 'num', 'Lava', 0, 1, 0.01], ['padChar', 'num', 'Lava', 0, 1, 0.01], ['padBoil', 'num', 'Lava', 0, 1, 0.01],
 ].map(([key, type, group, min, max, step]) => ({ key, type, group, min, max, step }));
 
 /** Lily Marsh: lush, sunny late-morning pond. */
@@ -56,6 +64,11 @@ export const marsh = {
   reedColor: '#ffffff', reedTip: '#ffffff', reedSway: 1, reedScorch: 0,
   reedShove: 1, windBreeze: 0.2, windGust: 0.8, // breeze/gust lean: 1 bends a soft reed ~45°
   moteColor: '#fff6c0', moteSize: 0.16, moteRise: 0.25, moteGlow: 0.8,
+  // Lava-only features: all off in the marsh (colours match lava so a blend only ramps amounts).
+  reedEmber: 0, bankScorch: 0,
+  lavaMix: 0, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
+  lavaHeat: 0.4, lavaRiver: 0.5, lavaCrust: 0.85, lavaFlow: 1,
+  emberColor: '#ff6a1a', padHeat: 0, padChar: 0, padBoil: 0,
   // Reed bed layout (built once, not blended): ONE mix from the waterline to the
   // outer edge so the landing band never reads as its own zone. Only the mesh detail
   // (segments, shadow casting) changes past nearOut, which the eye can't pick out.
@@ -68,13 +81,38 @@ export const marsh = {
   },
 };
 
-export const THEMES = { marsh };
+/** Lava Pond: the same pond boiled over. Molten pools, charred pads, burnt reeds, embers. */
+export const lava = {
+  skyTop: '#2a0d0c', skyHorizon: '#7a2c16', skyGlow: '#ff8a3c',
+  fogNear: 40, fogFar: 240, exposure: 1.05,
+  sunColor: '#ff9a5c', sunIntensity: 1.0, sunAzimuth: 48, sunElevation: 38,
+  hemiSky: '#8a3a22', hemiGround: '#1a0805', hemiIntensity: 0.7,
+  rimColor: '#ff7a30', rimIntensity: 1.3,
+  underColor: '#ff5a10', underIntensity: 1.6,
+  waterShallow: '#7a1a08', waterDeep: '#3a0804', waterReflect: '#8a3018',
+  waterFoam: '#ffc860', waterGlow: 0.35,
+  absorb: 0.4, fresnel: 0.1, causticGain: 0, glintGain: 0,
+  capGain: 0, capCover: 0, waveSpeed: 0.4,
+  bedTint: '#3a2a24', bankTint: '#5a4a42',
+  padDark: '#4a5226', padMid: '#7a702e', padLight: '#a8823a', padHi: '#c89440',
+  padCore: '#3a2a14', padRim: '#5a1a08', padEmissive: 0.2,
+  reedColor: '#8a7a70', reedTip: '#6a5a52', reedSway: 0.6, reedScorch: 1,
+  reedShove: 1, windBreeze: 0.35, windGust: 0.6,
+  moteColor: '#ff9a3a', moteSize: 0.2, moteRise: 2.2, moteGlow: 2.2,
+  reedEmber: 1.2, bankScorch: 1,
+  lavaMix: 1, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
+  lavaHeat: 0.28, lavaRiver: 0.4, lavaCrust: 0.85, lavaFlow: 1,
+  emberColor: '#ff6a1a', padHeat: 0.5, padChar: 0.4, padBoil: 0.8,
+};
+
+export const THEMES = { marsh, lava };
 
 const _ca = new THREE.Color(), _cb = new THREE.Color();
 /** Blend two themes into `out` (reused, no allocation beyond the colour strings). */
 export function lerpTheme(a, b, t, out = {}) {
   for (const { key, type } of SCHEMA) {
-    if (type === 'color') out[key] = '#' + _ca.set(a[key]).lerp(_cb.set(b[key]), t).getHexString();
+    if (t <= 0 || t >= 1) out[key] = (t <= 0 ? a : b)[key]; // ends are exact, no colour round-trip
+    else if (type === 'color') out[key] = '#' + _ca.set(a[key]).lerp(_cb.set(b[key]), t).getHexString();
     else out[key] = a[key] + (b[key] - a[key]) * t;
   }
   return out;
@@ -97,6 +135,11 @@ export const themeUniforms = {
   uWindBreeze: { value: 0.2 }, uWindGust: { value: 0.8 },
   uMoteColor: { value: new THREE.Color() }, uMoteSize: { value: 0.16 }, uMoteRise: { value: 0.25 },
   uMoteGlow: { value: 0.8 },
+  uReedEmber: { value: 0 }, uBankScorch: { value: 0 }, uEmberColor: { value: new THREE.Color() },
+  uLavaMix: { value: 0 }, uLavaCool: { value: new THREE.Color() }, uLavaHot: { value: new THREE.Color() },
+  uLavaBright: { value: new THREE.Color() }, uLavaCrustCol: { value: new THREE.Color() },
+  uLavaHeat: { value: 0.4 }, uLavaRiver: { value: 0.5 }, uLavaCrust: { value: 0.85 }, uLavaFlow: { value: 1 },
+  uPadBoil: { value: 0 }, uPadHeat: { value: 0 },
 };
 
 /**
@@ -135,9 +178,16 @@ export function applyTheme(th, t) {
   P.uDark.value.set(th.padDark); P.uMid.value.set(th.padMid); P.uLight.value.set(th.padLight);
   P.uHi.value.set(th.padHi); P.uCore.value.set(th.padCore); P.uRimCol.value.set(th.padRim);
   t.padMat.emissive.set(th.padMid).multiplyScalar(th.padEmissive);
+  P.uPadHeat.value = th.padHeat; P.uPadChar.value = th.padChar; P.uPadEmber.value.set(th.emberColor);
+  U.uPadHeat.value = th.padHeat; U.uPadBoil.value = th.padBoil;
 
   U.uReedColor.value.set(th.reedColor); U.uReedTip.value.set(th.reedTip); U.uReedSway.value = th.reedSway; U.uReedScorch.value = th.reedScorch;
   U.uReedShove.value = th.reedShove; U.uWindBreeze.value = th.windBreeze; U.uWindGust.value = th.windGust;
   U.uMoteColor.value.set(th.moteColor); U.uMoteSize.value = th.moteSize;
   U.uMoteRise.value = th.moteRise; U.uMoteGlow.value = th.moteGlow;
+  U.uReedEmber.value = th.reedEmber; U.uBankScorch.value = th.bankScorch; U.uEmberColor.value.set(th.emberColor);
+  U.uLavaMix.value = th.lavaMix; U.uLavaCool.value.set(th.lavaCool); U.uLavaHot.value.set(th.lavaHot);
+  U.uLavaBright.value.set(th.lavaBright); U.uLavaCrustCol.value.set(th.lavaCrustCol);
+  U.uLavaHeat.value = th.lavaHeat; U.uLavaRiver.value = th.lavaRiver; U.uLavaCrust.value = th.lavaCrust;
+  U.uLavaFlow.value = th.lavaFlow;
 }

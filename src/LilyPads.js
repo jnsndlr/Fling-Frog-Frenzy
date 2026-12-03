@@ -320,6 +320,7 @@ export class LilyPads {
 
   /** Update every pad's bob, including pads outside both camera and shadow views. */
   update(time, cameraPosition) {
+    this.material.userData.paintUniforms.uTime.value = time;
     for (const batch of this.batches) {
       const { mesh, pads, bend, fold } = batch;
       batchBounds.makeEmpty();
@@ -667,6 +668,9 @@ function padMaterial() {
     uLightAmt: { value: P.lightAmt }, uEdgeDark: { value: P.edgeDark },
     uEdgeWidth: { value: P.edgeWidth }, uCoreSize: { value: P.coreSize },
     uBias: { value: P.bias },
+    // Lava look (themes.js): 0 in the marsh, so the paint is untouched there.
+    uPadHeat: { value: 0 }, uPadChar: { value: 0 }, uPadEmber: { value: new THREE.Color('#ff6a1a') },
+    uTime: { value: 0 },
   };
   const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0 });
   mat.userData.paintUniforms = uniforms; // themes.js writes pad colours here
@@ -701,7 +705,9 @@ vSeed = aSeed;`);
       .replace('#include <common>', `#include <common>
 ${PAINT_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-diffuseColor.rgb *= paintPad(vPadP, vSeed);`);
+diffuseColor.rgb *= paintPad(vPadP, vSeed);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += padEmit;`);
   };
   mat.customProgramCacheKey = () => 'lilypad-paint-bend';
   return mat;
@@ -752,6 +758,9 @@ const PAINT_GLSL = /* glsl */ `
 varying vec2 vPadP;
 varying float vSeed;
 uniform vec3 uDark, uMid, uLight, uHi, uCore, uRimCol;
+uniform float uPadHeat, uPadChar, uTime;
+uniform vec3 uPadEmber;
+vec3 padEmit = vec3(0.0);
 uniform float uStreaks, uStreakFreq, uBlotch, uBlotchFreq, uWarp, uLevels, uSoft,
   uGrain, uLightAngle, uLightAmt, uEdgeDark, uEdgeWidth, uCoreSize, uBias;
 
@@ -802,6 +811,20 @@ vec3 paintPad(vec2 p, float seed) {
   c = mix(c, uRimCol, edge * uEdgeDark);
   float g = padNoise(vec3(dir * 60.0, rw * 6.0 + s)) - 0.5;
   g += (padNoise(vec3(p * 55.0, s + 3.0)) - 0.5) * 0.6;
-  return c * (1.0 + g * uGrain);
+  c *= 1.0 + g * uGrain;
+  if (uPadHeat > 0.0 || uPadChar > 0.0) {
+    // Heat flushes the leaf red from the rim in; char creeps in as blotches of black
+    // with ember veins glowing along the leaf's radial ribs, brightest at the edge.
+    float rimIn = smoothstep(0.35, 1.0, rw);
+    c = mix(c, c * vec3(1.55, 0.6, 0.42), uPadHeat * (0.45 + 0.55 * rimIn));
+    float charN = padFbm(vec3(pw * 2.4, s + 11.0)) + rimIn * 0.35;
+    float charred = smoothstep(0.95 - uPadChar * 0.8, 1.05 - uPadChar * 0.8, charN);
+    c = mix(c, vec3(0.06, 0.045, 0.04) * (1.0 + g * 2.0), charred * min(uPadChar * 1.6, 1.0));
+    float vein = 1.0 - smoothstep(0.0, 0.05, abs(padNoise(vec3(dir * 9.0, rw * 2.5 + s)) - 0.5));
+    vein *= smoothstep(0.1, 0.5, rw);
+    float pulse = 0.75 + 0.25 * sin(uTime * 3.0 + s * 9.0 + rw * 6.0);
+    padEmit = uPadEmber * (vein * charred * uPadChar * 1.6 + edge * uPadHeat * 0.9) * pulse;
+  }
+  return c;
 }
 `;
