@@ -442,11 +442,11 @@ const SHORE_BOUNCE = 0.2;
 const CAPTURE = {
   // Ported from Fling-Frog's FrogMotion: snag a pad within captureScale·r of its center,
   // then a near-critically-damped spring (ζ≈0.94) hauls the frog onto it.
-  captureScale: 2.0, // capture radius = pad r × this (horizontal distance to center)
+  captureScale: 2.5, // capture radius = pad r × this (horizontal distance to center)
   breakScale: 1.55,  // let go if the frog gets farther than captureRadius × this
   maxHSpeed: 35.5,    // only capture when slower than this horizontally (m/s)
   apexVy: 0.0,       // and only past the apex (vertical speed below this), so fast flings aren't grabbed early
-  maxHeight: 2.0,    // and no higher than this above the pad surface (m)
+  maxHeight: 3.0,    // and no higher than this above the pad surface (m)
   steer: 18.0,       // spring stiffness k (1/s²)
   damp: 8.0,         // spring damping c (1/s)
   pull: 0.0,         // extra downward tongue yank while hooked (m/s²); FF has none
