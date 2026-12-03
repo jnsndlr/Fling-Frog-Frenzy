@@ -37,6 +37,7 @@ export const SCHEMA = [
   ['moteColor', 'color', 'Props'], ['moteSize', 'num', 'Props', 0, 0.6, 0.01], ['moteRise', 'num', 'Props', -1, 4, 0.05],
   ['moteGlow', 'num', 'Props', 0, 3, 0.05],
   ['reedEmber', 'num', 'Props', 0, 3, 0.05], ['bankScorch', 'num', 'Props', 0, 1, 0.01],
+  ['windEmbers', 'num', 'Props', 0, 3, 0.05],
   // Lava: the molten surface fades in over the water as lavaMix goes 0 -> 1
   ['lavaMix', 'num', 'Lava', 0, 1, 0.01],
   ['lavaCool', 'color', 'Lava'], ['lavaHot', 'color', 'Lava'], ['lavaBright', 'color', 'Lava'], ['lavaCrustCol', 'color', 'Lava'],
@@ -68,7 +69,7 @@ export const marsh = {
   reedShove: 1, windBreeze: 0.2, windGust: 0.8, // breeze/gust lean: 1 bends a soft reed ~45°
   moteColor: '#fff6c0', moteSize: 0.16, moteRise: 0.25, moteGlow: 0.8,
   // Lava-only features: all off in the marsh (colours match lava so a blend only ramps amounts).
-  reedEmber: 0, bankScorch: 0,
+  reedEmber: 0, bankScorch: 0, windEmbers: 0,
   lavaMix: 0, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
   lavaHeat: 0.4, lavaRiver: 0.5, lavaCrust: 0.85, lavaFlow: 1,
   emberColor: '#ff6a1a', padHeat: 0, padChar: 0, padBoil: 0,
@@ -103,7 +104,7 @@ export const lava = {
   reedColor: '#e2d6cc', reedTip: '#c8bcb2', reedSway: 0.6, reedScorch: 1,
   reedShove: 1, windBreeze: 0.35, windGust: 0.6,
   moteColor: '#ff9a3a', moteSize: 0.2, moteRise: 2.2, moteGlow: 2.2,
-  reedEmber: 1.2, bankScorch: 1,
+  reedEmber: 1.2, bankScorch: 1, windEmbers: 1,
   lavaMix: 1, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
   lavaHeat: 0.28, lavaRiver: 0.4, lavaCrust: 0.85, lavaFlow: 1,
   emberColor: '#ff6a1a', padHeat: 0.5, padChar: 0.4, padBoil: 0,
@@ -140,7 +141,7 @@ export const themeUniforms = {
   uWindBreeze: { value: 0.2 }, uWindGust: { value: 0.8 },
   uMoteColor: { value: new THREE.Color() }, uMoteSize: { value: 0.16 }, uMoteRise: { value: 0.25 },
   uMoteGlow: { value: 0.8 },
-  uReedEmber: { value: 0 }, uBankScorch: { value: 0 }, uEmberColor: { value: new THREE.Color() },
+  uReedEmber: { value: 0 }, uWindEmbers: { value: 0 }, uBankScorch: { value: 0 }, uEmberColor: { value: new THREE.Color() },
   uLavaMix: { value: 0 }, uLavaCool: { value: new THREE.Color() }, uLavaHot: { value: new THREE.Color() },
   uLavaBright: { value: new THREE.Color() }, uLavaCrustCol: { value: new THREE.Color() },
   uLavaHeat: { value: 0.4 }, uLavaRiver: { value: 0.5 }, uLavaCrust: { value: 0.85 }, uLavaFlow: { value: 1 },
@@ -191,7 +192,7 @@ export function applyTheme(th, t) {
   U.uReedShove.value = th.reedShove; U.uWindBreeze.value = th.windBreeze; U.uWindGust.value = th.windGust;
   U.uMoteColor.value.set(th.moteColor); U.uMoteSize.value = th.moteSize;
   U.uMoteRise.value = th.moteRise; U.uMoteGlow.value = th.moteGlow;
-  U.uReedEmber.value = th.reedEmber; U.uBankScorch.value = th.bankScorch; U.uEmberColor.value.set(th.emberColor);
+  U.uReedEmber.value = th.reedEmber; U.uWindEmbers.value = th.windEmbers; U.uBankScorch.value = th.bankScorch; U.uEmberColor.value.set(th.emberColor);
   U.uLavaMix.value = th.lavaMix; U.uLavaCool.value.set(th.lavaCool); U.uLavaHot.value.set(th.lavaHot);
   U.uLavaBright.value.set(th.lavaBright); U.uLavaCrustCol.value.set(th.lavaCrustCol);
   U.uLavaHeat.value = th.lavaHeat; U.uLavaRiver.value = th.lavaRiver; U.uLavaCrust.value = th.lavaCrust;

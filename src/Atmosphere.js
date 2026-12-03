@@ -206,6 +206,7 @@ function treeGeometry(rand) {
 
 // Wind + shove uniforms shared by both reed materials (Reeds.update fills them).
 const SHOVES = 8, PUSHERS = 4;
+const windDrift = { value: new THREE.Vector2() };   // integrated wind (m), for blown embers
 const reedU = {
   uBreeze: { value: new THREE.Vector3(1, 0, 0.2) },          // xz dir, z = strength
   uGust: { value: new THREE.Vector4(1, 0, -99, 0) },         // xy dir, z = time since blow at origin, w = peak
@@ -340,7 +341,12 @@ ${SWAY_GLSL}`)
     // Ash catches a neutral glow of its own, so the greys survive the red sky light.
     totalEmissiveRadiance += vec3(dot(diffuseColor.rgb, vec3(0.3, 0.4, 0.3))) * 0.45 * burnt;
     // Painted embers (smouldering tips, glowing roots, bark seams) burn bright.
-    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.72, 0.3), reedHot * 0.5) * reedHot * uReedEmber * burnt * (0.9 + 0.8 * max(vBurn, 0.0));
+    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.72, 0.3), reedHot * 0.5) * reedHot * uReedEmber * burnt * (1.8 + 1.4 * max(vBurn, 0.0));
+#ifndef REED_TREE
+    // Every burnt blade smoulders at its very tip (v = 0 is the tip row of each strip).
+    float tipGlow = 1.0 - smoothstep(0.0, 0.09, vMapUv.y);
+    totalEmissiveRadiance += mix(uEmberColor, vec3(1.0, 0.75, 0.35), tipGlow * 0.6) * tipGlow * uReedEmber * burnt * (0.8 + 1.6 * max(vBurn, 0.0));
+#endif
   }`);
   };
   mat.customProgramCacheKey = () => key;
@@ -515,6 +521,15 @@ export class Reeds {
     reedU.uBreeze.value.set(Math.cos(a), Math.sin(a), breeze);
     reedU.uGust.value.set(Math.cos(g.dir), Math.sin(g.dir), t - g.blowAt, g.peak * U.uWindGust.value);
     reedU.uGustBlow.value = g.blow;
+    // Wind at the pond centre (same shape as reedWind) integrated into a drift for the embers.
+    {
+      const lt = t - g.blowAt - 120 / 45;
+      const env = lt < 0 ? 0.3 * smoothstep(-2, 0, lt) : lt < g.blow ? 0.3 + 0.7 * smoothstep(0, 0.5, lt) : 1 - smoothstep(g.blow, g.blow + 1.6, lt);
+      const gs = g.peak * U.uWindGust.value * env;
+      const wx = Math.cos(a) * breeze + Math.cos(g.dir) * gs, wz = Math.sin(a) * breeze + Math.sin(g.dir) * gs;
+      const d = windDrift.value, k = 9 * Math.min(dt, 0.1);
+      d.x += wx * k; d.y += wz * k;
+    }
 
     for (let i = 0; i < PUSHERS; i++) {
       const p = reedU.uPush.value[i], f = frogs[i];
@@ -591,6 +606,64 @@ void main(){
     this.points = new THREE.Points(g, this.mat);
     this.points.renderOrder = 3;
     this.points.name = 'Motes';
+
+    // Wind-blown embers (lava): sparks carried off the burning bank, drifting downwind
+    // across the pond with a lazy turbulent wobble. Off (no pixels) while windEmbers is 0.
+    const n = 1600, R = 100, H = 12;
+    const ep = new Float32Array(n * 3), es = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      ep[i * 3] = (rand() * 2 - 1) * R; ep[i * 3 + 1] = rand(); ep[i * 3 + 2] = (rand() * 2 - 1) * R;
+      es[i] = rand();
+    }
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+    eg.setAttribute('aSeed', new THREE.BufferAttribute(es, 1));
+    eg.boundingSphere = new THREE.Sphere(new THREE.Vector3(), R * 1.5);
+    this.emberMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: pond.rippleTime, uColor: U.uEmberColor, uAmt: U.uWindEmbers, uDrift: windDrift,
+        uPx: this.mat.uniforms.uPx, uR: { value: R }, uH: { value: H },
+      },
+      vertexShader: /* glsl */ `
+attribute float aSeed;
+uniform float uTime, uPx, uR, uH, uAmt;
+uniform vec2 uDrift;
+varying float vA; varying float vHot;
+void main(){
+  if (uAmt <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; vHot = 0.0; return; }
+  float sp = 0.6 + aSeed * 0.9;                     // light sparks ride the wind faster
+  vec2 xz = position.xz + uDrift * sp;
+  float t = uTime;
+  xz += vec2(sin(t * 0.9 + aSeed * 31.0), cos(t * 0.8 + aSeed * 17.0)) * 1.6;
+  xz = mod(xz + uR, 2.0 * uR) - uR;                 // wrap round the pond
+  // Each spark lives a few seconds: rises from low, flares, cools and fades.
+  float life = fract(t * (0.08 + aSeed * 0.07) + aSeed * 7.3);
+  float y = 0.4 + position.y * uH * 0.45 + life * uH * 0.55 + sin(t * 2.3 + aSeed * 50.0) * 0.5;
+  vec3 p = vec3(xz.x, y, xz.y);
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float fade = smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.6, 1.0, life));
+  float flick = 0.6 + 0.4 * sin(t * (9.0 + aSeed * 8.0) + aSeed * 90.0);
+  vA = fade * flick * uAmt * (1.0 - smoothstep(uR * 0.8, uR, length(xz)));
+  vHot = 1.0 - life;
+  gl_PointSize = max((0.45 + 0.4 * aSeed) * uPx * 300.0 / -mv.z, 2.0 * uPx);
+}`,
+      fragmentShader: /* glsl */ `
+uniform vec3 uColor;
+varying float vA; varying float vHot;
+void main(){
+  float d = length(gl_PointCoord - 0.5);
+  float core = 1.0 - smoothstep(0.05, 0.22, d), halo = 1.0 - smoothstep(0.1, 0.5, d);
+  vec3 c = mix(uColor, vec3(1.0, 0.85, 0.45), vHot * 0.7);
+  gl_FragColor = vec4(c * (core * 4.0 + halo * 1.1) * vA, 1.0);
+}`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.embers = new THREE.Points(eg, this.emberMat);
+    this.embers.renderOrder = 3;
+    this.embers.frustumCulled = false;
+    this.embers.name = 'WindEmbers';
+    this.points.add(this.embers);
   }
   setPixelRatio(pr) { this.mat.uniforms.uPx.value = pr; }
 }
