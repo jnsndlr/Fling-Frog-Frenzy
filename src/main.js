@@ -436,6 +436,8 @@ const LAND_MARGIN = 0.4;
 // there like on a pad (no drowning) and can fling again; past SHORE_BAND m up the bank
 // the reed wall still bounces it back toward the pond.
 const SHORE_BAND = 6;
+// Outer edge of the shore band: share of the outward speed bounced back (0 = dead stop).
+const SHORE_BOUNCE = 0.2;
 // Auto-grab ("pad gravity"): while falling toward water, a slow-enough frog shoots its
 // tongue at a nearby pad and reels itself onto it. Forgiving, fast arcade hopping.
 const CAPTURE = {
@@ -607,7 +609,7 @@ loader.load(
     frogRoot = gltf.scene;
     rivals = new Rivals(frogRoot, {
       scene, pond, lilyPads,
-      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, MAX_PULL, dragDistanceFactor, massFlingFactor,
+      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor, massFlingFactor,
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
       getBugs: () => bugs,
@@ -1122,8 +1124,8 @@ function animate(now) {
         frogState.pos.z = nz * limit;
         const dot = frogState.vel.x * nx + frogState.vel.z * nz;
         if (dot > 0) {
-          frogState.vel.x -= 1.65 * dot * nx;
-          frogState.vel.z -= 1.65 * dot * nz;
+          frogState.vel.x -= (1 + SHORE_BOUNCE) * dot * nx;
+          frogState.vel.z -= (1 + SHORE_BOUNCE) * dot * nz;
         }
       }
 

@@ -378,7 +378,7 @@ export class Rivals {
       const nx = b.pos.x / r, nz = b.pos.z / r;
       b.pos.x = nx * limit; b.pos.z = nz * limit;
       const dot = b.vel.x * nx + b.vel.z * nz;
-      if (dot > 0) { b.vel.x -= 1.65 * dot * nx; b.vel.z -= 1.65 * dot * nz; }
+      if (dot > 0) { const k = 1 + P.SHORE_BOUNCE; b.vel.x -= k * dot * nx; b.vel.z -= k * dot * nz; }
     }
     const hS = Math.hypot(b.vel.x, b.vel.z);
     b.pitch = THREE.MathUtils.lerp(b.pitch, -Math.atan2(b.vel.y, Math.max(hS, 2.5)) * 0.72, 1 - Math.exp(-10 * dt));
