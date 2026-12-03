@@ -205,7 +205,7 @@ function treeGeometry(rand) {
 }
 
 // Wind + shove uniforms shared by both reed materials (Reeds.update fills them).
-const SHOVES = 8, PUSHERS = 4;
+const SHOVES = 8, PUSHERS = 6;   // 4 frogs + the snake's head and neck
 const windDrift = { value: new THREE.Vector2() };   // integrated wind (m), for blown embers
 const reedU = {
   uBreeze: { value: new THREE.Vector3(1, 0, 0.2) },          // xz dir, z = strength

@@ -24,6 +24,7 @@ import { Rivals, DIFFICULTY } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
+import { Snake } from './Snake.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
@@ -610,6 +611,33 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
   warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
 let hawk = null;
+// Snake: lurks in the bank grass, eats a frog that stands on the shore too long.
+let snake = null;
+const snakeFrogs = []; // [{ st, safe }] player + rivals, refilled in place each frame
+loader.loadAsync('./snake.glb').then(gltf => {
+  snake = new Snake(gltf, pond, reeds);
+  scene.add(snake.root);
+  snake.onEat = (st) => {
+    st.onShore = false;
+    if (st !== frogState) {
+      if (!st.coughed) rivals.coughUp(st);
+      st.eaten = true; st.respawnT = Infinity; st.vel.set(0, 0, 0); st.root.visible = false;
+      return;
+    }
+    coughUpBugs(0.25);
+    abortSlingshotPull();
+    frogState.eaten = true;
+    frogState.respawnT = Infinity;
+    frogState.vel.set(0, 0, 0);
+    frogRoot.visible = false;
+  };
+  snake.onDone = () => {
+    if (frogState.eaten && frogState.respawnT === Infinity && !frogState.carried) frogState.respawnT = 1.0;
+    for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.0;
+  };
+  window.__snake = snake;
+  warmShaders();
+}).catch(err => console.error('Failed to load snake.glb', err));
 Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
   hawk = new Hawk(gltf, pond, lavaGltf);
   hawk.viewer = camera;
@@ -1341,6 +1369,7 @@ function animate(now) {
     combat?.update(dt, combatFrogs, camera.quaternion);
     reedFrogs[0] = frogState;
     if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
+    if (snake) { reedFrogs[4] = snake.pushers[0]; reedFrogs[5] = snake.pushers[1]; }
     reeds.update(dt, reedFrogs, lilyPads.bumps);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of frogBurn.lava ? [] : sunkPads) {
@@ -1394,6 +1423,14 @@ function animate(now) {
     if (bassPrey?.stunned && !bassPrey.bassReady && (bass.state === 'stalk' || bass.state === 'warn')) { bass.onWarnCancel?.(); bass._go('lurk'); }
     if (bass) bass.setLava(theme.lavaMix > 0.5);
     if (hawk) hawk.setLava(theme.lavaMix > 0.5);
+    if (snake) {
+      (snakeFrogs[0] ??= { st: frogState }).safe = safe;
+      if (rivals) for (let i = 0; i < rivals.bots.length; i++) {
+        const b = rivals.bots[i];
+        (snakeFrogs[i + 1] ??= { st: b }).st = b; snakeFrogs[i + 1].safe = rivals.safe(b);
+      }
+      snake.update(dt, snakeFrogs);
+    }
     if (bassPrey) bass.update(dt, bassPrey, lilyPads);
     if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
