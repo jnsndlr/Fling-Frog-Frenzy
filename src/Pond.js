@@ -230,6 +230,18 @@ export class Pond {
     return this.radiusAt(Math.atan2(z, x));
   }
 
+  /** Bank surface height at angle theta, u = metres past the shore / bankWidth (matches the bank mesh). */
+  bankY(theta, u) {
+    return this.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(theta * 9 + u * 3) * u;
+  }
+
+  /** Ground height at world (x, z) if it is on the bank (past the shoreline), else null (water). */
+  groundAt(x, z, margin = 0) {
+    const th = Math.atan2(z, x), d = Math.hypot(x, z) - this.radiusAt(th);
+    if (d < margin) return null;
+    return Math.max(this.waterLevel + 0.02, this.bankY(th, Math.max(0, d) / this.bankWidth));
+  }
+
   /** Basin floor height at normalized radius u (0 = centre, 1 = shore). */
   floorAt(u) {
     // Flat-ish bottom easing up into a sloped shelf near the shore.
@@ -479,7 +491,7 @@ export class Pond {
     const geo = this._polarGrid(20, 256, (u, t) => {
       const R = this.radiusAt(t) + u * this.bankWidth;
       // Lip rises just above water at the shore, rolls up, then levels off.
-      const y = this.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(t * 9 + u * 3) * u;
+      const y = this.bankY(t, u);
       return new THREE.Vector3(Math.cos(t) * R, y, Math.sin(t) * R);
     }, (u, t, p, c) => {
       c.copy(mud).lerp(grass, smoothstep(0.02, 0.12, u));

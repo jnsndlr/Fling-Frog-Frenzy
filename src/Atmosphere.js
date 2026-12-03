@@ -6,8 +6,11 @@ import { paintBulrushAtlas, stripUVs } from './reedAtlas.js';
 // ATMOSPHERE — themed set dressing that costs almost nothing per frame:
 //   - SkyDome: gradient sky (zenith → horizon) with a soft sun glow; fog uses the
 //     horizon colour so the far bank melts into it.
-//   - Reeds: instanced reed/cattail clumps ringing the shore, swaying in the vertex
-//     shader (one draw call, shared material).
+//   - Reeds: instanced reed/cattail clumps ringing the shore. All motion is in the
+//     vertex shader: a wind field (wandering breeze with swells rolling downwind,
+//     plus periodic gusts that sweep across the pond as a front), per-blade
+//     stiffness/phase, and spring-like shoves from frogs and pads (a few uniforms
+//     the CPU refreshes each frame; no per-blade CPU work, no allocations).
 //   - Motes: drifting pollen (marsh) / embers (lava) as one Points draw; all
 //     motion lives in the vertex shader, so the CPU never touches them.
 // Every colour comes from the shared theme uniforms.
@@ -73,7 +76,10 @@ function reedAtlas() {
  */
 function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
   const UV = stripUVs();
-  const pos = [], uv = [], uv2 = [], idx = [];
+  const pos = [], uv = [], uv2 = [], idx = [], sway = [];
+  let cur = null; // the blade's spring: [phase, flex, omega, height]
+  // Taller blades are softer (Fling-Frog's bulrush springs): slower sway, deeper lean.
+  const spring = (h) => [rand() * Math.PI * 2, (0.75 + h / 6) * (0.9 + rand() * 0.2), Math.sqrt(46 * 2.4 / h) * (0.85 + rand() * 0.3), h];
   // A leaf: wide at the root, arching out along `yaw` (lean = tip reach / height)
   // and drooping as it goes, tapering to a point. `profile` shapes the width.
   const blade = (x, y0, z, h, w, lean, yaw, strip, nSeg, profile) => {
@@ -86,6 +92,7 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
       const y = y0 + h * v * (1 - 0.45 * Math.min(lean, 1.2) * v); // ...and droops
       const ww = w * profile(v);
       for (const s of [-1, 1]) {
+        sway.push(...cur);
         pos.push(x + cx * out - sz * ww * s, y, z + sz * out + cx * ww * s);
         const u = s < 0 ? 0 : 1, row = A.v1 + (A.v0 - A.v1) * v;
         uv.push(A.u0 + (A.u1 - A.u0) * u, row);
@@ -107,6 +114,7 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = 1.5 + rand() * 1.7;
     const lean = 0.1 + rand() * rand() * 0.9;              // most upright-ish, a few flop over
+    cur = spring(h);
     blade(x, 0, z, h, (0.11 + rand() * 0.07) * widthK, lean, a, LEAVES[Math.floor(rand() * LEAVES.length)], segs, leaf);
   }
   for (let i = 0; i < heads; i++) {
@@ -114,6 +122,7 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
     const a = rand() * Math.PI * 2, r = 0.1 + rand() * 0.25;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const h = 2.6 + rand() * 1.4, lean = 0.04 + rand() * 0.06;
+    cur = spring(h); cur[1] *= 0.7; // stiff stem; the head rides on it
     blade(x, 0, z, h, 0.03 * widthK, lean, a, 'stem', Math.max(1, segs - 1), stem);
     const hy = h * 0.68, hl = h * 0.22, off = lean * h * 0.68 ** 2;
     const hx = x + Math.cos(a) * off, hz = z + Math.sin(a) * off;
@@ -123,6 +132,7 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('uvScorch', new THREE.Float32BufferAttribute(uv2, 2));
+  g.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 4));
   g.setIndex(idx);
   g.computeVertexNormals();
   // Blades are lit like the pads: mostly from above, not by their edge-on face normal.
@@ -132,19 +142,55 @@ function clumpGeometry(rand, { n, segs, heads, widthK = 1 }) {
   return g;
 }
 
+// Wind + shove uniforms shared by both reed materials (Reeds.update fills them).
+const SHOVES = 8, PUSHERS = 4;
+const reedU = {
+  uBreeze: { value: new THREE.Vector3(1, 0, 0.2) },          // xz dir, z = strength
+  uGust: { value: new THREE.Vector4(1, 0, -99, 0) },         // xy dir, z = time since blow at origin, w = peak
+  uGustBlow: { value: 5 },
+  uShove: { value: Array.from({ length: SHOVES }, () => new THREE.Vector4(0, 0, -99, 0)) }, // x, z, t0, strength
+  uShoveV: { value: Array.from({ length: SHOVES }, () => new THREE.Vector4()) },             // vx, vz, radius
+  uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 1, 0)) },   // x, z, radius, strength
+};
+
+const SWAY_GLSL = /* glsl */ `
+attribute vec4 aSway;
+uniform float uReedShove;
+uniform vec3 uBreeze;
+uniform vec4 uGust;
+uniform float uGustBlow;
+uniform vec4 uShove[${SHOVES}];
+uniform vec4 uShoveV[${SHOVES}];
+uniform vec4 uPush[${PUSHERS}];
+// Wind at world xz: breeze with swells travelling downwind, plus the current gust,
+// which reaches each spot when its front sweeps past (a 2 s stir first, then waves).
+vec2 reedWind(vec2 p, float t){
+  vec2 bd = uBreeze.xy;
+  float swell = 1.0 + 0.45 * sin(dot(p, bd) * 0.18 - t * 2.0);
+  vec2 w = bd * uBreeze.z * swell;
+  vec2 gd = uGust.xy;
+  float lt = uGust.z - (dot(p, gd) + 120.0) / 45.0;
+  float env = lt < 0.0 ? 0.3 * smoothstep(-2.0, 0.0, lt)
+            : lt < uGustBlow ? mix(0.3, 1.0, smoothstep(0.0, 0.5, lt))
+            : 1.0 - smoothstep(uGustBlow, uGustBlow + 1.6, lt);
+  float waves = 0.75 + 0.25 * sin(dot(p, gd) * 0.22 - t * 7.0);
+  return w + gd * uGust.w * env * waves;
+}`;
+
 function reedMaterial(pond, key) {
   // Lambert: the reeds are flat-painted anyway, and it is much cheaper per pixel than PBR.
   const mat = new THREE.MeshLambertMaterial({ map: reedAtlas(), alphaTest: 0.5, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, {
-      uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway,
+    Object.assign(sh.uniforms, reedU, {
+      uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway, uReedShove: U.uReedShove,
       uReedScorch: U.uReedScorch, uTime: pond.rippleTime,
     });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec2 uvScorch;
 uniform float uTime, uReedSway, uReedScorch;
-varying float vReedH;`)
+varying float vReedH;
+${SWAY_GLSL}`)
       .replace('#include <uv_vertex>', `#include <uv_vertex>
   {
     vec3 ip0 = instanceMatrix[3].xyz;
@@ -153,16 +199,53 @@ varying float vReedH;`)
     vMapUv = mix(uv, uvScorch, burn);
   }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vReedH = position.y;
+  vReedH = position.y;`)
+      // Bend in world space after the instance transform, so wind and shoves have one
+      // direction for every clump whatever its random yaw.
+      .replace('#include <project_vertex>', `
+  vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
   {
-    vec3 ip = instanceMatrix[3].xyz;
-    float h = max(transformed.y, 0.0);
-    float gust = sin(uTime * 0.7 + ip.x * 0.05 + ip.z * 0.03) * 0.5 + 0.5;
-    float ph = uTime * 1.6 + ip.x * 0.4 + ip.z * 0.3;
-    float bend = h * h * 0.03 * uReedSway * (0.5 + gust);
-    transformed.x += bend * (sin(ph) * 0.6 + 0.15);
-    transformed.z += bend * 0.4 * sin(ph * 0.8 + 1.3);
-  }`);
+    vec2 base = instanceMatrix[3].xz;
+    float hW = max(mvPosition.y - instanceMatrix[3].y, 0.0);  // world height above the root
+    float hn = clamp(position.y / aSway.w, 0.0, 1.3);         // 0 root .. 1 blade tip
+    float t = uTime;
+    vec2 wind = reedWind(base, t);
+    float wm = length(wind);
+    // Lean = tip offset / height: wind sets it (softer blades lean further) ...
+    vec2 lean = wind * aSway.y;
+    // ... a spring never quite settles: overshoot at its own rate, plus leaf flutter.
+    vec2 side = vec2(-wind.y, wind.x) / max(wm, 1e-3);
+    lean += wind * 0.18 * sin(t * aSway.z + aSway.x);
+    lean += side * 0.1 * wm * sin(t * (5.0 + aSway.z * 0.6) + aSway.x * 1.7);
+    lean *= uReedSway;
+    vec2 push = vec2(0.0);
+    // Shoves: a frog or pad barging in knocks the stand over, then it wobbles back.
+    for (int i = 0; i < ${SHOVES}; i++) {
+      vec4 s = uShove[i]; vec4 v = uShoveV[i];
+      float age = t - s.z;
+      if (age < 0.0 || age > 3.0) continue;
+      vec2 d = base - s.xy; float dl = length(d);
+      float f = 1.0 - dl / v.z;
+      if (f <= 0.0) continue;
+      vec2 dir = d / max(dl, 1e-3) + v.xy * 0.08;
+      push += dir * s.w * f * exp(-1.6 * age) * cos(aSway.z * age);
+    }
+    // Pushers: frogs standing or creeping among the reeds part them around their body.
+    for (int i = 0; i < ${PUSHERS}; i++) {
+      vec4 q = uPush[i];
+      vec2 d = base - q.xy; float dl = length(d);
+      float f = 1.0 - dl / q.z;
+      if (f > 0.0) push += d / max(dl, 1e-3) * q.w * f;
+    }
+    lean += push * uReedShove;
+    float ll = length(lean);
+    if (ll > 1.0) lean /= ll;                                    // clamp the bend
+    vec2 off = lean * hW * hn;                                   // curved: tip moves most
+    mvPosition.xz += off;
+    mvPosition.y -= 0.35 * dot(off, off) / max(hW, 0.3);         // bowing shortens the blade
+  }
+  mvPosition = modelViewMatrix * mvPosition;
+  gl_Position = projectionMatrix * mvPosition;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uReedColor, uReedTip;\nvarying float vReedH;')
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
@@ -197,10 +280,7 @@ export class Reeds {
     const farMat = reedMaterial(pond, 'reeds-far');
     this.triangles = 0;
 
-    const bankY = (th, R) => {
-      const u = Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth);
-      return pond.waterLevel - 0.04 + 3.0 * smoothstep(0, 0.55, u) + 0.8 * Math.sin(th * 9 + u * 3) * u;
-    };
+    const bankY = (th, R) => pond.bankY(th, Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth));
     // Jittered grid in (arc length, distance-from-shore), per sector.
     const layer = (geo, mat, dIn, dOut, spacing, shadows, sizeK) => {
       for (let s = 0; s < sectors; s++) {
@@ -240,6 +320,83 @@ export class Reeds {
     };
     layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1.4);
     layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.9);
+
+    this.pond = pond;
+    this.reach = nearIn;           // reeds start this far out into the water (negative)
+    this._rand = mulberry32(seed + 101);
+    this._shoveI = 0;
+    // Wind: breeze around a prevailing direction; a gust every 20-30 s from a new
+    // quarter, which the breeze slowly swings round to follow.
+    this._prevail = 0.35;
+    this._breezeA = 0.35;
+    this._gust = { dir: 0.35, blowAt: 12, blow: 5, peak: 0.8 };
+    this._frogT = new Float32Array(PUSHERS); // per-frog shove cooldowns
+  }
+
+  /** Knock the reeds around (x, z) over by `strength` (lean); `speed` widens the hit. */
+  shove(x, z, strength, speed = 0, vx = 0, vz = 0) {
+    const i = this._shoveI++ % SHOVES;
+    reedU.uShove.value[i].set(x, z, this.pond.rippleTime.value, Math.min(strength, 1.2));
+    reedU.uShoveV.value[i].set(vx, vz, 2.2 + Math.min(speed, 20) * 0.08, 0);
+  }
+
+  /** A splash at (x, z): rocks the reeds if it lands among them. */
+  splash(x, z, strength) {
+    if (this._inStand(x, z) !== null) this.shove(x, z, 0.3 + Math.min(strength, 3) * 0.15, 4);
+  }
+
+  /** Is (x, z) in or right next to the reed stand? Returns metres past the shoreline. */
+  _inStand(x, z) {
+    const d = Math.hypot(x, z) - this.pond.radiusToward(x, z);
+    return d > this.reach - 1 ? d : null;
+  }
+
+  /**
+   * Per frame: advance the wind and refresh pushers from the frogs (array of frog
+   * states with pos, vel, isAirborne, inWater, onShore) and pad bumps ({x, z, speed}).
+   */
+  update(dt, frogs, bumps) {
+    const t = this.pond.rippleTime.value, r = this._rand, g = this._gust;
+    if (t > g.blowAt + g.blow + 8) {
+      const turn = (0.7 + r() * 1.9) * (r() < 0.5 ? -1 : 1);
+      this._prevail = g.dir;
+      g.dir += turn;
+      g.blowAt = t + 20 + r() * 10 + 2;
+      g.blow = 3 + r() * 6;
+      g.peak = 0.6 + r() * 0.35;
+    }
+    this._breezeA += (this._prevail - this._breezeA) * Math.min(1, dt / 25);
+    const a = this._breezeA + 0.5 * Math.sin(t * 0.05) * Math.sin(t * 0.031 + 1);
+    const breeze = U.uWindBreeze.value * (0.7 + 0.3 * Math.sin(t * 0.07));
+    reedU.uBreeze.value.set(Math.cos(a), Math.sin(a), breeze);
+    reedU.uGust.value.set(Math.cos(g.dir), Math.sin(g.dir), t - g.blowAt, g.peak * U.uWindGust.value);
+    reedU.uGustBlow.value = g.blow;
+
+    for (let i = 0; i < PUSHERS; i++) {
+      const p = reedU.uPush.value[i], f = frogs[i];
+      this._frogT[i] = Math.max(0, this._frogT[i] - dt);
+      let target = 0;
+      const d = f && !f.inWater && !f.eaten ? this._inStand(f.pos.x, f.pos.z) : null;
+      if (d !== null) {
+        const ground = this.pond.groundAt(f.pos.x, f.pos.z) ?? this.pond.waterLevel;
+        const low = f.pos.y - ground < 2.6;
+        if (low && !f.isAirborne) target = 0.9;                  // standing among them: part a gap
+        else if (low) {
+          target = 0.15;
+          const sp = Math.hypot(f.vel.x, f.vel.z);
+          if (sp > 2 && this._frogT[i] === 0) {                    // flying through: brush them aside
+            this._frogT[i] = 0.25;
+            this.shove(f.pos.x, f.pos.z, 0.25 + Math.min(sp, 15) * 0.03, sp, f.vel.x, f.vel.z);
+          }
+        }
+        p.x = f.pos.x; p.y = f.pos.z;
+      }
+      p.z = f && !f.isAirborne ? 3.6 : 2.4;
+      p.w += (target - p.w) * Math.min(1, dt * 6);
+    }
+    for (const b of bumps || []) {
+      if (b.speed > 0.4 && this._inStand(b.x, b.z) !== null) this.shove(b.x, b.z, Math.min(0.6, b.speed * 0.4), b.speed);
+    }
   }
 }
 

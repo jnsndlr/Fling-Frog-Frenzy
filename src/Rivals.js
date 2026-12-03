@@ -124,7 +124,7 @@ export class Rivals {
       if (s > bestS) { bestS = s; best = i; }
     }
     const p = pads[Math.max(0, best)];
-    b.inWater = b.eaten = b.carried = false;
+    b.inWater = b.eaten = b.carried = b.onShore = false;
     b.root.visible = true;
     b.isAirborne = true;
     b.targetPad = best;
@@ -288,11 +288,12 @@ export class Rivals {
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
+      if (b.onShore && !grounded) b.onShore = false;
       if (grounded && b.padIndex >= 0 && !(b.stunT > 0)) this._maybePuff(b, dt, frogs);
       if (b.stunT > 0 || b.puffT > 0) b.windupT = 0, b.fc.setPullStrength(0);
-      else if (grounded && b.padIndex >= 0) {
+      else if (grounded && (b.padIndex >= 0 || b.onShore)) {
         const here = lilyPads.pads[b.padIndex];
-        if (here.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
+        if (here?.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
         if (b.windupT > 0) {
           b.windupT -= dt;
           const t = 1 - b.windupT / WINDUP;
@@ -372,7 +373,7 @@ export class Rivals {
     b.pos.z += b.vel.z * travel;
     const drag = Math.exp(-P.FLING.drag * dt);
     b.vel.x *= drag; b.vel.z *= drag;
-    const r = Math.hypot(b.pos.x, b.pos.z), limit = pond.radiusToward(b.pos.x, b.pos.z) - 0.55;
+    const r = Math.hypot(b.pos.x, b.pos.z), limit = pond.radiusToward(b.pos.x, b.pos.z) + P.SHORE_BAND;
     if (r > limit) {
       const nx = b.pos.x / r, nz = b.pos.z / r;
       b.pos.x = nx * limit; b.pos.z = nz * limit;
@@ -386,11 +387,17 @@ export class Rivals {
     let landPad = lilyPads.padAt(b.pos.x, b.pos.z, P.LAND_MARGIN);
     if (b.capturePad >= 0) landPad = b.capturePad;
     if (b.puffedOff) landPad = -1; // bounced off a puffed frog: into the water
-    const groundY = lilyPads.surfaceY(landPad);
+    const shoreY = landPad < 0 && !b.puffedOff ? pond.groundAt(b.pos.x, b.pos.z) : null;
+    const groundY = shoreY ?? lilyPads.surfaceY(landPad);
     if (b.pos.y > groundY) return;
     b.pos.y = groundY;
     if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
     b.targetPad = -1;
+    if (shoreY !== null) { // overshot onto the bank: stand there and think again soon
+      this.ctx.onLandShore?.(b);
+      b.thinkT = Math.max(b.thinkT, b.def.think[0]);
+      return;
+    }
     if (landPad < 0) { this._enterWater(b, b.fc.mass * b.vel.length() / 9); return; }
     const lp = lilyPads.pads[landPad];
     const ox = b.pos.x - lp.x, oz = b.pos.z - lp.z, od = Math.hypot(ox, oz), maxD = lp.r * 0.8;
@@ -526,7 +533,8 @@ export class Rivals {
         }
       }
       if (!b.isAirborne && !b.inWater && !b.eaten) {
-        if (b.padIndex >= 0) b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z);
+        if (b.padIndex >= 0) { b.onShore = false; b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z); }
+        else if (b.onShore) b.pos.y = this.ctx.pond.groundAt(b.pos.x, b.pos.z) ?? this.ctx.pond.waterLevel;
         else if (!b.carried) this._enterWater(b, 0.3); // stranded (pad gone from under it)
         b.pitch = THREE.MathUtils.lerp(b.pitch, 0, 1 - Math.exp(-14 * dt));
       }

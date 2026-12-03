@@ -32,7 +32,8 @@ export const SCHEMA = [
   ['padCore', 'color', 'Pads'], ['padRim', 'color', 'Pads'], ['padEmissive', 'num', 'Pads', 0, 2, 0.01],
   // Shore props + particles
   ['reedColor', 'color', 'Props'], ['reedTip', 'color', 'Props'], ['reedSway', 'num', 'Props', 0, 2, 0.01],
-  ['reedScorch', 'num', 'Props', 0, 1, 0.01],
+  ['reedScorch', 'num', 'Props', 0, 1, 0.01], ['reedShove', 'num', 'Props', 0, 2, 0.01],
+  ['windBreeze', 'num', 'Props', 0, 1, 0.01], ['windGust', 'num', 'Props', 0, 1.5, 0.01],
   ['moteColor', 'color', 'Props'], ['moteSize', 'num', 'Props', 0, 0.6, 0.01], ['moteRise', 'num', 'Props', -1, 4, 0.05],
   ['moteGlow', 'num', 'Props', 0, 3, 0.05],
 ].map(([key, type, group, min, max, step]) => ({ key, type, group, min, max, step }));
@@ -53,6 +54,7 @@ export const marsh = {
   padDark: '#37855e', padMid: '#58a94c', padLight: '#86c040', padHi: '#b0d64a',
   padCore: '#3a8c52', padRim: '#3a8a58', padEmissive: 0,
   reedColor: '#ffffff', reedTip: '#ffffff', reedSway: 1, reedScorch: 0,
+  reedShove: 1, windBreeze: 0.2, windGust: 0.8, // breeze/gust lean: 1 bends a soft reed ~45°
   moteColor: '#fff6c0', moteSize: 0.16, moteRise: 0.25, moteGlow: 0.8,
 };
 
@@ -81,7 +83,8 @@ export const themeUniforms = {
   uSubDeep: { value: new THREE.Color() },
   uSkyTop: { value: new THREE.Color() }, uSkyHorizon: { value: new THREE.Color() },
   uSkyGlow: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-  uReedColor: { value: new THREE.Color() }, uReedTip: { value: new THREE.Color() }, uReedSway: { value: 1 }, uReedScorch: { value: 0 },
+  uReedColor: { value: new THREE.Color() }, uReedTip: { value: new THREE.Color() }, uReedSway: { value: 1 }, uReedScorch: { value: 0 }, uReedShove: { value: 1 },
+  uWindBreeze: { value: 0.2 }, uWindGust: { value: 0.8 },
   uMoteColor: { value: new THREE.Color() }, uMoteSize: { value: 0.16 }, uMoteRise: { value: 0.25 },
   uMoteGlow: { value: 0.8 },
 };
@@ -124,6 +127,7 @@ export function applyTheme(th, t) {
   t.padMat.emissive.set(th.padMid).multiplyScalar(th.padEmissive);
 
   U.uReedColor.value.set(th.reedColor); U.uReedTip.value.set(th.reedTip); U.uReedSway.value = th.reedSway; U.uReedScorch.value = th.reedScorch;
+  U.uReedShove.value = th.reedShove; U.uWindBreeze.value = th.windBreeze; U.uWindGust.value = th.windGust;
   U.uMoteColor.value.set(th.moteColor); U.uMoteSize.value = th.moteSize;
   U.uMoteRise.value = th.moteRise; U.uMoteGlow.value = th.moteGlow;
 }

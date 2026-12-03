@@ -184,6 +184,7 @@ scene.add(skyDome.mesh);
 const reeds = new Reeds(pond);
 scene.add(reeds.group);
 window.__reeds = reeds;
+const reedFrogs = []; // player + rivals, refilled in place each frame for the reed pushers
 
 // --- Shadow quality: map resolution, filter, and whether the reed bed casts ---
 // The reeds are the bulk of the shadow pass, so Low drops them from it entirely
@@ -430,6 +431,10 @@ const GRAVITY = 26.0;
 // Landing forgiveness: touching down this far outside a pad's rim still counts, and the
 // frog is pulled onto the pad so it doesn't clip off the edge.
 const LAND_MARGIN = 0.4;
+// Shore: the bank is solid ground. A frog that comes down past the waterline sticks
+// there like on a pad (no drowning) and can fling again; past SHORE_BAND m up the bank
+// the reed wall still bounces it back toward the pond.
+const SHORE_BAND = 6;
 // Auto-grab ("pad gravity"): while falling toward water, a slow-enough frog shoots its
 // tongue at a nearby pad and reels itself onto it. Forgiving, fast arcade hopping.
 const CAPTURE = {
@@ -601,14 +606,15 @@ loader.load(
     frogRoot = gltf.scene;
     rivals = new Rivals(frogRoot, {
       scene, pond, lilyPads,
-      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, MAX_PULL, dragDistanceFactor, massFlingFactor,
+      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, MAX_PULL, dragDistanceFactor, massFlingFactor,
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
       getBugs: () => bugs,
       coughBubble: () => coughBubble,
       hawkTalons: (out) => hawk?.talons(out),
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
-      onSplash: (x, z, s) => { if (s > 0) splash.emit(x, z, s); pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
+      onLandShore: (b) => landOnShore(b, b.fc.mass),
+      onSplash: (x, z, s) => { if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
     loader.loadAsync('./frog-hat-kit.glb')
       .then(({ scene: kit }) => rivals.equipHats(kit))
@@ -668,7 +674,9 @@ function beginSlingshotPull(anchorXZ) {
 
   const pad = lilyPads.padAt(anchorXZ.x, anchorXZ.z);
   const surfaceY = pad >= 0 ? lilyPads.surfaceAt(pad, anchorXZ.x, anchorXZ.z)
+    : frogState.onShore ? pond.groundAt(anchorXZ.x, anchorXZ.z) ?? pond.waterLevel
     : pond.waterLevel + pond.swellAt(anchorXZ.x, anchorXZ.z);
+  groundPlane.constant = -(surfaceY - pond.waterLevel); // drag on the plane the frog stands on
   dragAnchorWorld.set(anchorXZ.x, surfaceY + 0.035, anchorXZ.z);
   pullSlack.set(0, 0, 0);
   frogState.tongueAnchor.copy(dragAnchorWorld);
@@ -693,7 +701,7 @@ function updateSlingshotPull(targetBodyXZ) {
   // Actually PULL THE FROG'S BODY BACKWARD while its tongue stays stuck at dragAnchorWorld!
   frogState.pos.set(
     dragAnchorWorld.x + offset.x,
-    0.04 + (clampedDist / MAX_PULL) * 0.14, // subtle tension lift off the ground as you pull taut!
+    dragAnchorWorld.y - 0.035 + 0.04 + (clampedDist / MAX_PULL) * 0.14, // subtle tension lift off the ground as you pull taut!
     dragAnchorWorld.z + offset.z
   );
 
@@ -746,6 +754,7 @@ function abortSlingshotPull() {
 
 function releaseSlingshotPull() {
   frogState.isPulling = false;
+  groundPlane.constant = 0;
   powerArrows.visible = false;
   updateFireArrows(null, null, null, 0);
 
@@ -767,7 +776,7 @@ function releaseSlingshotPull() {
   } else {
     frogController?.releaseTongue();
     anchorRing.visible = false;
-    frogState.pos.y = 0;
+    frogState.pos.y = dragAnchorWorld.y - 0.035;
     frogState.squashY = 1.0;
     frogState.stretchZ = 1.0;
   }
@@ -779,7 +788,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
-  if (hit.distanceTo(new THREE.Vector3(frogState.pos.x, 0, frogState.pos.z)) < 1.15) {
+  if (Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < 1.15) {
     isDragging = true;
     controls.enabled = false;
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
@@ -1100,7 +1109,7 @@ function animate(now) {
       frogState.vel.z *= drag;
 
       const r = Math.hypot(frogState.pos.x, frogState.pos.z);
-      const limit = pond.radiusToward(frogState.pos.x, frogState.pos.z) - 0.55;
+      const limit = pond.radiusToward(frogState.pos.x, frogState.pos.z) + SHORE_BAND;
       if (r > limit) {
         const nx = frogState.pos.x / r;
         const nz = frogState.pos.z / r;
@@ -1122,14 +1131,17 @@ function animate(now) {
       let landPad = lilyPads.padAt(frogState.pos.x, frogState.pos.z, LAND_MARGIN);
       if (frogState.capturePad >= 0) landPad = frogState.capturePad; // tongue holds: lands on its pad, never drowns
       if (frogState.puffedOff) landPad = -1; // bounced off a puffed frog: into the water
-      const groundY = lilyPads.surfaceY(landPad);
+      const shoreY = landPad < 0 && !frogState.puffedOff ? pond.groundAt(frogState.pos.x, frogState.pos.z) : null;
+      const groundY = shoreY ?? lilyPads.surfaceY(landPad);
       if (frogState.pos.y <= groundY) {
         frogState.pos.y = groundY;
         if (frogState.capturePad >= 0) {
           frogState.capturePad = -1;
           frogController.releaseTongue();
         }
-        if (landPad < 0 && padHop()) {
+        if (shoreY !== null) {
+          landOnShore(frogState, frogController.mass);
+        } else if (landPad < 0 && padHop()) {
           // Pad Hopper: skipped off the water like a stone instead of going under.
         } else if (landPad < 0) {
           // Missed every pad: splash scales with momentum (mass · entry speed).
@@ -1215,6 +1227,9 @@ function animate(now) {
     frogState.shownSize = shownSize;
     combat?.separate(combatFrogs);
     combat?.update(dt, combatFrogs, camera.quaternion);
+    reedFrogs[0] = frogState;
+    if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
+    reeds.update(dt, reedFrogs, lilyPads.bumps);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of sunkPads) {
       const p = lilyPads.pads[i];
@@ -1235,7 +1250,11 @@ function animate(now) {
         if (Math.hypot(lp.x - frogState.pos.x, lp.z - frogState.pos.z) < 0.01) frogState.centerSlide = false;
       }
     }
-    if (!frogState.isAirborne && !frogState.inWater) frogState.pos.y = lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
+    if (frogState.onShore && (frogState.isAirborne || frogState.inWater || frogState.padIndex >= 0)) frogState.onShore = false;
+    if (!frogState.isAirborne && !frogState.inWater && !frogState.isPulling) {
+      frogState.pos.y = frogState.onShore ? pond.groundAt(frogState.pos.x, frogState.pos.z) ?? pond.waterLevel
+        : lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
+    }
 
     // Bass: a frog that lingers on one pad becomes a target.
     if (frogState.padIndex >= 0 && frogState.padIndex === frogState.idlePad && !frogState.isAirborne) frogState.idleT += dt;
@@ -1506,6 +1525,26 @@ function padHop() {
   return true;
 }
 
+/**
+ * A frog (player state or rival bot) comes down on the bank: it sticks and stands there
+ * like on a pad: a landing thump, and the reeds around it get shoved aside.
+ */
+function landOnShore(st, mass) {
+  const impact = Math.min(Math.abs(st.vel.y) / 10, 1);
+  st.onShore = true;
+  st.isAirborne = false;
+  st.landPad = -1;
+  st.centerSlide = false;
+  Combat.landed(st);
+  reeds?.shove(st.pos.x, st.pos.z, 0.6 + impact, Math.hypot(st.vel.x, st.vel.z));
+  st.vel.set(0, 0, 0);
+  st.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
+  if (st === frogState) {
+    landingSplat();
+    camShake = Math.max(camShake, parseFloat(camShakeSlider.value) * (0.08 + impact * 0.22));
+  }
+}
+
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
@@ -1519,7 +1558,7 @@ function enterWater(strength, fx = true) {
   frogState.vel.z *= 0.3;
   frogState.vel.y = Math.min(frogState.vel.y * 0.25, -0.6);
   frogState.squashY = 0.8;
-  if (fx) splash.emit(frogState.pos.x, frogState.pos.z, strength);
+  if (fx) { splash.emit(frogState.pos.x, frogState.pos.z, strength); reeds.splash(frogState.pos.x, frogState.pos.z, strength); }
   pond.addRipple(frogState.pos.x, frogState.pos.z, 0.05 + 0.04 * Math.min(strength, 3));
 }
 
