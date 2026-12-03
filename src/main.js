@@ -1432,6 +1432,11 @@ function animate(now) {
       snake.update(dt, snakeFrogs);
     }
     if (bassPrey) bass.update(dt, bassPrey, lilyPads);
+    if (bass) {
+      // Lava: the fish churns the surface above it (stronger the shallower it swims).
+      const under = pond.waterLevel - bass.pos.y;
+      pond.setFish(bass.pos.x, bass.pos.z, theme.lavaMix > 0 && under > -0.5 ? 0.75 + 0.25 * Math.max(0, 1 - under / 4) : 0, dt);
+    }
     if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
     if (frogState.carried && hawk) {
       hawk.talons(frogState.pos);

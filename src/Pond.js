@@ -14,6 +14,7 @@ const SWELL_A = new THREE.Vector4(0.25, 0, 0.9, 0.05);
 const SWELL_B = new THREE.Vector4(0.08, 0.31, -1.1, 0.04);
 
 const MAX_RIPPLES = 8;
+export const FISH_TRAIL = 8;   // fish wake samples (lava look)
 export const MAX_PAD_RING = 32; // nearest pads the boiling-edge ring circles (lava look)
 // Basin drops to full depth by this normalised radius (shallows = the band beyond it).
 const SHELF_IN = 0.5;
@@ -55,6 +56,7 @@ uniform float uWaterGlow, uAbsorb, uFresnel, uCausticGain, uGlintGain, uCapGain,
 uniform vec3 uLavaCool, uLavaHot, uLavaBright, uLavaCrustCol;
 uniform float uLavaMix, uLavaHeat, uLavaRiver, uLavaCrust, uLavaFlow, uPadBoil, uPadHeat;
 uniform vec4 uPadRing[${MAX_PAD_RING}];   // (x, z, radius, 1 = live pad)
+uniform vec4 uFishTrail[${FISH_TRAIL}];   // (x, z, age 0..1, strength): [0] = the fish now
 
 float wHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
 vec2 wHash2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
@@ -145,8 +147,42 @@ vec3 lavaRamp(float k){
 }
 // Churning pools with bright rivers along the seams, a fine crackle, sparks, and a
 // cooled crust skinning over against the bank. Metres; stir = splash ripple energy.
+// A fish swimming under the lava: the surface bulges and churns bright over its back,
+// and rings roll out behind it along its trail. Returns (heat, push.x, push.y).
+vec3 fishDisturb(vec2 w, float t){
+  vec3 o=vec3(0.0);
+  vec4 h=uFishTrail[0];
+  if(h.w<=0.0) return o;
+  // Head: a crust hump rides over the fish's back (dark, stretched along its swim
+  // direction) with molten lava welling up hot around it.
+  vec2 dir=h.xy-uFishTrail[2].xy; float dm=length(dir);
+  dir=dm>0.05?dir/dm:vec2(0.0,1.0);
+  vec2 d0=w-h.xy;
+  vec2 loc=vec2(dot(d0,dir),dot(d0,vec2(-dir.y,dir.x)));
+  float e=length(loc/vec2(2.2,1.2));
+  float hump=1.0-smoothstep(0.55,1.0,e);
+  float rim=exp(-pow((e-1.1)/0.28,2.0));
+  float pulse=0.8+0.2*sin(t*5.0);
+  o.x+=h.w*(rim*0.9*pulse-hump*0.55);
+  o.yz+=h.w*d0/max(length(d0),1e-3)*hump*0.7;
+  // Wake: rings rolling out from where it has been, and a churned hot streak.
+  for(int i=1;i<${FISH_TRAIL};i++){
+    vec4 f=uFishTrail[i];
+    if(f.w<=0.0) continue;
+    vec2 d=w-f.xy; float dl=length(d);
+    float age=f.z, live=1.0-age;
+    float r=1.4+age*3.6;
+    float ring=exp(-pow((dl-r)/(0.4+age*0.5),2.0))*live*live;
+    float blob=exp(-dl*dl/(1.4+age*2.5))*live;
+    o.x+=f.w*(blob*0.45*(0.75+0.25*sin(t*6.0+dl*3.0-float(i)))+ring*0.55);
+    o.yz+=f.w*ring*d/max(dl,1e-3)*1.3;
+  }
+  return o;
+}
 vec3 lavaSurface(vec2 w, float tReal, float stir){
   float t=tReal*uLavaFlow;
+  vec3 fishD=fishDisturb(w,tReal);
+  w-=fishD.yz;
   vec2 p=w/15.0;
   vec2 flow=vec2(wNoise(p+vec2(t*0.022,-t*0.016)),wNoise(p+5.2+vec2(-t*0.018,t*0.02)))-0.5;
   flow+=0.25*(vec2(wNoise(p*3.1-t*0.04),wNoise(p*3.1+8.3+t*0.035))-0.5);
@@ -171,7 +207,7 @@ vec3 lavaSurface(vec2 w, float tReal, float stir){
   vec2 sp=q/0.6;
   float spark=step(0.965,wHash(floor(sp)))*(1.0-smoothstep(0.1,0.34,length(fract(sp)-0.5)));
   k+=spark*0.45*(0.5+0.5*sin(t*3.0+wHash(floor(sp)+9.1)*40.0))*(0.25+0.75*river);
-  k+=stir*0.4;
+  k+=stir*0.4+fishD.x;
   vec3 col=lavaRamp(k)+uLavaHot*0.16*river*hot;
   float dC=length(w), sr=shoreR(w);
   float shore=smoothstep(sr-7.0,sr-0.4,dC);
@@ -319,6 +355,8 @@ export class Pond {
     this.rippleTime = { value: 0 };
     /** (x, z, r, live) per pad for the lava boiling ring; main.js fills it while padBoil > 0. */
     this.padRing = Array.from({ length: MAX_PAD_RING }, () => new THREE.Vector4());
+    this.fishTrail = Array.from({ length: FISH_TRAIL }, () => new THREE.Vector4());
+    this._fishT = 0;
     this._rippleNext = 0;
     this._buildBasin();
     this._buildBank();
@@ -357,6 +395,22 @@ export class Pond {
   }
 
   /** Drop a ripple into the surface at world (x, z); amp ~0.1 m for a baseline splash. */
+  /**
+   * Lava look: a fish at (x, z) disturbs the surface (strength 0..1, 0 = none). Keeps a
+   * short trail (one sample every 0.18 s, fading over ~1.4 s) for the wake. No allocation.
+   */
+  setFish(x, z, strength, dt) {
+    const tr = this.fishTrail, LIFE = 1.4, EVERY = 0.18;
+    for (let i = 1; i < tr.length; i++) tr[i].z = Math.min(1, tr[i].z + dt / LIFE);
+    this._fishT += dt;
+    if (this._fishT >= EVERY) {
+      this._fishT = 0;
+      for (let i = tr.length - 1; i > 1; i--) tr[i].copy(tr[i - 1]);
+      tr[1].copy(tr[0]);
+    }
+    tr[0].set(x, z, 0, strength);
+  }
+
   addRipple(x, z, amp = 0.1, ringRadius = 0) {
     this.rippleRadii[this._rippleNext] = ringRadius;
     const slot = this.rippleUniforms[this._rippleNext];
@@ -662,6 +716,7 @@ float bkNoise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
         uShelfIn: { value: SHELF_IN },
         uDepth: { value: this.depth },
         uPadRing: { value: this.padRing },
+        uFishTrail: { value: this.fishTrail },
       });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
