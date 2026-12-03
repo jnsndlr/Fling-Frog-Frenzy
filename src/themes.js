@@ -56,6 +56,16 @@ export const marsh = {
   reedColor: '#ffffff', reedTip: '#ffffff', reedSway: 1, reedScorch: 0,
   reedShove: 1, windBreeze: 0.2, windGust: 0.8, // breeze/gust lean: 1 bends a soft reed ~45°
   moteColor: '#fff6c0', moteSize: 0.16, moteRise: 0.25, moteGlow: 0.8,
+  // Reed bed layout (built once, not blended): ONE mix from the waterline to the
+  // outer edge so the landing band never reads as its own zone. Only the mesh detail
+  // (segments, shadow casting) changes past nearOut, which the eye can't pick out.
+  reedBed: {
+    blades: 11, heads: 1, widthK: 1.2, // leaves + cattails per clump
+    spacing: 1.5, size: 1.6,           // clump grid (m) and scale, everywhere
+    sizeJitter: 0.6, heightJitter: 0.5,
+    nearIn: -3, nearOut: 8,            // shadow-casting, smoother-bending band
+    waterKeep: 0.35,                   // density at nearIn (ramps to 1 at the shoreline)
+  },
 };
 
 export const THEMES = { marsh };

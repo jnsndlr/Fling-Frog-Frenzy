@@ -266,23 +266,25 @@ ${SWAY_GLSL}`)
  * off-screen, which at gameplay pitch is most of them, are frustum-culled.
  */
 export class Reeds {
-  constructor(pond, {
-    sectors = 16, seed = 5,
-    nearIn = -3, nearOut = 8, nearSpacing = 1.3,
-    farOut = pond.bankWidth + 2, farSpacing = 1.8,
-  } = {}) {
+  constructor(pond, bed = {}, { sectors = 16, seed = 5 } = {}) {
+    const {
+      blades = 11, heads = 1, widthK = 1.2, spacing = 1.5, size = 1.6,
+      sizeJitter = 0.6, heightJitter = 0.5, nearIn = -3, nearOut = 8, waterKeep = 0.35,
+    } = bed;
+    const farOut = pond.bankWidth + 2;
     const rand = mulberry32(seed);
     this.group = new THREE.Group();
     this.group.name = 'Reeds';
-    const nearGeo = clumpGeometry(rand, { n: 12, segs: 3, heads: 1 });
-    const farGeo = clumpGeometry(rand, { n: 9, segs: 2, heads: 0, widthK: 1.5 });
+    // Same blade/cattail mix in both layers (same seed); only bend segments differ.
+    const nearGeo = clumpGeometry(mulberry32(seed + 7), { n: blades, segs: 3, heads, widthK });
+    const farGeo = clumpGeometry(mulberry32(seed + 7), { n: blades, segs: 2, heads, widthK });
     const nearMat = reedMaterial(pond, 'reeds-near');
     const farMat = reedMaterial(pond, 'reeds-far');
     this.triangles = 0;
 
     const bankY = (th, R) => pond.bankY(th, Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth));
     // Jittered grid in (arc length, distance-from-shore), per sector.
-    const layer = (geo, mat, dIn, dOut, spacing, shadows, sizeK) => {
+    const layer = (geo, mat, dIn, dOut, shadows) => {
       for (let s = 0; s < sectors; s++) {
         const th0 = (s / sectors) * Math.PI * 2, th1 = ((s + 1) / sectors) * Math.PI * 2;
         const pts = [];
@@ -290,8 +292,8 @@ export class Reeds {
           const Rmid = pond.radiusAt((th0 + th1) / 2) + d;
           const dTh = spacing / Rmid;
           for (let th = th0; th < th1; th += dTh) {
-            // Thin out toward the open water and far up the bank.
-            const keep = d < 0 ? 0.35 + 0.65 * (1 + d / -dIn) : 1;
+            // Thin out gradually into the open water; uniform on the bank.
+            const keep = d < 0 ? waterKeep + (1 - waterKeep) * (1 + d / -nearIn) : 1;
             if (rand() > keep) continue;
             const t = th + (rand() - 0.5) * dTh;
             const R = pond.radiusAt(t) + d + (rand() - 0.5) * spacing;
@@ -305,21 +307,21 @@ export class Reeds {
           const t = pts[i * 2], R = pts[i * 2 + 1];
           p.set(Math.cos(t) * R, Math.min(bankY(t, R), pond.waterLevel + 3.8) - 0.15, Math.sin(t) * R);
           e.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
-          const k = sizeK * (0.75 + rand() * 0.6);
-          sc.set(k, k * (0.8 + rand() * 0.5), k);
+          const k = size * (1 - sizeJitter / 2 + rand() * sizeJitter);
+          sc.set(k, k * (1 - heightJitter / 2 + rand() * heightJitter), k);
           im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
         }
         im.computeBoundingSphere();
         im.castShadow = shadows;
         im.userData.near = shadows;
-        im.receiveShadow = shadows;   // far stand skips shadow lookups too
+        im.receiveShadow = true;      // both layers take shadows so their shading matches
         im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;
         this.group.add(im);
         this.triangles += (geo.index.count / 3) * im.count;
       }
     };
-    layer(nearGeo, nearMat, nearIn, nearOut, nearSpacing, true, 1.4);
-    layer(farGeo, farMat, nearOut, farOut, farSpacing, false, 1.9);
+    layer(nearGeo, nearMat, nearIn, nearOut, true);
+    layer(farGeo, farMat, nearOut, farOut, false);
 
     this.pond = pond;
     this.reach = nearIn;           // reeds start this far out into the water (negative)
@@ -380,7 +382,7 @@ export class Reeds {
       if (d !== null) {
         const ground = this.pond.groundAt(f.pos.x, f.pos.z) ?? this.pond.waterLevel;
         const low = f.pos.y - ground < 2.6;
-        if (low && !f.isAirborne) target = 0.9;                  // standing among them: part a gap
+        if (low && !f.isAirborne) target = 1.4;                            // standing among them: part a gap
         else if (low) {
           target = 0.15;
           const sp = Math.hypot(f.vel.x, f.vel.z);
@@ -391,7 +393,7 @@ export class Reeds {
         }
         p.x = f.pos.x; p.y = f.pos.z;
       }
-      p.z = f && !f.isAirborne ? 3.6 : 2.4;
+      p.z = f && !f.isAirborne ? 4.6 : 2.4;
       p.w += (target - p.w) * Math.min(1, dt * 6);
     }
     for (const b of bumps || []) {

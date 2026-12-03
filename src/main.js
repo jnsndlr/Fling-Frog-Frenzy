@@ -181,7 +181,7 @@ scene.add(lilyPads.group);
 // --- Pond theme: sky, reeds, motes, and every look parameter (see themes.js) ---
 const skyDome = new SkyDome();
 scene.add(skyDome.mesh);
-const reeds = new Reeds(pond);
+const reeds = new Reeds(pond, THEMES.marsh.reedBed);
 scene.add(reeds.group);
 window.__reeds = reeds;
 const reedFrogs = []; // player + rivals, refilled in place each frame for the reed pushers
@@ -699,10 +699,14 @@ function updateSlingshotPull(targetBodyXZ) {
   const clampedDist = offset.length();
 
   // Actually PULL THE FROG'S BODY BACKWARD while its tongue stays stuck at dragAnchorWorld!
+  // On the shore the bank slopes, so stand on the ground under the pulled body, not the anchor's.
+  const bx = dragAnchorWorld.x + offset.x, bz = dragAnchorWorld.z + offset.z;
+  const footY = frogState.onShore ? Math.max(dragAnchorWorld.y - 0.035, pond.groundAt(bx, bz) ?? -Infinity)
+    : dragAnchorWorld.y - 0.035;
   frogState.pos.set(
-    dragAnchorWorld.x + offset.x,
-    dragAnchorWorld.y - 0.035 + 0.04 + (clampedDist / MAX_PULL) * 0.14, // subtle tension lift off the ground as you pull taut!
-    dragAnchorWorld.z + offset.z
+    bx,
+    footY + 0.04 + (clampedDist / MAX_PULL) * 0.14, // subtle tension lift off the ground as you pull taut!
+    bz
   );
 
   // Face the frog straight toward its anchored tongue!
@@ -727,7 +731,7 @@ function updateSlingshotPull(targetBodyXZ) {
   // Power arrows point from the anchor along the launch direction.
   const pullVec = new THREE.Vector3(dragAnchorWorld.x - frogState.pos.x, 0, dragAnchorWorld.z - frogState.pos.z);
   if (pullVec.length() > 0.12) {
-    const baseY = frogState.launchPad >= 0 ? lilyPads.surfaceY(frogState.launchPad) : 0;
+    const baseY = frogState.launchPad >= 0 ? lilyPads.surfaceY(frogState.launchPad) : dragAnchorWorld.y - 0.035;
     updatePowerArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
     updateFireArrows(dragAnchorWorld, pullVec.clone().normalize(), Math.min(1, pullVec.length() / MAX_PULL), baseY);
   } else {
