@@ -18,7 +18,8 @@ import { Bugs } from './Bugs.js';
 import { BUG_TYPES, PowerUps } from './BugTypes.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
-import { Rivals } from './Rivals.js';
+import { Rivals, DIFFICULTY } from './Rivals.js';
+window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
@@ -551,7 +552,7 @@ loader.loadAsync('./bass.glb').then(gltf => {
     const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
     if (pad >= 0) lilyPads.hide(pad);
     if (!onIt && !inMouth) return; // escaped at the last second
-    coughUpBugs(1); // eaten: every bug bursts out
+    coughUpBugs(0.25); // eaten: ceil(25%) bursts out, like a stomp
     abortSlingshotPull();
     frogState.eaten = true;
     frogState.respawnT = Infinity; // set once the bass is back under
@@ -586,8 +587,8 @@ loader.loadAsync('./hawk.glb').then(gltf => {
       bot.eaten = bot.carried = true; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
       return;
     }
-    // Snatched: every bug bursts out; the frog rides in the talons until the hawk is off-screen.
-    coughUpBugs(1);
+    // Snatched: ceil(25%) of the bugs burst out; the frog rides in the talons until the hawk is off-screen.
+    coughUpBugs(0.25);
     abortSlingshotPull();
     frogState.eaten = true;
     frogState.carried = true;
@@ -1502,7 +1503,7 @@ const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
 
 /**
  * The frog burps up ceil(share) of its bugs in a bubble; they pop free as catchable bugs.
- * Drowning uses 25%; being eaten by the bass or hawk drops everything (share 1).
+ * Drowning, and being eaten by the bass or hawk, all use 25% (same as a stomp).
  */
 function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
@@ -1661,6 +1662,7 @@ function initCombat() {
   for (const b of rivals.bots) combatFrogs.push(b.view = { name: b.name, isPlayer: false, state: b, fc: b.fc, kinds: b.eatenKinds, massMul: b.def.bugMassMul });
   rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
+  rivals.canStomp = (a, b) => combat.canStomp(a, b);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
 }
 

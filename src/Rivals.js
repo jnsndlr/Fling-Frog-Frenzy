@@ -12,19 +12,36 @@ export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
-    think: [0.6, 1.2], aimErr: 0.07, bugMassMul: 1.0, puff: 0.12,
+    think: [0.6, 1.2], aimErr: 0.07, miss: 1.4, bugMassMul: 1.0, puff: 0.12,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
-    think: [0.5, 1.0], aimErr: 0.05, bugMassMul: 1.0, puff: 0.2,
+    think: [0.5, 1.0], aimErr: 0.05, miss: 1.0, bugMassMul: 1.0, puff: 0.2,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
-    think: [1.4, 2.4], aimErr: 0.03, bugMassMul: 1.35, puff: 0.35,
+    think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35,
   },
 ];
+
+/**
+ * DIFFICULTY — every bot-strength knob in one place (live-editable: window.__difficulty).
+ * missChance × def.miss is the chance a fling is botched (power off by missPower, angle off
+ * by missAngle) so it usually drops short or long into the water.
+ */
+export const DIFFICULTY = {
+  missChance: 0.2,   // base chance a fling misses (Brutus ×1.4, Sly ×1, Gulp ×0.5)
+  missPower: [0.3, 0.55], // botched fling: power off by this fraction (random sign)
+  missAngle: 0.25,   // botched fling: up to this many radians sideways
+  aimErrMul: 1.5,    // scales each bot's everyday aimErr
+  thinkMul: 1.7,     // scales think/hesitation time between hops
+  reachMul: 0.75,    // tongue reach vs the player's
+  snapDelay: 0.45,   // s a bot waits after a bug comes into reach before snapping
+  eatCooldown: 0.5,  // s between bot tongue snaps
+  choiceNoise: 2.2,  // random noise in pad choice (higher = less optimal picks)
+};
 
 const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
@@ -32,6 +49,7 @@ const RESPAWN_GRACE = 4; // shorter than the player's: bots are fair game sooner
 const WINDUP = 0.32;     // s of visible pull-back before a bot flings
 const _sit = { n: 0, bugs: 0, leader: false, risk: 0 };
 const DROWN_SHARE = 0.25; // drowning burps up ceil(25%) of a frog's bugs (same as a stomp)
+export const HAZARD_SHARE = 0.25; // eaten by the bass/hawk: also ceil(25%)
 const COUGH_MEMORY = 8;  // s a cough site stays interesting to Sly
 
 const _v = new THREE.Vector3();
@@ -48,6 +66,7 @@ export class Rivals {
     this.bots = [];
     this.coughSites = []; // { x, z, t } recent drown spots (Sly bait)
     this.onLandShared = null; // hook for shared-pad landings: (bot) => occupants hit
+    this.canStomp = null;    // hook: (attackerState, victimState) => off cooldown?
     this.onPuff = null;      // hook for puffing up: (bot, onSinkingPad) => puffed?
     for (let i = 0; i < RIVAL_DEFS.length; i++) this.bots.push(this._makeBot(frogScene, RIVAL_DEFS[i], i));
   }
@@ -193,10 +212,11 @@ export class Rivals {
       if (i === b.padIndex || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
-      let s = -w.dist * d / maxR + Math.random() * 0.6;
+      let s = -w.dist * d / maxR + Math.random() * DIFFICULTY.choiceNoise;
       // Shared pads: landing on frogs stuns them all, unless one puffs (then I'm in the drink).
       // Stompers (Brutus) love crowded pads; careful frogs weigh the puff risk.
       if (this._sittersOn(i, b, frogs, _sit)) {
+        if (_sit.cooled) s -= 1.5; // someone here I can't stomp yet: go elsewhere, don't hover
         s += w.stomp * (0.6 + Math.min(_sit.bugs, 30) * 0.06) * _sit.n + (_sit.leader ? w.leader * 0.5 : 0);
         s -= (0.5 + w.safety * 1.5) * _sit.risk * (1 + 0.3 * Math.min(b.count ?? b.fc.bugsEaten, 20) / 10);
       }
@@ -224,7 +244,7 @@ export class Rivals {
         const near = Math.max(0, 1 - fd / 10);
         s += w.rival * near;
         // Stompers hunt from afar: drift toward frogs worth stomping.
-        if (w.stomp > 0 && f.count > 0) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
+        if (w.stomp > 0 && f.count > 0 && this._canStomp(b, f)) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
         if (f === leader && leader.count > 0) s += w.leader * near;
       }
       if (s > bestS) { bestS = s; best = i; }
@@ -233,12 +253,21 @@ export class Rivals {
     const stayS = here && !here.sinking && here.loadRatio < 0.9 ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
-    const err = b.def.aimErr;
+    const err = b.def.aimErr * DIFFICULTY.aimErrMul;
     const dx = p.x - b.pos.x, dz = p.z - b.pos.z;
     const d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
-    const power = this._powerFor(b, d);
+    let power = this._powerFor(b, d);
     if (power < 0) return false;
-    const a = Math.atan2(dx, dz) + (Math.random() * 2 - 1) * err * 0.5;
+    let a = Math.atan2(dx, dz) + (Math.random() * 2 - 1) * err * 0.5;
+    b.missed = Math.random() < DIFFICULTY.missChance * (b.def.miss ?? 1);
+    if (b.missed) { // botched fling: short or long, a bit sideways — usually a splash
+      const [lo, hi] = DIFFICULTY.missPower;
+      const off = lo + Math.random() * (hi - lo);
+      power = THREE.MathUtils.clamp(power * (Math.random() < 0.5 ? 1 - off : 1 + off), 0, 1);
+      if (power >= 0.99) power = THREE.MathUtils.clamp(power * (1 - off), 0, 1); // can't overshoot past full power: go short
+      a += (Math.random() * 2 - 1) * DIFFICULTY.missAngle;
+      this.misses = (this.misses ?? 0) + 1;
+    }
     this._launchVel(b, Math.sin(a), Math.cos(a), power, b.launchVel);
     b.targetPad = best;
     b.windupT = WINDUP;
@@ -251,12 +280,13 @@ export class Rivals {
    * bugs, whether the leader is there, and `risk` = expected chance one of them puffs.
    */
   _sittersOn(i, self, frogs, out) {
-    out.n = 0; out.bugs = 0; out.leader = false;
+    out.n = 0; out.bugs = 0; out.leader = false; out.cooled = false;
     let spare = 1;
     const leader = Rivals.leaderOf(frogs);
     for (const f of frogs) {
       const s = f.self ?? f.state;
       if (f.self === self || f.gone || !s || s.padIndex !== i || s.isAirborne || s.stunT > 0) continue;
+      if (!this._canStomp(self, f)) { out.cooled = true; continue; }
       out.n++; out.bugs += f.count;
       if (f === leader && f.count > 0) out.leader = true;
       const ready = !(s.puffCd > 0) && !s.puffSaved;
@@ -264,6 +294,12 @@ export class Rivals {
     }
     out.risk = 1 - spare;
     return out.n > 0;
+  }
+
+  /** Stomp cooldown check via the `canStomp(attackerState, victimState)` hook (wired to Combat). */
+  _canStomp(b, f) {
+    const s = f.self ?? f.state;
+    return !this.canStomp || !s || this.canStomp(b, s);
   }
 
   // ---------------------------------------------------------------- update
@@ -303,7 +339,7 @@ export class Rivals {
           if (b.windupT <= 0) this._launch(b);
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
-          b.thinkT = lo + Math.random() * (hi - lo);
+          b.thinkT = (lo + Math.random() * (hi - lo)) * DIFFICULTY.thinkMul;
           if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
         }
       }
@@ -312,11 +348,17 @@ export class Rivals {
       if (b.inWater) this._swim(b, dt, player);
 
       // Tongue auto-snap, same reach as the player's base reach.
-      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0)) {
+      // Bots get a shorter reach, a reaction delay and a cooldown between snaps.
+      b.eatCd = Math.max(0, (b.eatCd ?? 0) - dt);
+      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
-          const bug = bugs.nearest(b.pos, bugs.opts.reach);
-          if (bug) this._eat(b, bug, bugs);
+          const bug = bugs.nearest(b.pos, bugs.opts.reach * DIFFICULTY.reachMul);
+          if (!bug) b.snapT = 0;
+          else if ((b.snapT = (b.snapT ?? 0) + dt) >= DIFFICULTY.snapDelay) {
+            b.snapT = 0; b.eatCd = DIFFICULTY.eatCooldown;
+            this._eat(b, bug, bugs);
+          }
         }
       }
       // Bass loiter timer.
@@ -431,7 +473,7 @@ export class Rivals {
         const h = b.pos.y - lilyPads.surfaceY(i);
         if (h < 0 || h > C.maxHeight) continue;
         const d = Math.hypot(p.x - b.pos.x, p.z - b.pos.z);
-        if (d <= p.r * C.captureScale && d < bestD && (i === b.targetPad || !this._occupied(i, b, player) || b.def.w.stomp >= 1)) { best = i; bestD = d; }
+        if (d <= p.r * (b.missed ? 1 : C.captureScale) && d < bestD && (i === b.targetPad || !this._occupied(i, b, player) || b.def.w.stomp >= 1)) { best = i; bestD = d; }
       }
       if (best < 0) return;
       b.capturePad = best;
@@ -480,9 +522,9 @@ export class Rivals {
 
   /**
    * Burp bugs up in a bubble; they pop free as real, catchable bugs.
-   * share = 1 (eaten by a hazard) loses everything; drowning uses DROWN_SHARE.
+   * Drowning and being eaten by a hazard both use HAZARD_SHARE (ceil 25%, like a stomp).
    */
-  coughUp(b, share = 1) {
+  coughUp(b, share = HAZARD_SHARE) {
     b.coughed = true;
     const n = Math.min(b.fc.bugsEaten, Math.ceil(b.fc.bugsEaten * share));
     if (n <= 0) return;

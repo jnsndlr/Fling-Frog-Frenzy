@@ -21,6 +21,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 export const STUN_TIME = 3;
 export const STOMP_SHARE = 0.25;
 export const POST_STUN_HUNT = 3; // s after a stun that the bass still prefers the dazed frog
+export const STOMP_COOLDOWN = 5; // s before the same attacker may stomp/stun the same victim again
 const HIT_R = 1.1;         // horizontal stomp radius (× frog size)
 const HIT_H = 0.9;         // stomper feet within this height above the victim
 
@@ -102,6 +103,13 @@ export class Combat {
 
     this.slots = new Array(MAX_STUNNED).fill(null); // state objects wearing stars
     this.t = 0;
+    this.lastHit = new Map(); // attacker state → Map(victim state → combat time of last stomp)
+  }
+
+  /** May `aState` stomp `bState` now? (each attacker→victim pair has a STOMP_COOLDOWN). */
+  canStomp(aState, bState) {
+    const t = this.lastHit.get(aState)?.get(bState);
+    return t === undefined || this.t - t >= STOMP_COOLDOWN;
   }
 
   static stunned(state) { return state.stunT > 0; }
@@ -124,13 +132,14 @@ export class Combat {
   landOn(a, frogs) {
     const A = a.state;
     let pad = -1;
-    for (const b of frogs) if (b !== a && this._hittable(a, b)) { pad = b.state.padIndex; break; }
+    for (const b of frogs) if (b !== a && this.canStomp(A, b.state) && this._hittable(a, b)) { pad = b.state.padIndex; break; }
     if (pad < 0) return 0;
     // Resolve the whole pad at once (a puffed frog's taller reach must not shield the rest).
     let hits = 0, repelBy = null;
     for (const b of frogs) {
       const B = b.state;
       if (b === a || B.padIndex !== pad || B.isAirborne || B.isPulling || B.inWater || B.eaten || B.carried || B.stunT > 0) continue;
+      if (!this.canStomp(A, B)) continue; // cooldown: no stun-locking the same frog
       hits++;
       if (b.state.puffT > 0 && !b.state.puffDud) { b.state.puffSaved = true; b.state.squashY = 0.8; repelBy ??= b; }
       else this._stomp(a, b);
@@ -228,6 +237,9 @@ export class Combat {
     const A = a.state, B = b.state;
     // Victim: cough up ceil(25%) and get stunned.
     const n = this._lose(b, STOMP_SHARE);
+    let m = this.lastHit.get(A);
+    if (!m) this.lastHit.set(A, m = new Map());
+    m.set(B, this.t);
     B.stunT = STUN_TIME;
     B.windupT = 0;
     B.squashY = 0.55;
