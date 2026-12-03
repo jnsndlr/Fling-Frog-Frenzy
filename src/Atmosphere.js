@@ -265,6 +265,9 @@ ${SWAY_GLSL}`)
  * Both are split into angular sectors (one InstancedMesh each) so the sectors
  * off-screen, which at gameplay pitch is most of them, are frustum-culled.
  */
+/** Layer for shadow-only meshes: enable it on a light's shadow camera, never on the view camera. */
+export const SHADOW_LAYER = 5;
+
 export class Reeds {
   constructor(pond, bed = {}, { sectors = 16, seed = 5 } = {}) {
     const {
@@ -281,6 +284,11 @@ export class Reeds {
     const nearMat = reedMaterial(pond, 'reeds-near');
     const farMat = reedMaterial(pond, 'reeds-far');
     this.triangles = 0;
+    this.shadowTriangles = 0;
+    // Outer-ring shadow stand-in: a few wide single-segment leaves, no cattails. Shadows
+    // are cast from the unswayed shape anyway, so detail there is wasted.
+    const shadowGeo = clumpGeometry(mulberry32(seed + 7), { n: Math.max(3, Math.round(blades / 2)), segs: 1, heads: 0, widthK: widthK * 1.7 });
+    const shadowMat = new THREE.MeshBasicMaterial({ map: reedAtlas(), alphaTest: 0.5, side: THREE.DoubleSide });
 
     const bankY = (th, R) => pond.bankY(th, Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth));
     // Jittered grid in (arc length, distance-from-shore), per sector.
@@ -312,12 +320,28 @@ export class Reeds {
           im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
         }
         im.computeBoundingSphere();
-        im.castShadow = true;          // whole bed casts, so the ground shades evenly (no darker landing band)
+        // The whole bed shades the ground (no darker landing band). The inner band casts
+        // from its own blades; the outer ring casts from a low-poly stand-in instead.
+        im.castShadow = shadows;
         im.userData.near = shadows;
+        im.userData.casts = shadows;
         im.receiveShadow = true;      // both layers take shadows so their shading matches
         im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;
         this.group.add(im);
         this.triangles += (geo.index.count / 3) * im.count;
+        if (!shadows) {
+          // Shadow-only proxy: same instances, ~1/6 the triangles. It lives on
+          // SHADOW_LAYER, which only the sun's shadow camera sees, so it never draws in colour.
+          const px = new THREE.InstancedMesh(shadowGeo, shadowMat, im.count);
+          px.instanceMatrix = im.instanceMatrix;
+          px.boundingSphere = im.boundingSphere;
+          px.layers.set(SHADOW_LAYER);
+          px.castShadow = true;
+          px.userData.casts = true;
+          px.name = `Reeds_shadow_${s}`;
+          this.group.add(px);
+          this.shadowTriangles += (shadowGeo.index.count / 3) * px.count;
+        }
       }
     };
     layer(nearGeo, nearMat, nearIn, nearOut, true);
