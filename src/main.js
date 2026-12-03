@@ -2163,11 +2163,11 @@ function initPadBubbles() {
     padBubbles.push({ el, ptr: el.firstChild, pad: null, fade: 0, x: 0, y: 0, ang: 0, prox: 0, init: false, vis: false });
   }
 }
-// Rough full-pull hop length with current sliders, belly weight and the max fire bonus.
+// Full-pull hop length with current sliders, belly weight and the fire bonus when it's active.
 function maxFlingRange() {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
-  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * massFlingFactor() * 1.3;
+  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * massFlingFactor() * (powerUps.active.has('fire') ? 1.3 : 1);
 }
 const padUsable = (p) => !p.sinking && p.ripT <= 0 && p.underTimer <= 0 && !p.swallowed && p.shrink > 0.5;
 // Off-screen test with hysteresis (NDC, pad radius included) so a bubble never flickers at the edge.
@@ -2182,7 +2182,7 @@ function updatePadBubbles() {
   if (!padBubbles.length) initPadBubbles();
   const now = performance.now(), dt = Math.min(0.1, (now - _pbLast) / 1000); _pbLast = now;
   const fx = frogState.pos.x, fz = frogState.pos.z;
-  const range = maxFlingRange(), reach = range * 1.25;
+  const range = maxFlingRange(), reach = range; // only pads a full-power jump can land on
   const aiming = frogState.isPulling;
   // Pick the nearest usable off-screen pads in reach (fixed arrays, insertion sort, no allocation).
   let n = 0;
