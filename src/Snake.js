@@ -5,9 +5,10 @@ import * as THREE from 'three';
 // the snake punishes loitering on the shore.
 //
 //   hide    — out of sight in the reeds. Each frog's time standing on the bank is counted.
-//   warn    — a frog has stood on the bank too long: a rustle runs down through the reeds
-//             toward it from up the bank (the telegraph). Leave the shore and it's called off.
-//   strike  — rears out of the grass behind the frog and lunges down the bank, jaws wide.
+//   warn    — a frog has stood on the bank too long: the snake slithers down through the grass
+//             toward it, low, the reeds parting around it. Leave the shore and it turns back.
+//   pause   — stops a lunge-length short and rears up out of the reeds, mouth opening.
+//   strike  — lunges down onto the frog, jaws wide.
 //   hold    — jaw snaps shut on the frog (eaten → respawn), a beat with it in its mouth.
 //   retreat — slides back up the bank into the grass and is gone.
 //
@@ -19,11 +20,12 @@ import * as THREE from 'three';
 
 export const SNAKE_TUNE = {
   scale: 0.75,          // ~13 m long, head ~1.3 m: big enough to swallow a frog whole
-  shoreLimit: 4.0,      // s a frog may stand on the bank before the snake comes for it
-  warn: 1.3,            // s of reed rustle before the strike
-  rustleFrom: 14,       // m up the bank the rustle starts
-  strike: 0.42,         // s lunge
-  lunge: 7,             // m the head travels during the lunge
+  shoreLimit: 2.5,      // s a frog may stand on the bank before the snake sets off for it
+  approach: 1.6,        // s slithering down through the grass toward it (visible, reeds parting)
+  approachFrom: 17,     // m up the bank it sets off from
+  pause: 0.7,           // s reared up, a lunge-length away, before it strikes
+  strike: 0.28,         // s lunge
+  lunge: 6,             // m the head travels during the lunge
   hold: 0.35,
   retreat: 0.9,
   cooldown: 3,          // s after a strike before it can come again
@@ -109,37 +111,55 @@ export class Snake {
           this.at.copy(best.pos);
           // Comes straight down the bank at it: along the outward radial, reversed.
           this.dir.set(best.pos.x, 0, best.pos.z).normalize().negate();
+          this.back = T.approachFrom;
+          this.root.visible = true;
           this._go('warn');
-          this.onWarn?.(best, T.warn);
+          this.onWarn?.(best, T.approach + T.pause);
         }
         break;
       }
       case 'warn': {
+        // Approach: slithers down through the grass toward the frog, low, the reeds parting
+        // around it, and stops a lunge-length short.
         const st = this.prey;
-        if (!st.onShore || st.eaten) { this._go('hide'); this.cool = 1; break; }
+        if (!st.onShore || st.eaten) { this._retreat(); break; }
         this.at.copy(st.pos);
-        // Rustle: shoves run down the bank toward the frog, closer and harder as it nears.
-        const k = this.t / T.warn;
+        const k = this.t / T.approach;
+        this.back = lerp(T.approachFrom, T.lunge, 1 - (1 - Math.min(k, 1)) ** 2);   // eases in to the stop
+        this._pose(dt, lerp(1.6, 0.5, smooth(k)), 0, 0.12);
+        this._place(this.back, lerp(-0.8, 0, smooth(k * 3)));
+        // The reeds thrash along the whole body as it goes (the frog-style pushers only cover the head).
         this.rustleT = (this.rustleT ?? 0) - dt;
-        if (this.rustleT <= 0) {
-          this.rustleT = 0.09;
-          const back = lerp(T.rustleFrom, 2.5, smooth(k)), side = Math.sin(this.t * 13) * 0.9;
-          const x = this.at.x - this.dir.x * back - this.dir.z * side, z = this.at.z - this.dir.z * back + this.dir.x * side;
-          this.reeds?.shove(x, z, 0.5 + 0.6 * k, 6, this.dir.x * 4, this.dir.z * 4);
+        if (this.rustleT <= 0 && this.reeds) {
+          this.rustleT = 0.06;
+          const along = 2 + ((this.rustleI = ((this.rustleI ?? 0) + 1) % 4)) * 2.2;   // m back from the head
+          const side = Math.sin(this.wave + along) * 0.6;
+          this.reeds.shove(this.mouth.x - this.dir.x * along - this.dir.z * side, this.mouth.z - this.dir.z * along + this.dir.x * side,
+            0.7, 7, this.dir.x * 5, this.dir.z * 5);
         }
-        if (this.t >= T.warn) { this.root.visible = true; this._go('strike'); }
+        if (this.t >= T.approach) this._go('pause');
+        break;
+      }
+      case 'pause': {
+        // Rears up out of the reeds, head level and swaying slightly, mouth opening: the last warning.
+        const st = this.prey;
+        if (!st.onShore || st.eaten) { this._retreat(); break; }
+        this.at.copy(st.pos);
+        const k = this.t / T.pause;
+        this._pose(dt, 0.15, T.jawOpen * 0.5 * smooth(k * 2), lerp(0.12, 1, smooth(k * 2.2)));
+        this._place(T.lunge, 0);
+        if (this.t >= T.pause) this._go('strike');
         break;
       }
       case 'strike': {
-        const k = this.t / T.strike;
-        // Rears up out of the grass lunge m up the bank, then strikes down onto the frog's spot.
-        const rear = k < 0.45 ? smooth(k / 0.3) : 1 - smooth((k - 0.45) / 0.55);
-        this._pose(dt, 1.8, lerp(0, T.jawOpen, smooth(k * 1.6)), rear);
-        this._place(T.lunge * (1 - smooth(k)), lerp(-1.2, 0, smooth(k * 2.5)));
-        this._part(dt);
+        // Lunges down onto the frog's spot, jaws wide.
+        const k = this.t / T.strike, e = smooth(k);
+        this._pose(dt, 1.2, lerp(T.jawOpen * 0.5, T.jawOpen, smooth(k * 2)), 1 - e);
+        this._place(T.lunge * (1 - e), 0);
         const st = this.prey;
         if (this.t >= T.strike) {
           if (st.onShore && !st.eaten && st.pos.distanceTo(this.at) < 2.5) this.onEat?.(st);
+          this.back = 0;
           this._go('hold');
         }
         break;
@@ -153,7 +173,7 @@ export class Snake {
       case 'retreat': {
         const k = smooth(this.t / T.retreat);
         this._pose(dt, -1.4, -T.jawShut * (1 - k), 0.25 * (1 - k));
-        this._place(k * T.lunge * 1.4, -1.6 * k);
+        this._place(this.back + k * T.lunge * 1.4, -1.6 * k);
         this._part(dt);
         if (this.t >= T.retreat) {
           this.root.visible = false;
@@ -212,6 +232,12 @@ export class Snake {
     _set(this.skull, AXIS_X, T.rear * 0.75 * rear, true);
     _set(this.jawLo, AXIS_X, jaw);
     _set(this.jawHi, AXIS_X, -jaw * 0.35);
+  }
+
+  /** Called off (the frog left the shore): slide back up into the grass from wherever it got to. */
+  _retreat() {
+    if (this.state === 'pause') this.back = T.lunge;
+    this._go('retreat');
   }
 
   _go(s) { this.state = s; this.t = 0; }
