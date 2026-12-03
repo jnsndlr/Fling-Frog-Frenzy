@@ -229,6 +229,7 @@ export class Rivals {
         if (bd > p.r + 3) continue;
         s += w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
         if (bug.flying) s += w.loose * 0.6;
+        if (bug.hover) s += 0.8 + w.loose * 0.9; // pile-up: everyone rushes it, Sly hardest
       }
       for (const c of this.coughSites) if (c.t > 0) {
         const cd = Math.hypot(c.x - p.x, c.z - p.z);

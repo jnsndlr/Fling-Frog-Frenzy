@@ -44,6 +44,15 @@
     @keyframes puBlink { 50% { opacity: 0.45; } }
     body.slowmo #scene { filter: saturate(0.6) hue-rotate(15deg) brightness(0.95); transition: filter 0.3s; }
     #scene { transition: filter 0.3s; }
+    .pile-callout { position: fixed; left: 50%; top: 18%; transform: translate(-50%, -50%) scale(0.6); pointer-events: none; z-index: 6;
+      font: 900 34px/1 system-ui, sans-serif; color: #ffe35a; text-shadow: 0 3px 0 #7a3d00, 0 0 14px rgba(0,0,0,.5); letter-spacing: 1px;
+      opacity: 0; transition: opacity .25s, transform .25s cubic-bezier(.3,1.8,.5,1); white-space: nowrap; }
+    .pile-callout.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .pile-callout small { display: block; font-size: 15px; color: #fff; text-align: center; margin-top: 4px; }
+    .pile-arrow { position: fixed; left: 0; top: 0; width: 46px; height: 46px; margin: -23px 0 0 -23px; pointer-events: none; z-index: 6; display: none;
+      font: 900 13px/1 system-ui, sans-serif; color: #fff; text-align: center; }
+    .pile-arrow i { position: absolute; inset: 0; background: #ffd23a; clip-path: polygon(100% 50%, 15% 5%, 35% 50%, 15% 95%); filter: drop-shadow(0 0 4px #000); }
+    .pile-arrow b { position: absolute; left: 0; right: 0; top: 52px; text-shadow: 0 1px 3px #000; }
     .bark-layer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
     .bark-bubble { position: absolute; left: 0; top: 0; max-width: 240px; padding: 7px 12px 8px; border-radius: 14px;
       background: #fffdf3; color: #1c2416; font: 700 15px/1.25 system-ui, sans-serif; text-align: center;
@@ -259,6 +268,8 @@
   </div>
   <div class="edge-arrows" id="edgeArrows"></div>
   <div class="bark-layer" id="barkLayer"></div>
+  <div class="pile-callout" id="pileCallout">PILE-UP!<small></small></div>
+  <div class="pile-arrow" id="pileArrow"><i></i><b></b></div>
   <div class="title" id="title">
     <div class="title-card">
       <h1>Fling Frog Frenzy</h1>

@@ -14,7 +14,7 @@ import { Splash } from './Splash.js';
 import { PadRipples } from './PadRipples.js';
 import { Bass } from './Bass.js';
 import { Hawk } from './PondHawk.js';
-import { Bugs } from './Bugs.js';
+import { Bugs, pileUps } from './Bugs.js';
 import { BUG_TYPES, PowerUps } from './BugTypes.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
@@ -912,14 +912,68 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
-  coughBubble.onRelease = (pos, n) => bugs?.release(pos, n); // popped bugs become real, catchable bugs
+  coughBubble.onRelease = (pos, n) => { bugs?.release(pos, n, true); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
   scene.add(coughBubble.group);
   window.__bugs = bugs;
   warmShaders();
 });
 
+// PILE-UP — a death's coughed-up bugs hover at the death spot for a few seconds: burst fx,
+// a callout, and an edge arrow pointing at the live pile while it's off-screen.
+const pileCalloutEl = document.getElementById('pileCallout');
+const pileArrowEl = document.getElementById('pileArrow');
+const _pileV = new THREE.Vector3();
+let pileCalloutT = 0;
+function pileUpFx(pos, n) {
+  if (!n) return;
+  const big = n >= 4;
+  splash.emit(pos.x, pos.z, big ? 4 : 2.2);
+  pond.addRipple(pos.x, pos.z, big ? 0.4 : 0.22);
+  if (!pileCalloutEl) return;
+  pileCalloutEl.firstChild.textContent = big ? 'BIG PILE-UP!' : 'PILE-UP!';
+  pileCalloutEl.lastChild.textContent = `${n} bug${n === 1 ? '' : 's'} loose!`;
+  pileCalloutEl.style.fontSize = big ? '44px' : '';
+  pileCalloutEl.classList.add('show');
+  clearTimeout(pileCalloutT);
+  pileCalloutT = setTimeout(() => pileCalloutEl.classList.remove('show'), 1600);
+}
+function updatePileArrow() {
+  if (!pileArrowEl) return;
+  let best = null, bestD = Infinity;
+  for (const p of pileUps) if (p.t > 0 && p.n > 0) {
+    const d = Math.hypot(p.x - frogState.pos.x, p.z - frogState.pos.z);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  if (!best || frogState.eaten) { pileArrowEl.style.display = 'none'; return; }
+  _pileV.set(best.x, best.y, best.z).project(camera);
+  const behind = _pileV.z > 1;
+  let x = _pileV.x, y = _pileV.y;
+  if (behind) { x = -x; y = -y; }
+  if (!behind && Math.abs(x) < 0.9 && Math.abs(y) < 0.85) { pileArrowEl.style.display = 'none'; return; }
+  const k = 0.88 / Math.max(Math.abs(x), Math.abs(y), 1e-3);
+  x *= k; y *= k;
+  const w = window.innerWidth, h = window.innerHeight;
+  pileArrowEl.style.display = 'block';
+  pileArrowEl.style.transform = `translate(${(x + 1) * 0.5 * w}px, ${(1 - y) * 0.5 * h}px)`;
+  pileArrowEl.firstChild.style.transform = `rotate(${Math.atan2(-y, x)}rad)`;
+  pileArrowEl.lastChild.textContent = `${best.n}🪰`;
+}
+
 function tongueBusy() {
   return frogController.tongueAnim.active || frogController.tonguePin.active || frogController.tonguePin.retracting;
+}
+
+// Space snatch: extra bugs in tongue range ride along on the current dart and are eaten when it hits.
+const snatchQueue = [], _inReach = [];
+function swallow(bug) {
+  frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
+  if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
+  bugs.eat(bug, frogState.pos);
+  eatenKinds.push(bug.kind);
+}
+function drainSnatch(eat) {
+  for (const b of snatchQueue) { if (eat && b.alive) swallow(b); else b.targeted = false; }
+  snatchQueue.length = 0;
 }
 
 function eatBugTarget(bug) {
@@ -929,13 +983,11 @@ function eatBugTarget(bug) {
     frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
   }
   frogController.dartTongue(bug.mesh.position, () => {
-    frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
-    if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
-    bugs.eat(bug, frogState.pos);
-    eatenKinds.push(bug.kind);
+    swallow(bug);
+    drainSnatch(true);
     gulpPulse = 1;
     updateBugCounter();
-  }, () => { bug.targeted = false; }); // interrupted dart: let the bug fly on
+  }, () => { bug.targeted = false; drainSnatch(false); }); // interrupted dart: let the bugs fly on
 
   return true;
 }
@@ -954,10 +1006,15 @@ function updateBugCounter() {
 /** Tongue radius for Space; mid-flight the tongue may stretch to 2x this before letting go. */
 const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul;
 
-/** Spacebar: lash at the nearest bug within the tongue radius. */
+/** Spacebar: snatch every bug within the tongue radius in one lash (rides an auto-dart already flying). */
 function dartAtFly() {
-  if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogBusy()) return;
-  eatBugTarget(bugs.nearest(frogState.pos, tongueRadius()));
+  if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogState.eaten || frogBusy()) return;
+  if (frogController.tonguePin.active || frogController.tonguePin.retracting) return;
+  const list = bugs.allInReach(frogState.pos, tongueRadius(), _inReach);
+  if (!list.length) return;
+  let i = 0;
+  if (!frogController.tongueAnim.active) { eatBugTarget(list[0]); i = 1; }
+  for (; i < list.length; i++) { list[i].targeted = true; snatchQueue.push(list[i]); }
 }
 
 window.__demoSlingshot = startDemoSlingshot;
@@ -1418,6 +1475,8 @@ function animate(now) {
   lilyPads.update(elapsedTime, camera.position);
   splash.update(dt);
   coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
+  bugs?.updatePiles(dt);
+  updatePileArrow();
   updateRoundAndPowerHud(rawDt);
   updateScoreBoard(rawDt);
   updateEdgeArrows();

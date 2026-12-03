@@ -4,6 +4,9 @@ import { BugTrail } from './BugTrail.js';
 
 const previousPosition = new THREE.Vector3();
 const _toward = new THREE.Vector3();
+const PILE_TIME = 6;      // s a death pile-up hovers at the death spot before scattering
+const PILE_BURST = 0.45;  // s to burst out from the pop to its hover slot
+export const pileUps = []; // live piles: { x, z, y, t, n } (reused slots)
 const canLand = pad => pad && !pad.sinking && !pad.swallowed && !(pad.underTimer > 0) && pad.shrink >= 0.9;
 
 /** Bugs perch on drifting lily pads and fly between them. */
@@ -118,7 +121,8 @@ export class Bugs {
   update(dt, frogPad = -1, magnet = null) {
     for (const b of this.bugs) {
       if (b.targeted) continue; // frozen while the tongue is on its way
-      if (b.alive && this._magnet(b, dt, magnet)) continue;
+      if (b.alive && this._magnet(b, dt, magnet)) { b.hover = null; continue; }
+      if (b.alive && b.hover) { this._hover(b, dt); continue; }
       if (!b.alive) {
         b.respawnT -= dt;
         if (b.respawnT > 0) continue;
@@ -160,6 +164,28 @@ export class Bugs {
     for (const b of this.bugs) b.trail?.update(dt, b);
   }
 
+  /** Pile-up bug: bursts to a slot around the death spot (pad or open water) and buzzes there. */
+  _hover(b, dt) {
+    const h = b.hover, pos = b.mesh.position;
+    h.t += dt;
+    b.mixer?.update(dt * 1.3);
+    if (h.t >= PILE_TIME) { // scatter: fly off to a pad like any loose bug
+      b.hover = null; b.flying = false; b.pad = null; b.padIndex = -1;
+      return;
+    }
+    const a = h.a + h.t * h.spin;
+    const tx = h.x + Math.cos(a) * h.r, tz = h.z + Math.sin(a) * h.r;
+    const ty = h.y + Math.sin(h.t * 5 + h.a * 3) * 0.18;
+    previousPosition.copy(pos);
+    if (h.t < PILE_BURST) {
+      const u = h.t / PILE_BURST, e = 1 - (1 - u) * (1 - u);
+      pos.set(THREE.MathUtils.lerp(h.sx, tx, e), THREE.MathUtils.lerp(h.sy, ty, e) + Math.sin(Math.PI * u) * 1.2,
+        THREE.MathUtils.lerp(h.sz, tz, e));
+    } else pos.set(tx, ty, tz);
+    b.mesh.rotation.y = a + Math.PI / 2 * Math.sign(h.spin) + (b.def.yawOffset ?? 0);
+    if (dt > 0) b.vel.subVectors(pos, previousPosition).divideScalar(dt);
+  }
+
   _magnet(b, dt, magnet) {
     const pos = b.mesh.position;
     const d = magnet ? pos.distanceTo(magnet.pos) : Infinity;
@@ -178,22 +204,57 @@ export class Bugs {
     return true;
   }
 
+  /** Tongue distance: flat range, with hovering height (up to heightMax above the feet) forgiven. */
+  _reachDist(b, pos) {
+    const p = b.mesh.position;
+    const dy = Math.max(0, Math.abs(p.y - pos.y) - this.opts.heightMax * 0.5);
+    return Math.hypot(p.x - pos.x, p.z - pos.z, dy);
+  }
+
   /** Nearest live, untargeted bug within `range` of `pos`, or null. */
   nearest(pos, range = this.opts.reach) {
     let best = null, bestD = range;
     for (const b of this.bugs) {
       if (!b.alive || b.targeted) continue;
-      const d = b.mesh.position.distanceTo(pos);
+      const d = this._reachDist(b, pos);
       if (d < bestD) { bestD = d; best = b; }
     }
     return best;
+  }
+
+  /** Every live, untargeted bug within `range` of `pos`, nearest first, into `out` (reused). */
+  allInReach(pos, range, out) {
+    out.length = 0;
+    for (const b of this.bugs) {
+      if (!b.alive || b.targeted) continue;
+      b._rd = this._reachDist(b, pos);
+      if (b._rd < range) out.push(b);
+    }
+    out.sort((a, c) => a._rd - c._rd);
+    return out;
+  }
+
+  /** Pile-ups still on the water, with their remaining time. */
+  updatePiles(dt) {
+    for (const p of pileUps) if (p.t > 0) {
+      p.t -= dt;
+      p.n = 0;
+      for (const b of this.bugs) if (b.alive && b.hover && b.hover.pile === p) p.n++;
+      if (!p.n) p.t = 0;
+    }
   }
 
   /**
    * Coughed-up bugs: `n` bugs burst out of `pos` and fly off loose to nearby pads,
    * grabbable by anyone. Uses respawning bugs first, then the farthest perched ones.
    */
-  release(pos, n) {
+  release(pos, n, pile = false) {
+    let pp = null;
+    if (pile && n > 0) {
+      pp = pileUps.find(q => q.t <= 0);
+      if (!pp) { pp = { x: 0, z: 0, y: 0, t: 0, n: 0, born: 0 }; pileUps.push(pp); }
+      pp.x = pos.x; pp.z = pos.z; pp.y = pos.y + 1.3; pp.t = PILE_TIME; pp.n = n; pp.born = performance.now();
+    }
     for (let k = 0; k < n; k++) {
       let pick = null, far = -1;
       for (const b of this.bugs) {
@@ -209,6 +270,17 @@ export class Bugs {
       pick.avoid = null;
       pick.mesh.position.set(pos.x + (Math.random() - 0.5) * 0.6, pos.y + 0.9 + Math.random() * 0.5, pos.z + (Math.random() - 0.5) * 0.6);
       pick.pad = null;
+      if (pp) { // death pile-up: hover in a cluster at the death spot, pad or water
+        const h = pick.hover ?? (pick.hover = {});
+        h.pile = pp; h.t = 0;
+        h.sx = pick.mesh.position.x; h.sy = pick.mesh.position.y; h.sz = pick.mesh.position.z;
+        h.x = pos.x; h.z = pos.z; h.y = pp.y + (k % 3) * 0.35;
+        h.a = (k / n) * Math.PI * 2 + Math.random() * 0.4;
+        h.r = 0.6 + Math.min(2.2, 0.25 * Math.sqrt(n)) * (0.6 + 0.4 * Math.random());
+        h.spin = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 0.6);
+        pick.flying = false; pick.padIndex = -1;
+        continue;
+      }
       const next = this._choosePad(pick, -1);
       if (next < 0) { pick.alive = pick.mesh.visible = false; pick.respawnT = 0.3; continue; }
       this._depart(pick, next);
@@ -219,7 +291,7 @@ export class Bugs {
 
   /** Remove a bug (eaten) and schedule its respawn away from `frogPos`. */
   eat(b, frogPos) {
-    b.alive = false; b.targeted = false; b.drawn = false;
+    b.alive = false; b.targeted = false; b.drawn = false; b.hover = null;
     b.mesh.visible = false;
     b.respawnT = this.opts.respawnDelay;
     b.avoid = frogPos.clone();
