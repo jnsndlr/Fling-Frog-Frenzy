@@ -1225,7 +1225,7 @@ function animate(now) {
         Combat.landed(frogState);
         frogState.centerSlide = true;
         landingSplat();
-        lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
+        if (!(frogState.sinkSafeT > 0)) lilyPads.impact(landPad, frogController.mass, frogState.vel.y);
         lilyPads.push(landPad, frogController.mass, frogState.vel.x, frogState.vel.z);
         {
           // Landing ripple: a ring around the pad, stronger for harder/heavier landings.
@@ -1272,7 +1272,7 @@ function animate(now) {
     // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
     rivals?.update(dt, frogState, scoreFrogs);
     playerBody.x = frogState.pos.x; playerBody.z = frogState.pos.z;
-    playerBody.mass = frogController.mass * (frogState.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant
+    playerBody.mass = frogState.sinkSafeT > 0 ? 0 : frogController.mass * (frogState.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant; weightless just after respawn
     playerBody.grounded = !frogState.isAirborne && !frogState.inWater;
     loadBodies[0] = playerBody;
     if (rivals) rivals.fillBodies(loadBodies, 1);
@@ -1334,6 +1334,7 @@ function animate(now) {
       frogState.vel.set(0, 0, 0);
     }
     frogState.graceT = Math.max(0, (frogState.graceT || 0) - dt);
+    frogState.sinkSafeT = Math.max(0, (frogState.sinkSafeT || 0) - dt);
     const safe = frogState.graceT > 0 || powerUps.active.has('camo');
     // Hazards hunt any frog: refresh each frog's prey view, pick a target while idle.
     frogState.pullT = frogState.isPulling ? (frogState.pullT ?? 0) + dt : 0;
@@ -1556,6 +1557,7 @@ function updatePadCapture(dt) {
   }
 }
 
+const SINK_IMMUNE_TIME = 4; // seconds after respawn the frog weighs nothing on pads (can't re-sink the respawn pad)
 const RESPAWN_GRACE = 10; // seconds after respawn before the bass/hawk may target the frog
 const WATER_RESPAWN_TIME = 2.5; // seconds underwater before the frog drops back onto the spawn pad
 const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
@@ -1786,6 +1788,7 @@ function respawnFrog() {
   frogState.puffSaved = frogState.puffedOff = false;
   frogState.camHold = false;
   frogState.respawnDrop = true;
+  frogState.sinkSafeT = SINK_IMMUNE_TIME;
   frogState.graceT = RESPAWN_GRACE; // predators ignore the frog for a while after respawn
   if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;

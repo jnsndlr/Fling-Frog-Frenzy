@@ -45,6 +45,7 @@ export const DIFFICULTY = {
 
 const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
+const SINK_IMMUNE_TIME = 4; // seconds after respawn a bot weighs nothing on pads
 const RESPAWN_GRACE = 4; // shorter than the player's: bots are fair game sooner
 const WINDUP = 0.32;     // s of visible pull-back before a bot flings
 const _sit = { n: 0, bugs: 0, leader: false, risk: 0 };
@@ -158,6 +159,7 @@ export class Rivals {
     b.stunT = b.puffT = 0;
     b.puffSaved = b.puffedOff = false;
     b.graceT = RESPAWN_GRACE;
+    b.sinkSafeT = SINK_IMMUNE_TIME;
     b.thinkT = 0.8;
     b.windupT = 0;
   }
@@ -318,6 +320,7 @@ export class Rivals {
     for (const b of this.bots) {
       b.prevPos.copy(b.pos);
       b.graceT = Math.max(0, b.graceT - dt);
+      b.sinkSafeT = Math.max(0, (b.sinkSafeT || 0) - dt);
       if (b.eaten) {
         b.respawnT -= dt;
         b.padIndex = -1;
@@ -450,7 +453,7 @@ export class Rivals {
     b.landPad = landPad;
     b.centerSlide = true;
     Combat.landed(b);
-    lilyPads.impact(landPad, b.fc.mass, b.vel.y);
+    if (!(b.sinkSafeT > 0)) lilyPads.impact(landPad, b.fc.mass, b.vel.y);
     lilyPads.push(landPad, b.fc.mass, b.vel.x, b.vel.z);
     this.ctx.onLand?.(lp, Math.min(0.35, 0.05 + b.fc.mass * b.vel.length() * 0.004));
     const impact = Math.min(Math.abs(b.vel.y) / 10, 1);
@@ -543,7 +546,7 @@ export class Rivals {
   fillBodies(bodies, offset) {
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i], o = b.body;
-      o.x = b.pos.x; o.z = b.pos.z; o.mass = b.fc.mass * (b.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant
+      o.x = b.pos.x; o.z = b.pos.z; o.mass = b.sinkSafeT > 0 ? 0 : b.fc.mass * (b.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant
       o.grounded = !b.isAirborne && !b.inWater && !b.eaten;
       bodies[offset + i] = o;
     }
