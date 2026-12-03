@@ -9,7 +9,7 @@ import * as THREE from 'three';
 
 const BUBBLES = 192;
 const CHUNKS = 96;
-const CHUNKS_PER_PAD = 11;
+const CHUNKS_PER_PAD = 8;
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 const _e = new THREE.Euler();
 
@@ -80,17 +80,17 @@ export class LavaFx {
 
   /** Throw chunks for a pad that just burnt through. */
   crumble(pad) {
-    const r = pad.r, y0 = this.pond.waterLevel + 0.08;
+    const r = pad.r, y0 = this.pond.waterLevel + 0.3; // rock boulders, mid-height of the stone pad
     for (let k = 0; k < CHUNKS_PER_PAD; k++) {
       const ch = this.c[this.cNext]; this.cNext = (this.cNext + 1) % CHUNKS;
       const a = k === 0 ? 0 : (k / (CHUNKS_PER_PAD - 1)) * Math.PI * 2 + Math.random() * 0.4;
-      const d = k === 0 ? 0 : r * (k % 2 ? 0.62 : 0.38) + Math.random() * 0.1 * r;
+      const d = k === 0 ? 0 : r * (k % 2 ? 0.7 : 0.45) + Math.random() * 0.1 * r;
       ch.x = pad.x + Math.cos(a) * d; ch.z = pad.z + Math.sin(a) * d; ch.y = y0;
       const sp = 0.25 + Math.random() * 0.5 + d * 0.3;
       ch.vx = Math.cos(a) * sp; ch.vz = Math.sin(a) * sp;
-      const sz = r * (0.13 + Math.random() * 0.07);
-      ch.sx = sz * (0.8 + Math.random() * 0.5); ch.sz = sz * (0.8 + Math.random() * 0.5); ch.sy = 0.08 + Math.random() * 0.05;
-      ch.rx = 0; ch.ry = Math.random() * 6.28; ch.rz = 0;
+      const sz = r * (0.24 + Math.random() * 0.1);
+      ch.sx = sz * (0.8 + Math.random() * 0.4); ch.sz = sz * (0.8 + Math.random() * 0.4); ch.sy = sz * (0.6 + Math.random() * 0.4);
+      ch.rx = Math.random() * 6.28; ch.ry = Math.random() * 6.28; ch.rz = 0;
       ch.wx = (Math.random() - 0.5) * 2.4; ch.wz = (Math.random() - 0.5) * 2.4;
       ch.delay = Math.random() * 0.25 + (d / r) * 0.15; ch.t = -ch.delay;
     }
@@ -152,7 +152,7 @@ export class LavaFx {
         ch.vx *= drag; ch.vz *= drag;
         ch.x += ch.vx * dt; ch.z += ch.vz * dt;
         ch.rx += ch.wx * dt * Math.min(1, ch.t * 2); ch.rz += ch.wz * dt * Math.min(1, ch.t * 2);
-        ch.y = wl + 0.08 - 0.05 * ch.t - 0.22 * ch.t * ch.t;
+        ch.y = wl + 0.3 - 0.08 * ch.t - 0.3 * ch.t * ch.t;
       }
       const t = Math.max(0, ch.t);
       _p.set(ch.x, ch.y, ch.z);

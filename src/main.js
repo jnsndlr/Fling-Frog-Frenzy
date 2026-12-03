@@ -11,6 +11,7 @@ import { THEMES, SCHEMA, applyTheme, lerpTheme } from './themes.js';
 import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
+import { FrogBurn } from './FrogBurn.js';
 import { LavaFx } from './LavaFx.js';
 import { PadRipples } from './PadRipples.js';
 import { Bass } from './Bass.js';
@@ -259,6 +260,7 @@ function syncPadRing() {
 const splash = new Splash(pond.waterLevel);
 const lavaFx = new LavaFx(pond, lilyPads);
 scene.add(lavaFx.group);
+const frogBurn = new FrogBurn(scene, pond.waterLevel); // lava death: frogs catch fire instead of drowning
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
 scene.add(splash.group);
@@ -654,7 +656,8 @@ loader.load(
       hawkTalons: (out) => hawk?.talons(out),
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
       onLandShore: (b) => landOnShore(b, b.fc.mass),
-      onSplash: (x, z, s) => { if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
+      burn: frogBurn, burnFloat: (b, dt) => burnFloat(b, dt),
+      onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
     loader.loadAsync('./frog-hat-kit.glb')
       .then(({ scene: kit }) => rivals.equipHats(kit))
@@ -668,6 +671,8 @@ loader.load(
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
+    frogBurn.attach(frogState, frogRoot);
+    for (const b of rivals.bots) frogBurn.attach(b, b.root);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
@@ -1299,8 +1304,11 @@ function animate(now) {
         frogState.pos.y = Math.max(frogState.pos.y, bedY, pond.waterLevel - 2.5);
         if (frogState.pos.y <= bedY + 1e-3) frogState.vel.y = Math.max(0, frogState.vel.y);
       }
-      frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
-      frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
+      if (frogState.burning) burnFloat(frogState, dt);
+      else {
+        frogState.pitch = THREE.MathUtils.lerp(frogState.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
+        frogState.roll = Math.sin(frogState.waterT * 2.1) * 0.12;
+      }
       if (!frogState.coughed && frogState.waterT > COUGH_TIME && !frogState.eaten) coughUpBugs();
       if (frogState.waterT > WATER_RESPAWN_TIME && !frogState.eaten) respawnFrog();
     }
@@ -1333,7 +1341,7 @@ function animate(now) {
     if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
     reeds.update(dt, reedFrogs, lilyPads.bumps);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
-    for (const i of sunkPads) {
+    for (const i of frogBurn.lava ? [] : sunkPads) {
       const p = lilyPads.pads[i];
       splash.emit(p.x, p.z, p.r * 0.45);
       pond.addRipple(p.x, p.z, 0.08);
@@ -1403,7 +1411,7 @@ function animate(now) {
     frogRoot.rotation.set(frogState.pitch, frogState.yaw, frogState.roll, 'YXZ');
     shownSize += (frogController.size - shownSize) * (1 - Math.exp(-4 * rawDt));
     gulpPulse = Math.max(0, gulpPulse - rawDt * 5);
-    const grow = shownSize * (1 + 0.12 * Math.sin(gulpPulse * Math.PI));
+    const grow = shownSize * (1 + 0.12 * Math.sin(gulpPulse * Math.PI)) * (frogState.burnScale ?? 1);
     // Puffer-fish puff: swell into a round ball.
     const puff = puffAmount(frogState.puffT), puffW = 1 + 0.7 * puff, puffH = 1 + 0.55 * puff;
     frogRoot.scale.set(invSq * grow * puffW, frogState.squashY * grow * puffH, frogState.stretchZ * grow * puffW);
@@ -1515,7 +1523,8 @@ function animate(now) {
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   splash.update(dt);
   lavaFx.update(dt, theme);
-  coughBubble?.update(dt, (p) => { splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
+  frogBurn.update(dt, theme, elapsedTime);
+  coughBubble?.update(dt, (p) => { if (frogBurn.lava) return; splash.emit(p.x, p.z, 1.2); pond.addRipple(p.x, p.z, 0.08); });
   bugs?.updatePiles(dt);
   updatePileArrow();
   updateRoundAndPowerHud(rawDt);
@@ -1655,11 +1664,21 @@ function landOnShore(st, mass) {
   }
 }
 
+/** Lava: a burning frog bobs at the surface, thrashing, and slowly settles in as it chars. */
+function burnFloat(st, dt) {
+  st.vel.y = 0;
+  const p = Math.min(1, st.burnT / 1.5);
+  st.pos.y = pond.waterLevel - 0.05 - 0.25 * p * p;
+  st.pitch = THREE.MathUtils.lerp(st.pitch, -0.25 + 0.3 * p, 1 - Math.exp(-6 * dt));
+  st.roll = Math.sin(st.burnT * 17) * 0.18 * (1 - p * 0.6);
+}
+
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
+  if (frogBurn.lava) { frogBurn.start(frogState); frogState.isAirborne = false; frogState.waterT = 0; frogState.coughed = false; frogState.vel.set(frogState.vel.x * 0.2, 0, frogState.vel.z * 0.2); return; }
   waterSplash();
   frogState.isAirborne = false;
   frogState.waterT = 0;
@@ -1822,6 +1841,7 @@ function respawnFrog() {
   const spawn = (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
   frogState.deathX = frogState.deathZ = null;
   frogState.inWater = false;
+  frogBurn.reset(frogState);
   frogState.eaten = false;
   frogState.carried = false;
   frogState.stunT = frogState.puffT = 0;

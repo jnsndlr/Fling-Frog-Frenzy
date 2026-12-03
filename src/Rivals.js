@@ -147,6 +147,7 @@ export class Rivals {
     b.deathX = b.deathZ = null;
     const p = pads[Math.max(0, best)];
     b.inWater = b.eaten = b.carried = b.onShore = false;
+    this.ctx.burn?.reset(b);
     b.root.visible = true;
     b.isAirborne = true;
     b.targetPad = best;
@@ -502,6 +503,7 @@ export class Rivals {
     b.targetPad = -1;
     b.waterT = 0;
     b.coughed = false;
+    if (this.ctx.burn?.lava) { this.ctx.burn.start(b); b.vel.set(b.vel.x * 0.2, 0, b.vel.z * 0.2); return; } // lava: burns, no splash
     b.vel.x *= 0.3; b.vel.z *= 0.3;
     b.vel.y = Math.min(b.vel.y * 0.25, -0.6);
     b.squashY = 0.8;
@@ -520,8 +522,11 @@ export class Rivals {
     const bedY = pond.floorAt(Math.min(1, u)) + 0.08 * b.fc.size;
     b.pos.y = Math.max(b.pos.y, bedY, pond.waterLevel - 2.5);
     if (b.pos.y <= bedY + 1e-3) b.vel.y = Math.max(0, b.vel.y);
-    b.pitch = THREE.MathUtils.lerp(b.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
-    b.roll = Math.sin(b.waterT * 2.1) * 0.12;
+    if (b.burning) this.ctx.burnFloat(b, dt);
+    else {
+      b.pitch = THREE.MathUtils.lerp(b.pitch, 0.55, 1 - Math.exp(-1.5 * dt));
+      b.roll = Math.sin(b.waterT * 2.1) * 0.12;
+    }
     if (!b.coughed && b.waterT > COUGH_TIME) this.coughUp(b, DROWN_SHARE);
     if (b.waterT > WATER_RESPAWN_TIME) this._respawn(b, player);
   }
@@ -605,7 +610,7 @@ export class Rivals {
     b.root.rotation.set(b.pitch, b.yaw, b.roll, 'YXZ');
     b.shownSize += (b.fc.size - b.shownSize) * (1 - Math.exp(-4 * rawDt));
     b.gulpPulse = Math.max(0, b.gulpPulse - rawDt * 5);
-    const grow = b.shownSize * (1 + 0.12 * Math.sin(b.gulpPulse * Math.PI));
+    const grow = b.shownSize * (1 + 0.12 * Math.sin(b.gulpPulse * Math.PI)) * (b.burnScale ?? 1);
     const puff = puffAmount(b.puffT), pw = 1 + 0.7 * puff, ph = 1 + 0.55 * puff; // puffer-fish swell
     b.root.scale.set(invSq * grow * pw, b.squashY * grow * ph, b.stretchZ * grow * pw);
     const vel = b.isAirborne ? b.vel : _vel.subVectors(b.pos, b.prevPos).divideScalar(Math.max(dt, 0.001));
