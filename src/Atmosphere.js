@@ -312,7 +312,7 @@ export class Reeds {
           im.setMatrixAt(i, m.compose(p, q.setFromEuler(e), sc));
         }
         im.computeBoundingSphere();
-        im.castShadow = shadows;
+        im.castShadow = true;          // whole bed casts, so the ground shades evenly (no darker landing band)
         im.userData.near = shadows;
         im.receiveShadow = true;      // both layers take shadows so their shading matches
         im.name = `Reeds_${shadows ? 'near' : 'far'}_${s}`;

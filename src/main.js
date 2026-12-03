@@ -198,7 +198,7 @@ function applyShadowQuality(q) {
     keyLight.shadow.map?.dispose();
     keyLight.shadow.map = null;
   }
-  for (const m of reeds.group.children) m.castShadow = q !== 'low' && m.userData.near;
+  for (const m of reeds.group.children) m.castShadow = q !== 'low';
   renderer.shadowMap.needsUpdate = true;
   scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((mm) => { mm.needsUpdate = true; }); });
 }
