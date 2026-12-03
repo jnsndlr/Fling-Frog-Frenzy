@@ -277,7 +277,7 @@ export class LilyPads {
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
       // While swallowed the bass drives fold/shrink/lift; afterwards the pad unfurls back in place.
       if (!pad.swallowed && pad.fold > 0) pad.fold = 0;
-      if (!pad.swallowed && pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
+      if (!pad.swallowed && pad.underTimer <= 0 && pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
       if (stone > 0 && pad.underTimer <= 0 && !pad.swallowed) {
         if (pad.load > 0) pad.heat = Math.min(1, pad.heat + dt * stone / o.heatTime);
         else pad.heat = Math.max(0, pad.heat - dt * o.coolRate);
