@@ -265,9 +265,6 @@ ${SWAY_GLSL}`)
  * Both are split into angular sectors (one InstancedMesh each) so the sectors
  * off-screen, which at gameplay pitch is most of them, are frustum-culled.
  */
-/** Layer for shadow-only meshes: enable it on a light's shadow camera, never on the view camera. */
-export const SHADOW_LAYER = 5;
-
 export class Reeds {
   constructor(pond, bed = {}, { sectors = 16, seed = 5 } = {}) {
     const {
@@ -289,6 +286,12 @@ export class Reeds {
     // are cast from the unswayed shape anyway, so detail there is wasted.
     const shadowGeo = clumpGeometry(mulberry32(seed + 7), { n: Math.max(3, Math.round(blades / 2)), segs: 1, heads: 0, widthK: widthK * 1.7 });
     const shadowMat = new THREE.MeshBasicMaterial({ map: reedAtlas(), alphaTest: 0.5, side: THREE.DoubleSide });
+    // Colour pass: throw every vertex outside clip space so it draws no pixels. The shadow
+    // pass renders with three's own depth material (map + alphaTest copied), unaffected.
+    shadowMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+    };
+    shadowMat.customProgramCacheKey = () => 'reeds-shadow-proxy';
 
     const bankY = (th, R) => pond.bankY(th, Math.max(0, (R - pond.radiusAt(th)) / pond.bankWidth));
     // Jittered grid in (arc length, distance-from-shore), per sector.
@@ -330,12 +333,12 @@ export class Reeds {
         this.group.add(im);
         this.triangles += (geo.index.count / 3) * im.count;
         if (!shadows) {
-          // Shadow-only proxy: same instances, ~1/6 the triangles. It lives on
-          // SHADOW_LAYER, which only the sun's shadow camera sees, so it never draws in colour.
+          // Shadow-only proxy: same instances, ~1/5 the triangles; invisible in colour (see shadowMat).
+          // (A layer the view camera can't see won't work: three tests shadow casters against
+          // the view camera's layers.)
           const px = new THREE.InstancedMesh(shadowGeo, shadowMat, im.count);
           px.instanceMatrix = im.instanceMatrix;
           px.boundingSphere = im.boundingSphere;
-          px.layers.set(SHADOW_LAYER);
           px.castShadow = true;
           px.userData.casts = true;
           px.name = `Reeds_shadow_${s}`;

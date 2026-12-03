@@ -8,7 +8,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js';
 import { Pond } from './Pond.js';
 import { THEMES, SCHEMA, applyTheme } from './themes.js';
-import { SkyDome, Reeds, Motes, SHADOW_LAYER } from './Atmosphere.js';
+import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
 import { PadRipples } from './PadRipples.js';
@@ -115,7 +115,6 @@ keyLight.position.set(4.5, 7.5, 5.0);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.camera.near = 1;
-keyLight.shadow.camera.layers.enable(SHADOW_LAYER); // outer reed ring casts from its shadow-only proxy
 keyLight.shadow.camera.far = 300;
 // Shadow box is refit every frame to the water area the camera can see (see fitShadowToView),
 // plus a margin, so a visible shadow is never clipped by the box edge.
