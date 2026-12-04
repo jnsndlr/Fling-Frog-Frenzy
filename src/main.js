@@ -861,8 +861,8 @@ function releaseSlingshotPull() {
   }
 }
 
-// Off-pad grab radius (m): about a mid-size lily pad's radius.
-const SHORE_GRAB_RADIUS = 2.3;
+// Fling grab radius (m) around the frog: about a large lily pad's radius.
+const GRAB_RADIUS = 2.8;
 
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { puffPlayer(); return; }
@@ -870,10 +870,8 @@ canvas.addEventListener('pointerdown', (e) => {
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
-  // Grab target: anywhere on the frog's lily pad; off a pad (shore), a pad-sized circle around the frog.
-  const pad = frogState.padIndex >= 0 ? lilyPads.pads[frogState.padIndex] : null;
-  const onFrog = Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < (pad ? 1.15 : SHORE_GRAB_RADIUS);
-  if (onFrog || (pad && Math.hypot(hit.x - pad.x, hit.z - pad.z) < pad.r)) {
+  // Grab target: a fixed circle around the frog, on pads and on the shore alike.
+  if (Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < GRAB_RADIUS) {
     isDragging = true;
     controls.enabled = false;
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
