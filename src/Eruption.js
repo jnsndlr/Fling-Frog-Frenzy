@@ -61,17 +61,17 @@ float lavaMask(vec2 w, float lavaMix){
   m = max(m, smoothstep(th, th + 0.05, n));
   return m;
 }
-// Boiling water: bubbles that swell and pop across the surface.
-float boilFoam(vec2 w, float t){
-  vec2 g = w * 1.3, id = floor(g), f = fract(g) - 0.5;
-  float h = eHash(id + 17.0);
-  if (h > uBoil * 0.75) return 0.0;
-  float life = fract(t * (0.5 + h) + h * 9.0);
-  vec2 o = (vec2(eHash(id + 3.1), eHash(id + 8.7)) - 0.5) * 0.5;
-  float r = length(f - o), rad = 0.05 + 0.16 * life;
-  float ring = smoothstep(0.035, 0.0, abs(r - rad)) * (1.0 - life * life);
-  float pop = smoothstep(0.9, 1.0, life) * smoothstep(0.3, 0.0, r - o.x * 0.0);
-  return clamp(ring + pop * 0.3, 0.0, 1.0);
+// Rolling boil: a domain-warped heave that churns and drifts, domes pushing up with
+// foamy seams between them. Returns (heave 0..1, foam 0..1).
+vec2 boilRoll(vec2 w, float t){
+  t *= 1.8;
+  vec2 q = w * 0.35;
+  vec2 warp = vec2(eNoise(q + vec2(t * 0.35, -t * 0.2)), eNoise(q * 1.3 + vec2(-t * 0.3, t * 0.25) + 5.2)) - 0.5;
+  vec2 p = w * 0.9 + warp * 3.0;
+  float h = eNoise(p + vec2(0.0, t * 0.9)) * 0.6 + eNoise(p * 1.9 - vec2(t * 1.1, 0.0) + 3.7) * 0.4;
+  float crest = smoothstep(0.62, 0.8, h);
+  float seam = smoothstep(0.1, 0.0, abs(h - 0.45)) * eNoise(p * 0.7 + t * 0.4);
+  return vec2(h, crest * 0.6 + seam * 0.35);
 }`;
 
 function eHash(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
@@ -90,11 +90,22 @@ varying vec2 vUv;
 ${BURN_NOISE}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
+  if (vSeed > 0.0) {
+    // Steam: thin wavering strands that curl and fray as they rise.
+    float up = p.y * 0.5 + 0.5;
+    float wob = (bNoise(vec2(p.y * 1.6 - uTime * 0.7, vSeed * 9.0)) - 0.5) * (0.4 + up * 1.2);
+    float x = p.x + wob;
+    float n = bNoise(vec2(x * 4.0 + vSeed * 5.0, p.y * 1.5 - uTime * 0.9));
+    float strand = smoothstep(0.3, 0.0, abs(x) * (1.0 + n));
+    float fray = smoothstep(0.25, 0.65, bNoise(vec2(x * 7.0, p.y * 3.0 - uTime * 1.3) + vSeed * 3.0));
+    float a = strand * mix(1.0, fray, up) * smoothstep(1.0, 0.5, abs(p.y)) * smoothstep(0.0, 0.2, vAge) * (1.0 - vAge) * 0.26;
+    gl_FragColor = vec4(0.93, 0.95, 0.96, a);
+    return;
+  }
   float n = bNoise(p * 2.0 + vec2(vSeed * 13.0, -uTime * 0.5)) + 0.5 * bNoise(p * 4.3 - vSeed * 7.0);
   float d = length(p) + (n - 0.75) * 0.5;
-  float a = smoothstep(1.0, 0.15, d) * smoothstep(0.0, 0.18, vAge) * (1.0 - vAge) * abs(vSeed > 0.0 ? 0.32 : 0.7);
-  vec3 c = vSeed > 0.0 ? vec3(0.93, 0.95, 0.96) : vec3(0.08, 0.065, 0.06); // steam (seed > 0) or smoke
-  gl_FragColor = vec4(c, a);
+  float a = smoothstep(1.0, 0.15, d) * smoothstep(0.0, 0.18, vAge) * (1.0 - vAge) * 0.7;
+  gl_FragColor = vec4(0.08, 0.065, 0.06, a);
 }`;
 
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
@@ -297,8 +308,8 @@ export class Eruption {
         const a = Math.random() * 6.283, d = 6 + Math.random() * 45;
         const x = cam.x + Math.cos(a) * d, z = cam.z + Math.sin(a) * d;
         if (Math.hypot(x, z) > this.pond.radiusAt(Math.atan2(z, x)) - 2 || this.lavaAt(x, z)) continue;
-        const s = this.steam.spawn(x, wl + 0.1, z, 1.4 + Math.random() * 1.8, 3 + Math.random() * 1.5);
-        s.vy = 0.5 + Math.random() * 0.6; s.vx = 0.25; s.grow = 1.4;
+        const s = this.steam.spawn(x, wl + 0.3, z, 0.9 + Math.random() * 0.9, 2.5 + Math.random() * 1.5);
+        s.vy = 0.7 + Math.random() * 0.6; s.vx = 0.2; s.grow = 0.8;
       }
       if (this.ventOn) for (const v of this.vents) {
         if (!v.open) continue;

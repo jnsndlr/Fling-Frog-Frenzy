@@ -6,7 +6,9 @@ import * as THREE from 'three';
 
 const BOIL_COUNT = 320;
 const BREATH_COUNT = 48;
-const MAX = BOIL_COUNT + BREATH_COUNT;
+const SIMMER_COUNT = 280; // sporadic bubbles across boiling water (round 2+)
+const PAD_COUNT = 360;    // boiling ring round ridden pads (round 2+)
+const MAX = BOIL_COUNT + BREATH_COUNT + SIMMER_COUNT + PAD_COUNT;
 
 export class Bubbles {
   constructor(pond) {
@@ -45,6 +47,10 @@ export class Bubbles {
     this.b = Array.from({ length: MAX }, () => ({ alive: false, x: 0, z: 0, age: 0, life: 0, size: 0 }));
     this._next = 0;
     this._nextBreath = 0;
+    this._nextSimmer = 0;
+    this._simAcc = 0;
+    this._nextPad = 0;
+    this._padAcc = 0;
     this._breathDelay = 0;
     this.src = null;
     this._acc = 0;
@@ -69,6 +75,46 @@ export class Bubbles {
       size: 0.04 + Math.random() * 0.065, speed: 0.85 + Math.random() * 0.45,
       phase: Math.random() * Math.PI * 2,
     });
+  }
+
+  /** Boiling pond: sporadic clusters of warning-style bubbles around the camera.
+   *  k = 0..1 boil strength; skip(x, z) true where no bubble may rise (lava). */
+  simmer(dt, k, cam, pads, skip) {
+    if (k <= 0) return;
+    this._simAcc += dt * 40 * k;
+    while (this._simAcc >= 1) {
+      this._simAcc -= 1;
+      const a = Math.random() * Math.PI * 2, d = 3 + Math.random() * 28;
+      const cx = cam.x + Math.cos(a) * d, cz = cam.z + Math.sin(a) * d;
+      if (Math.hypot(cx, cz) > this.pond.radiusAt(Math.atan2(cz, cx)) - 1.5 || skip(cx, cz)) continue;
+      let onPad = false;
+      for (const p of pads) if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < (p.r + 0.2) ** 2) { onPad = true; break; }
+      if (onPad) continue;
+      const n = 1 + Math.floor(Math.random() * Math.random() * 5);
+      for (let j = 0; j < n; j++) {
+        const b = this.b[BOIL_COUNT + BREATH_COUNT + this._nextSimmer];
+        this._nextSimmer = (this._nextSimmer + 1) % SIMMER_COUNT;
+        const r = j ? 0.15 + Math.random() * 0.4 : 0, t = Math.random() * 6.283;
+        b.alive = true; b.x = cx + Math.cos(t) * r; b.z = cz + Math.sin(t) * r; b.age = -j * 0.07 * Math.random();
+        b.life = 0.25 + Math.random() * 0.3; b.size = (j ? 0.14 : 0.25) + Math.random() * 0.4 * k;
+        if (!j) this.pond.addRipple(cx, cz, 0.05 + 0.05 * k);
+      }
+    }
+    // Ridden pads: the water round the rim boils, like the bass warning.
+    this._padAcc += dt * 420 * k;
+    while (this._padAcc >= 1) {
+      this._padAcc -= 1;
+      for (let i = 0; i < pads.length; i++) {
+        const p = pads[i];
+        if (!(p.load > 0) || p.swallowed || p.underTimer > 0 || skip(p.x, p.z)) continue;
+        const a = Math.random() * Math.PI * 2, r = p.r * (p.shrink ?? 1) * (0.95 + Math.random() * 0.4);
+        const b = this.b[BOIL_COUNT + BREATH_COUNT + SIMMER_COUNT + this._nextPad];
+        this._nextPad = (this._nextPad + 1) % PAD_COUNT;
+        b.alive = true; b.x = p.x + Math.cos(a) * r; b.z = p.z + Math.sin(a) * r; b.age = 0;
+        b.life = 0.2 + Math.random() * 0.25; b.size = 0.15 + Math.random() * (0.2 + 0.35 * k);
+        if (Math.random() < 0.2) this.pond.addRipple(b.x, b.z, 0.04 + 0.05 * k);
+      }
+    }
   }
 
   update(dt) {
@@ -96,7 +142,7 @@ export class Bubbles {
       const b = this.b[i];
       if (b.alive) {
         b.age += dt;
-        if (i >= BOIL_COUNT) {
+        if (i >= BOIL_COUNT && i < BOIL_COUNT + BREATH_COUNT) {
           b.y += b.speed * dt;
           b.x += Math.cos(b.phase + b.age * 4) * 0.14 * dt;
           b.z += Math.sin(b.phase + b.age * 4) * 0.14 * dt;
@@ -112,7 +158,7 @@ export class Bubbles {
         } else if (b.age >= b.life) b.alive = false;
       }
       if (!b.alive) { m.makeScale(0, 0, 0); this.mesh.setMatrixAt(i, m); continue; }
-      const f = b.age / b.life;
+      const f = Math.max(0, b.age) / b.life;
       // Domes up out of the water, swells, then pops.
       const sz = b.size * Math.sin(Math.min(1, f * 1.15) * Math.PI * 0.5) * (f > 0.85 ? 0.2 : 1);
       m.makeScale(sz, sz * 0.8, sz);

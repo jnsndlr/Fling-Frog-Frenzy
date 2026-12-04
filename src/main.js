@@ -267,7 +267,7 @@ function driveEruptionTheme() {
   theme.reedEmber = p > 0 ? L.reedEmber : 0;
   theme.bankScorch = p > 0 ? L.bankScorch : 0;
   theme.lavaMix = p;
-  theme.padBoil = 0.8 * b;
+  theme.padBoil = 0.8 * b * p; // boiling only: 3D bubbles round ridden pads instead (Bubbles.simmer)
   applyTheme(theme, themeTargets);
 }
 function resetEruption(round) {
@@ -311,6 +311,8 @@ const lavaFx = new LavaFx(pond, lilyPads);
 scene.add(lavaFx.group);
 const eruption = new Eruption(pond, lilyPads); // in-round marsh -> lava, per round of the match
 scene.add(eruption.group);
+window.__eruption = eruption; window.__ERUPT = ERUPT; // debug handles
+const eruptLavaAt = (x, z) => eruption.lavaAt(x, z); // reused each frame (no per-frame closure)
 eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); };
 const frogBurn = new FrogBurn(scene, pond.waterLevel); // lava death: frogs catch fire instead of drowning
 const padRipples = new PadRipples(pond);
@@ -1663,6 +1665,7 @@ function animate(now) {
   updatePadBubbles();
   if (rivalSpeakers.length) barks.update(rivalSpeakers, roundFrozen);
   padRipples.update(dt, lilyPads.pads);
+  if (eruption.boil > 0 && !eruption.done) bubbles.simmer(dt, eruption.boil * (1 - eruption.p), camera.position, lilyPads.pads, eruptLavaAt);
   bubbles.update(dt);
   controls.update();
   debugTimer -= rawDt;

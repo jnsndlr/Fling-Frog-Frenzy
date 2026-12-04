@@ -309,9 +309,12 @@ vec4 pondWater(vec2 world, vec3 viewDir, float tReal, out vec2 slope, out float 
   float lm=lavaMask(world,uLavaMix);
   gLM=lm;
   if(uBoil>0.0&&lm<1.0){
-    float bf=boilFoam(world,tReal)*(1.0-lm);
-    col=mix(col,uWaterFoam,bf*0.75);
-    alpha=max(alpha,bf*0.75);
+    float bk=uBoil*(1.0-lm);
+    vec2 br=boilRoll(world,tReal);
+    col*=1.0+(br.x-0.5)*0.45*bk;
+    col+=uWaterReflect*smoothstep(0.55,0.75,br.x)*0.07*bk;
+    col=mix(col,uWaterFoam,br.y*0.3*bk);
+    alpha=max(alpha,max(br.y*0.3,0.25)*bk);
   }
   if(lm>0.0){
     col=mix(col,lavaSurface(world,tReal,foam),lm);
