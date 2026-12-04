@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { takeLoss } from './Fairness.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FrogController } from './FrogController.js';
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
@@ -227,7 +228,7 @@ export class Rivals {
       }
       // Bugs perched on or near the pad; loose (flying) ones count for Sly.
       if (bugs) for (const bug of bugs) {
-        if (!bug.alive || bug.targeted) continue;
+        if (!bug.alive || bug.targeted || (bug.hover?.pile?.dibsT > 0 && bug.hover.pile.owner !== b)) continue;
         const bd = Math.hypot(bug.mesh.position.x - p.x, bug.mesh.position.z - p.z);
         if (bd > p.r + 3) continue;
         s += w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
@@ -360,7 +361,7 @@ export class Rivals {
       if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
-          const bug = bugs.nearest(b.pos, bugs.opts.reach * DIFFICULTY.reachMul);
+          const bug = bugs.nearest(b.pos, bugs.opts.reach * DIFFICULTY.reachMul, b);
           if (!bug) b.snapT = 0;
           else if ((b.snapT = (b.snapT ?? 0) + dt) >= DIFFICULTY.snapDelay) {
             b.snapT = 0; b.eatCd = DIFFICULTY.eatCooldown;
@@ -538,7 +539,7 @@ export class Rivals {
   coughUp(b, share = HAZARD_SHARE) {
     b.coughed = true;
     b.deathX = b.pos.x; b.deathZ = b.pos.z; // respawn near here
-    const n = Math.min(b.fc.bugsEaten, Math.ceil(b.fc.bugsEaten * share));
+    const n = takeLoss(b, b.fc.bugsEaten);
     if (n <= 0) return;
     const kinds = b.eatenKinds.splice(Math.max(0, b.eatenKinds.length - n));
     this.ctx.coughBubble()?.cough(b.pos, kinds, n);

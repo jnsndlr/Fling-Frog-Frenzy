@@ -22,7 +22,7 @@ export class CoughBubble {
   }
 
   /** Spawn a bubble at `pos` containing `kinds` (array of bug kind keys, most recent last). */
-  cough(pos, kinds, count = kinds.length) {
+  cough(pos, kinds, count = kinds.length, owner = null) {
     if (!kinds.length && !count) return;
     const list = kinds.slice(-MAX_BUGS);
     const radius = 0.55 + 0.12 * Math.sqrt(list.length);
@@ -51,7 +51,7 @@ export class CoughBubble {
       this.group.add(mesh);
       bugs.push({ mesh, mixer, offset, vel: new THREE.Vector3(), baseScale: mesh.scale.x, spin: (Math.random() - 0.5) * 6 });
     });
-    this.active.push({ bubble, bugs, radius, count, phase: 'rise', t: 0 });
+    this.active.push({ bubble, bugs, radius, count, owner, phase: 'rise', t: 0 });
   }
 
   update(dt, onPop) {
@@ -73,7 +73,7 @@ export class CoughBubble {
           c.phase = 'pop'; c.t = 0;
           onPop?.(b.position);
           if (this.onRelease) {
-            this.onRelease(b.position, c.count);
+            this.onRelease(b.position, c.count, c.owner);
             for (const bug of c.bugs) { this.group.remove(bug.mesh); bug.mixer?.stopAllAction(); }
             c.bugs.length = 0;
           }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { takeLoss } from './Fairness.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -162,7 +163,7 @@ export class Combat {
 
   /** Lose ceil(share) of a frog's bugs as loose, catchable bugs. Returns the count. */
   _lose(f, share) {
-    const n = Math.ceil(f.fc.bugsEaten * share);
+    const n = takeLoss(f.state, f.fc.bugsEaten);
     if (n <= 0) return 0;
     const take = Math.min(n, f.kinds.length);
     f.kinds.splice(f.kinds.length - take, take);
@@ -260,6 +261,7 @@ export class Combat {
     this.t += dt;
     for (const f of frogs) {
       const s = f.state;
+      if (s.lossSafeT > 0) s.lossSafeT = Math.max(0, s.lossSafeT - dt);
       if (s.puffCd > 0) s.puffCd = Math.max(0, s.puffCd - dt);
       if (s.puffT > 0) {
         s.puffT = Math.max(0, s.puffT - dt);

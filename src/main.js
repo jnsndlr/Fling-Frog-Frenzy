@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { takeLoss } from './Fairness.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -978,7 +979,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
-  coughBubble.onRelease = (pos, n) => { bugs?.release(pos, n, true); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
+  coughBubble.onRelease = (pos, n, owner) => { bugs?.release(pos, n, true, owner); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
   scene.add(coughBubble.group);
   window.__bugs = bugs;
   warmShaders();
@@ -1659,9 +1660,9 @@ function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
   frogState.deathX = frogState.pos.x; frogState.deathZ = frogState.pos.z; // respawn near here
   if (!frogController || !coughBubble) return;
-  const n = Math.min(frogController.bugsEaten, Math.ceil(frogController.bugsEaten * share));
+  const n = takeLoss(frogState, frogController.bugsEaten);
   if (n <= 0) return;
-  coughBubble.cough(frogState.pos, eatenKinds.splice(Math.max(0, eatenKinds.length - n)), n);
+  coughBubble.cough(frogState.pos, eatenKinds.splice(Math.max(0, eatenKinds.length - n)), n, 'player');
   rivals?.noteCough(frogState.pos.x, frogState.pos.z);
   frogController.bugsEaten -= n;
   frogController.setMass(frogController.bugsEaten > 0 ? frogController.mass - n * frogController.bugMass : frogController.baseMass);

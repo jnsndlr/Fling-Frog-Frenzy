@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FAIRNESS } from './Fairness.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { BugTrail } from './BugTrail.js';
 
@@ -212,10 +213,16 @@ export class Bugs {
   }
 
   /** Nearest live, untargeted bug within `range` of `pos`, or null. */
-  nearest(pos, range = this.opts.reach) {
+  /** Is `bug` in someone else's pile-up that `who` (a bot) may not touch yet? */
+  dibbed(bug, who) {
+    const p = bug.hover?.pile;
+    return !!(who && p && p.dibsT > 0 && p.owner !== who);
+  }
+
+  nearest(pos, range = this.opts.reach, who = null) {
     let best = null, bestD = range;
     for (const b of this.bugs) {
-      if (!b.alive || b.targeted) continue;
+      if (!b.alive || b.targeted || this.dibbed(b, who)) continue;
       const d = this._reachDist(b, pos);
       if (d < bestD) { bestD = d; best = b; }
     }
@@ -238,6 +245,7 @@ export class Bugs {
   updatePiles(dt) {
     for (const p of pileUps) if (p.t > 0) {
       p.t -= dt;
+      if (p.dibsT > 0) p.dibsT -= dt;
       p.n = 0;
       for (const b of this.bugs) if (b.alive && b.hover && b.hover.pile === p) p.n++;
       if (!p.n) p.t = 0;
@@ -248,12 +256,13 @@ export class Bugs {
    * Coughed-up bugs: `n` bugs burst out of `pos` and fly off loose to nearby pads,
    * grabbable by anyone. Uses respawning bugs first, then the farthest perched ones.
    */
-  release(pos, n, pile = false) {
+  release(pos, n, pile = false, owner = null) {
     let pp = null;
     if (pile && n > 0) {
       pp = pileUps.find(q => q.t <= 0);
       if (!pp) { pp = { x: 0, z: 0, y: 0, t: 0, n: 0, born: 0 }; pileUps.push(pp); }
       pp.x = pos.x; pp.z = pos.z; pp.y = pos.y + 1.3; pp.t = PILE_TIME; pp.n = n; pp.born = performance.now();
+      pp.owner = owner; pp.dibsT = owner ? FAIRNESS.ownerDibs : 0;
     }
     for (let k = 0; k < n; k++) {
       let pick = null, far = -1;
