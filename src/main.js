@@ -297,21 +297,6 @@ anchorRing.rotation.x = -Math.PI / 2;
 anchorRing.visible = false;
 scene.add(anchorRing);
 
-// Slingshot launch trajectory preview arc
-const aimLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-const aimLineMat = new THREE.LineBasicMaterial({ color: '#a8f754', transparent: true, opacity: 0.85 });
-const aimLine = new THREE.Line(aimLineGeo, aimLineMat);
-aimLine.visible = false;
-scene.add(aimLine);
-
-// Landing marker: ring where the predicted arc touches down (green = pad, red = water).
-const landMarkerMat = new THREE.MeshBasicMaterial({ color: '#a8f754', side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false });
-const landMarker = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.3, 32), landMarkerMat);
-landMarker.rotation.x = -Math.PI / 2;
-landMarker.renderOrder = 2;
-landMarker.visible = false;
-scene.add(landMarker);
-
 // Power arrows (Fling Frog style): a row of folded lily-leaf arrows fans out from the
 // anchor in the launch direction, one lighting up per 1/7 of max pull — 1–3 green,
 // 4–5 yellow, 6–7 red. Reads power at a glance instead of an aiming arc.
@@ -678,7 +663,7 @@ loader.load(
     frogRoot = gltf.scene;
     rivals = new Rivals(frogRoot, {
       scene, pond, lilyPads,
-      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor, massFlingFactor,
+      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor,
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
       getBugs: () => bugs,
@@ -881,7 +866,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < GRAB_RADIUS) {
     isDragging = true;
     dragPointerId = e.pointerId;
-    canvas.setPointerCapture?.(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone: window listeners still end the drag */ }
     controls.enabled = false;
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
     // its 'end' never fires, so clear the orbit flag here or follow-cam stays paused.
@@ -925,13 +910,6 @@ function endDrag(e) {
 window.addEventListener('pointerup', endDrag);
 window.addEventListener('pointercancel', endDrag);
 
-// Belly-weight tradeoff: a fatter frog flings shorter. 1 at base mass, ~0.8 at 2x, floor 0.55.
-const MASS_FLING_EXP = 0.35;
-function massFlingFactor(fc = frogController) {
-  if (!fc) return 1;
-  return Math.max(0.55, Math.pow(fc.baseMass / fc.mass, MASS_FLING_EXP));
-}
-
 // Distance traveled per unit of initial horizontal speed under exponential air drag.
 function dragDistanceFactor(seconds) {
   return FLING.drag === 0 ? seconds : -Math.expm1(-FLING.drag * seconds) / FLING.drag;
@@ -941,8 +919,7 @@ function computeLaunchVelocity(pullVec, power) {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   // Each burning arrow showing adds +15% launch power.
   const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
-  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider
-    * massFlingFactor();
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider;
   const dir = pullVec.clone().normalize();
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
   const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft;
@@ -2378,11 +2355,11 @@ function initPadBubbles() {
     padBubbles.push({ el, ptr: el.firstChild, pad: null, fade: 0, x: 0, y: 0, ang: 0, prox: 0, init: false, vis: false });
   }
 }
-// Full-pull hop length with current sliders, belly weight and the fire bonus when it's active.
+// Full-pull hop length with current sliders and the fire bonus when it's active.
 function maxFlingRange() {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
-  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * massFlingFactor() * (powerUps.active.has('fire') ? 1.3 : 1);
+  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * (powerUps.active.has('fire') ? 1.3 : 1);
 }
 const padUsable = (p) => !p.sinking && p.ripT <= 0 && p.underTimer <= 0 && !p.swallowed && p.shrink > 0.5;
 // Off-screen test with hysteresis (NDC, pad radius included) so a bubble never flickers at the edge.

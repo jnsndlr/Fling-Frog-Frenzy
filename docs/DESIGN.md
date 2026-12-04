@@ -10,7 +10,7 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 - **Must fix for the rules:** the CDN import map breaks the offline requirement, so three is bundled through Vite. `frog.glb` is 6.8 MB, so compress it (Draco/meshopt + texture resize, target under 1.5 MB) for the performance score.
 
 ## Core loop (locked)
-- **Fling:** mouse-drag back from your frog, release. Jump energy = drag × (1 + belly bonus), so **fat frogs fly further** but **sink pads faster**.
+- **Fling:** mouse-drag back from your frog, release. Jump distance = drag length only (weight never changes it, so hops stay predictable); a **fat frog sinks pads faster**.
 - **Score:** bugs eaten. 3-minute rounds, best of 3.
 - **Stomp (shared pads):** landing on a pad that already has frogs on it stomps **every** frog there: each coughs up ceil(25%) of its bugs as grabbable bugs and is stunned for 3 s (dizzy stars). The attacker stays on the pad.
 - **Death:** being eaten or drowning drops you to 0, and your bugs burst out in a pile-up scramble. Respawn on a safe pad after a short delay.
@@ -35,7 +35,7 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 ## Judging map
 | Criterion | Earned by |
 |---|---|
-| Creativity | belly-weight tradeoff, hazards that hunt the leader, puff counterplay |
+| Creativity | belly weight vs pad stability, hazards that hunt the leader, puff counterplay |
 | Depth | three bot personalities × three ponds × escalation phases |
 | Fun | pile-up scrambles, comeback via stomps, floppy-limb ragdoll flings |
 | Performance | bundled/compressed assets, instanced pads and bugs, 60 fps target on integrated GPU |

@@ -60,7 +60,7 @@ const _capT = new THREE.Vector3();
 export class Rivals {
   /**
    * @param ctx { scene, pond, lilyPads, physics, getBugs, coughBubble(), splash, onWaterFx }
-   * physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, MAX_PULL, dragDistanceFactor, massFlingFactor(fc), flingScale(), loftScale() }
+   * physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, MAX_PULL, dragDistanceFactor, flingScale(), loftScale() }
    */
   constructor(frogScene, ctx) {
     this.ctx = ctx;
@@ -182,7 +182,7 @@ export class Rivals {
   /** Horizontal distance a fling of `power` covers for this bot. */
   _range(b, power) {
     const P = this.ctx.physics, F = P.FLING;
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() * P.massFlingFactor(b.fc);
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale();
     const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
     return avg * air;
   }
@@ -190,7 +190,7 @@ export class Rivals {
   /** Same impulse as computeLaunchVelocity in main.js, written into `out`. */
   _launchVel(b, dx, dz, power, out) {
     const P = this.ctx.physics, F = P.FLING;
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() * P.massFlingFactor(b.fc);
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale();
     const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
     const h = avg * air / P.dragDistanceFactor(air);
     const len = Math.hypot(dx, dz) || 1;
