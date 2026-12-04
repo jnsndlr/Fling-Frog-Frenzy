@@ -30,8 +30,7 @@ export const BUG_TYPES = {
   pondfly: { model: './bug-kit.glb', node: 'Bug_PondFly', clip: 'PondFly_Hover',
     count: 4, scale: 2, speed: 8, rest: 4, mass: 0.15, powerUp: null },
   sparklebug: { model: './bug-kit.glb', node: 'Bug_SparkleBug', clip: 'SparkleBug_Hover',
-    count: 1, scale: 2, speed: 11, rest: 1, mass: 0.3, trail: 'sparkle',
-    powerUp: { id: 'bugMagnet', duration: 6 } },
+    count: 1, scale: 2, speed: 8, rest: 4, mass: 0.15, powerUp: null }, // plain snack; the lava-phase SPARKLEBUG event is SparkleEvent.js
   yellowjacket: { model: './meadow-bug-kit.glb', node: 'Bug_Yellowjacket', clip: 'Yellowjacket_Hover',
     count: 1, scale: 2, speed: 11, rest: 3, mass: 0.18, powerUp: null },
   jewelBeetle: { model: './meadow-bug-kit.glb', node: 'Bug_JewelBeetle', clip: 'JewelBeetle_Hover',
@@ -60,7 +59,7 @@ export const POWER_UPS = {
   slowMo:     { mods: { timeScale: 0.5 } },  // mosquito: whole game slows down
   fire:       { mods: {} },                  // ladybug: burning arrows past full pull (main.js)
   padHopper:  { mods: {} },                  // dragonfly: each stack = one skip off the water (main.js)
-  bugMagnet:  { mods: { magnetRadius: 9 } }, // sparkle bug: nearby bugs get pulled to the frog
+  bugMagnet:  { mods: { magnetRadius: 9 } }, // SPARKLEBUG event: nearby bugs get pulled to the frog
   camo:       { mods: {} },                  // monarch: bass and hawk ignore the frog (main.js)
 };
 

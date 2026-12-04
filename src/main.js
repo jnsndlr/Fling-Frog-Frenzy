@@ -19,6 +19,8 @@ import { Bass } from './Bass.js';
 import { Hawk } from './PondHawk.js';
 import { Bugs, pileUps } from './Bugs.js';
 import { BUG_TYPES, PowerUps } from './BugTypes.js';
+import { SparkleEvent, SPARKLE } from './SparkleEvent.js';
+import { announce, clearAnnouncer } from './Announcer.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
 import { Rivals, DIFFICULTY } from './Rivals.js';
@@ -668,6 +670,7 @@ loader.load(
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
       getBugs: () => bugs,
+      getSparkle: () => sparkle,
       coughBubble: () => coughBubble,
       hawkTalons: (out) => hawk?.talons(out),
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
@@ -976,6 +979,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
 )).then(kinds => {
   bugs = new Bugs(kinds, lilyPads);
   scene.add(bugs.group);
+  initSparkle(kinds.find(k => k.key === 'sparklebug'));
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
@@ -984,6 +988,37 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   window.__bugs = bugs;
   warmShaders();
 });
+
+// SPARKLEBUG — lava-phase event (SparkleEvent.js): announced, zips pad to pad, eaten only by
+// landing on its pad while it's perched. +5 bugs; the player also gets magnet, skip and long tongue.
+let sparkle = null, sparkleArrow = null;
+function initSparkle(kind) {
+  if (!kind) return;
+  const src = kind.gltf.scene.getObjectByName(kind.def.node);
+  const clip = THREE.AnimationClip.findByName(kind.gltf.animations, kind.def.clip);
+  sparkle = new SparkleEvent(lilyPads, { mesh: src, clip });
+  scene.add(sparkle.group);
+  sparkle.onCatch = sparkleCaught;
+  sparkleArrow = addEdgeTarget({ pos: sparkle.pos, color: '#ffffff', label: '✨', active: () => sparkle.alive });
+  window.__sparkle = sparkle;
+}
+function sparkleCaught(f) {
+  const bot = f.self;
+  const fc = bot ? bot.fc : frogController;
+  if (!fc) return;
+  for (let k = 0; k < SPARKLE.reward; k++) fc.eatBug(fc.bugMass * (bot ? bot.def.bugMassMul : powerUps.mods.massMul));
+  splash.emit(sparkle.pos.x, sparkle.pos.z, 2.5);
+  if (bot) {
+    bot.gulpPulse = 1;
+    rivals?.onBark?.(bot, 'haul');
+    announce(`${bot.def.name.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true, say: `${bot.def.name} snags the sparkle bug!` });
+  } else {
+    for (const p of SPARKLE.powerUps) powerUps.grant(p, { frogController, frogState });
+    gulpPulse = 1;
+    updateBugCounter();
+    announce('SPARKLEBUG!', `+${SPARKLE.reward} bugs · magnet · skip · long tongue`, { rainbow: true, say: 'Sparkle bug! What a catch!' });
+  }
+}
 
 // PILE-UP — a death's coughed-up bugs hover at the death spot for a few seconds: burst fx,
 // a callout, and an edge arrow pointing at the live pile while it's off-screen.
@@ -1190,6 +1225,8 @@ function animate(now) {
     for (const f of fireArrows) if (f.visible) f.children[0].material.uniforms.uTime.value = (performance.now() / 1000) % 300;
     if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
     const magnetR = powerUps.mods.magnetRadius;
+    sparkle?.update(dt, scoreFrogs, performance.now() / 1000);
+    if (sparkleArrow?.tri && sparkle.alive) sparkleArrow.tri.style.background = sparkle.cssColor();
     bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
@@ -2256,6 +2293,7 @@ function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
   roundOverEl.hidden = true; buzzerEl.hidden = true;
   barks.clear();
+  sparkle?.reset(); clearAnnouncer();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
@@ -2288,6 +2326,11 @@ window.__round = {
   onRoundEnd(fn) { roundEndListeners.push(fn); },
   end() { roundLeft = 0; },
 };
+phaseListeners.push(phase => {
+  if (phase.id !== 'lava' || !sparkle) return;
+  announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6, say: 'Sparkle bug!' });
+  sparkle.schedule();
+});
 
 // --- Off-screen edge arrows: rivals, the hawk, and anything registered later (sparkle bugs) ---
 // Pooled DOM; each frame only writes transforms/opacity, text only when the distance changes.

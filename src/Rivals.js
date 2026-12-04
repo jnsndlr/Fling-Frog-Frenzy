@@ -13,16 +13,19 @@ export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
+    sparkle: 'bully',   // hunts whoever is closest to the SPARKLEBUG
     think: [0.6, 1.2], aimErr: 0.07, miss: 1.4, bugMassMul: 1.0, puff: 0.12,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
+    sparkle: 'lurk',    // hovers on pads near it, pounces when it lands close
     think: [0.5, 1.0], aimErr: 0.05, miss: 1.0, bugMassMul: 1.0, puff: 0.2,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
+    sparkle: 'chase',   // beelines for its pad
     think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35,
   },
 ];
@@ -212,6 +215,7 @@ export class Rivals {
     const maxR = this._range(b, 1) * 0.95;
     const leader = Rivals.leaderOf(frogs);
     const here = pads[b.padIndex];
+    const sp = this._sparkleGoal(b, frogs);
     let best = -1, bestS = -Infinity;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
@@ -234,6 +238,11 @@ export class Rivals {
         s += w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
         if (bug.flying) s += w.loose * 0.6;
         if (bug.hover) s += 0.8 + w.loose * 0.9; // pile-up: everyone rushes it, Sly hardest
+      }
+      if (sp) {
+        const gd = Math.hypot(sp.x - p.x, sp.z - p.z);
+        if (sp.exact >= 0 && i === sp.exact) s += sp.w;          // its pad: jump in now
+        else s += sp.w * 0.6 * Math.max(0, 1 - gd / sp.r);       // get near it
       }
       for (const c of this.coughSites) if (c.t > 0) {
         const cd = Math.hypot(c.x - p.x, c.z - p.z);
@@ -280,6 +289,31 @@ export class Rivals {
     b.windupT = WINDUP;
     b.yaw = a;
     return true;
+  }
+
+  /** SPARKLEBUG pull for this bot's personality: { x, z, r, w, exact } or null. */
+  _sparkleGoal(b, frogs) {
+    const sp = this.ctx.getSparkle?.();
+    if (!sp?.alive) return null;
+    const perched = !sp.flying, x = sp.pos.x, z = sp.pos.z;
+    switch (b.def.sparkle) {
+      case 'chase': return { x, z, r: 14, w: perched ? 4 : 2.2, exact: perched ? sp.padIndex : -1 };
+      case 'lurk': { // Sly: sit within pouncing range; commit only to a perched pad that's close
+        const near = Math.hypot(x - b.pos.x, z - b.pos.z) < 12;
+        return { x, z, r: 10, w: 1.8, exact: perched && near ? sp.padIndex : -1, };
+      }
+      case 'bully': { // Brutus: go stomp whoever's closest to it (or grab it if it's handy)
+        let tgt = null, td = Infinity;
+        for (const f of frogs) {
+          if (f.self === b || f.gone) continue;
+          const d = Math.hypot(f.pos.x - x, f.pos.z - z);
+          if (d < td) { td = d; tgt = f; }
+        }
+        return tgt && td < 12 ? { x: tgt.pos.x, z: tgt.pos.z, r: 8, w: 2, exact: perched ? sp.padIndex : -1 }
+          : { x, z, r: 12, w: 1.2, exact: perched ? sp.padIndex : -1 };
+      }
+    }
+    return null;
   }
 
   /**
@@ -348,6 +382,7 @@ export class Rivals {
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
           b.thinkT = (lo + Math.random() * (hi - lo)) * DIFFICULTY.thinkMul;
+          if (this.ctx.getSparkle?.()?.alive) b.thinkT *= 0.45; // SPARKLEBUG out: everyone gets twitchy
           if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
         }
       }

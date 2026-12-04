@@ -56,6 +56,16 @@
       opacity: 0; transition: opacity .25s, transform .25s cubic-bezier(.3,1.8,.5,1); white-space: nowrap; }
     .pile-callout.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
     .pile-callout small { display: block; font-size: 15px; color: #fff; text-align: center; margin-top: 4px; }
+    .announcer { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%) scale(0.3); pointer-events: none; z-index: 7; text-align: center;
+      font: 900 64px/1 system-ui, sans-serif; color: #fff; letter-spacing: 3px; white-space: nowrap; opacity: 0;
+      text-shadow: 0 4px 0 #1b1340, 0 0 24px rgba(255,255,255,.55); transition: opacity .3s, transform .35s cubic-bezier(.3,1.9,.5,1); }
+    .announcer.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .announcer small { display: block; font-size: 17px; letter-spacing: 1px; margin-top: 8px; color: #fff; text-shadow: 0 2px 4px #000; }
+    .announcer.rainbow span { background: linear-gradient(90deg, #fff, #5ab8ff, #6dff7a, #ffe45a, #fff); background-size: 300% 100%;
+      -webkit-background-clip: text; background-clip: text; color: transparent; animation: annRainbow 1.2s linear infinite;
+      filter: drop-shadow(0 4px 0 #1b1340) drop-shadow(0 0 12px rgba(255,255,255,.6)); text-shadow: none; }
+    @keyframes annRainbow { to { background-position: 300% 0; } }
+    @media (max-width: 600px) { .announcer { font-size: 40px; } }
     .pile-arrow { position: fixed; left: 0; top: 0; width: 46px; height: 46px; margin: -23px 0 0 -23px; pointer-events: none; z-index: 6; display: none;
       font: 900 13px/1 system-ui, sans-serif; color: #fff; text-align: center; }
     .pile-arrow i { position: absolute; inset: 0; background: #ffd23a; clip-path: polygon(100% 50%, 15% 5%, 35% 50%, 15% 95%); filter: drop-shadow(0 0 4px #000); }

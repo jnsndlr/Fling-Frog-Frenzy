@@ -4,6 +4,7 @@ import * as THREE from 'three';
 const INTERVAL = 0.025;
 const STYLES = {
   sparkle: { colors: [0xffffff, 0xa7f59b, 0x8aff5a], minLife: 2.2, maxLife: 3.2, drift: 0.22, lift: 0 },
+  rainbow: { colors: [0xffffff, 0x5ab8ff, 0x6dff7a, 0xffe45a, 0xffffff], minLife: 1.2, maxLife: 2.2, drift: 0.6, lift: 0.5 },
   ember: { colors: [0xff4820, 0xff962e, 0xffdf79], minLife: 0.5, maxLife: 1.1, drift: 0.52, lift: 1.4 },
 };
 
