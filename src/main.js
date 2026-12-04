@@ -861,18 +861,27 @@ function releaseSlingshotPull() {
   }
 }
 
+let dragPointerId = -1; // the pointer (mouse or finger) holding the fling, so a second finger can't hijack it
+
+// On-screen buttons for touch screens (shown via CSS on coarse pointers).
+for (const [id, fn] of [['touchTongue', () => dartAtFly()], ['touchPuff', () => puffPlayer()]]) {
+  document.getElementById(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
+}
+
 // Fling grab radius (m) around the frog: about a large lily pad's radius.
 const GRAB_RADIUS = 2.8;
 
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { puffPlayer(); return; }
-  if (e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
+  if (isDragging || e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
   // Grab target: a fixed circle around the frog, on pads and on the shore alike.
   if (Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < GRAB_RADIUS) {
     isDragging = true;
+    dragPointerId = e.pointerId;
+    canvas.setPointerCapture?.(e.pointerId);
     controls.enabled = false;
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
     // its 'end' never fires, so clear the orbit flag here or follow-cam stays paused.
@@ -890,7 +899,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (!isDragging) return;
+  if (!isDragging || e.pointerId !== dragPointerId) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
   hit.sub(pullSlack);
@@ -906,13 +915,15 @@ canvas.addEventListener('pointermove', (e) => {
   updateSlingshotPull(hit);
 });
 
-window.addEventListener('pointerup', () => {
-  if (!isDragging) return;
+function endDrag(e) {
+  if (!isDragging || e.pointerId !== dragPointerId) return;
   isDragging = false;
   useAimCamera = false;
   controls.enabled = true;
   releaseSlingshotPull();
-});
+}
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
 
 // Belly-weight tradeoff: a fatter frog flings shorter. 1 at base mass, ~0.8 at 2x, floor 0.55.
 const MASS_FLING_EXP = 0.35;
