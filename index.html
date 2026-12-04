@@ -109,6 +109,7 @@
     .btn-settings:hover { background: rgba(255,255,255,0.16); }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
+    .pause { z-index: 30; backdrop-filter: blur(3px); }
     .settings-card { position: relative; width: min(900px, 100%); max-height: calc(100vh - 32px); overflow: auto; color: #eef6e4;
       background: #16201a; border: 1px solid rgba(183,242,75,0.25); border-radius: 18px; padding: 20px 24px 24px;
       box-shadow: 0 24px 60px rgba(0,0,0,0.6); animation: cardIn 0.3s cubic-bezier(.3,1.4,.5,1); }
@@ -298,6 +299,16 @@
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
         <button class="btn-settings" id="btnSettings">Settings</button>
+      </div>
+    </div>
+  </div>
+  <div class="settings pause" id="pause" hidden>
+    <div class="title-card round-over-card">
+      <h1>Paused</h1>
+      <div class="title-buttons">
+        <button class="btn-play" id="btnResume">Resume</button>
+        <button class="btn-settings" id="btnPauseSettings">Settings</button>
+        <button class="btn-settings" id="btnQuit">Quit to title</button>
       </div>
     </div>
   </div>

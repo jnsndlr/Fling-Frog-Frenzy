@@ -1249,6 +1249,7 @@ document.getElementById('floppiness').addEventListener('input', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
+  if (gamePaused) return;
   if (e.code === 'Space') { e.preventDefault(); dartAtFly(); }
   if (e.code === 'KeyF') startDemoSlingshot();
   if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) puffPlayer();
@@ -1269,6 +1270,7 @@ let debugTimer = 0;
 let nextFrameAt = 0;
 let previousFrameAt;
 let elapsedTime = 0;
+let gamePaused = false;
 
 document.addEventListener('visibilitychange', () => {
   previousFrameAt = undefined;
@@ -1281,6 +1283,7 @@ function animate(now) {
   // A small tolerance absorbs the rounding of browser frame timestamps.
   // A quarter-frame tolerance absorbs vsync jitter, so a 60 Hz display never skips a frame;
   // faster displays still skip the in-between ticks.
+  if (gamePaused) { previousFrameAt = undefined; nextFrameAt = 0; return; }
   if (document.hidden || now + FRAME_MS * 0.25 < nextFrameAt) return;
   if (!nextFrameAt || now - nextFrameAt >= FRAME_MS) nextFrameAt = now;
   nextFrameAt += FRAME_MS;
@@ -2604,7 +2607,17 @@ const openSettings = (open) => { settingsEl.hidden = !open; };
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
 document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !settingsEl.hidden) openSettings(false); });
+// --- Pause menu (Esc) ---
+const pauseEl = document.getElementById('pause');
+const setPaused = (p) => { gamePaused = p; pauseEl.hidden = !p; };
+document.getElementById('btnResume').addEventListener('click', () => setPaused(false));
+document.getElementById('btnPauseSettings').addEventListener('click', () => openSettings(true));
+document.getElementById('btnQuit').addEventListener('click', () => location.reload());
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!settingsEl.hidden) { openSettings(false); return; }
+  if (titleEl.hidden && !roundOver) setPaused(!gamePaused);
+});
 document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', () => {
   document.querySelectorAll('.stab').forEach((x) => x.classList.toggle('active', x === t));
   document.querySelectorAll('.spanel').forEach((p) => p.classList.toggle('active', p.dataset.spanel === t.dataset.stab));
