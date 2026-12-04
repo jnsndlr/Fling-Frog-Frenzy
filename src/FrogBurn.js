@@ -26,7 +26,7 @@ const CHAR_GLSL = `
 const GLOW_GLSL = `
 totalEmissiveRadiance += uBurnTint * uBurnGlow;`;
 
-const BILLBOARD_VS = `
+export const BILLBOARD_VS = `
 attribute float aAge;
 attribute float aSeed;
 varying float vAge;
@@ -40,7 +40,7 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 
-const NOISE = `
+export const BURN_NOISE = `
 float bHash(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float bNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -49,12 +49,12 @@ float bNoise(vec2 p) {
 
 // Flame tongue: a soft teardrop eaten at the edges by noise scrolling upward; white-yellow
 // core → orange → deep red → sooty as it ages. Embers (aSeed < 0) are small hot dots.
-const FIRE_FS = `
+export const FIRE_FS = `
 uniform float uTime;
 varying float vAge;
 varying float vSeed;
 varying vec2 vUv;
-${NOISE}
+${BURN_NOISE}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   if (vSeed < 0.0) {
@@ -81,7 +81,7 @@ uniform float uTime;
 varying float vAge;
 varying float vSeed;
 varying vec2 vUv;
-${NOISE}
+${BURN_NOISE}
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float n = bNoise(p * 2.2 + vec2(vSeed * 13.0, -uTime * 0.6)) + 0.5 * bNoise(p * 4.7 - vSeed * 7.0);
@@ -94,6 +94,7 @@ export class FrogBurn {
   constructor(scene, waterLevel) {
     this.waterLevel = waterLevel;
     this.lava = false;
+    this.zone = null; // optional { lavaAt(x, z) } while the pond is part lava (Eruption)
     this.time = { value: 0 };
     this.frogs = [];
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -203,6 +204,9 @@ export class FrogBurn {
     p.size = (0.7 + Math.random() * 0.4) * k; p.grow = 1.2;
     p.life = 1.1 + Math.random() * 0.7; p.t = 0; p.seed = Math.random();
   }
+
+  /** Does a frog landing at (x, z) burn (lava) rather than drown? */
+  lavaAt(x, z) { return this.zone ? this.zone.lavaAt(x, z) : this.lava; }
 
   /** Per frame: lava on/off from the theme, advance every burning frog, then the particles. */
   update(dt, theme, time) {

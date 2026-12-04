@@ -28,6 +28,7 @@ window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Snake } from './Snake.js';
+import { Eruption, ERUPT } from './Eruption.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
 
 // ==============================================================================
@@ -226,11 +227,53 @@ let themeName = 'marsh';           // the theme the Look tab is editing
 let themeBlend = 0;                // 0 = marsh .. 1 = lava (what is on screen)
 const THEME_DEFAULTS = JSON.parse(JSON.stringify(THEMES));
 const theme = { ...THEMES[themeName] };
-/** Show lerpTheme(marsh, lava, t). Hook for the in-round lava transition (not wired yet). */
+// Marsh -> lava goes through a warm dusk mid-point so the sky never passes through grey.
+const MID_SKY = {
+  skyTop: '#4a3550', skyHorizon: '#e0925a', skyGlow: '#ffc070', sunColor: '#ffc080',
+  hemiSky: '#e0b090', hemiGround: '#3a2a18', rimColor: '#ffb070', underColor: '#ff9a50',
+};
+const THEME_MID = { ...lerpTheme(THEMES.marsh, THEMES.lava, 0.5), ...MID_SKY };
+function themePath(t, out) {
+  return t <= 0.5 ? lerpTheme(THEMES.marsh, THEME_MID, t * 2, out) : lerpTheme(THEME_MID, THEMES.lava, t * 2 - 1, out);
+}
+/** Look tab preview of the marsh -> lava path (in rounds the Eruption drives it instead). */
 function setThemeBlend(t) {
   themeBlend = Math.min(1, Math.max(0, t));
-  lerpTheme(THEMES.marsh, THEMES.lava, themeBlend, theme);
+  themePath(themeBlend, theme);
+  if (themeBlend > 0 && themeBlend < 1) theme.padStone = themeBlend < 0.5 ? 0 : 1; // never half-sunk pads
   applyTheme(theme, themeTargets);
+}
+// Eruption look (see Eruption.js): sky/light follow the path; the water stays marsh (the vents
+// paint lava over it), reeds and bank burn by the shore sweep, pads turn to stone one by one.
+const ERUPT_WATER_KEYS = ['waterShallow', 'waterDeep', 'waterReflect', 'waterFoam', 'waterGlow', 'absorb', 'fresnel',
+  'causticGain', 'glintGain', 'capGain', 'capCover', 'waveSpeed', 'bedTint', 'bankTint'];
+let eruptP = -1, eruptB = -1, eruptDriven = false;
+function driveEruptionTheme() {
+  if (!eruption.driving) return;
+  const p = eruption.p, b = eruption.boil;
+  if (eruption.done) {
+    if (eruptP < 1) { eruptP = 1; eruptDriven = true; setThemeBlend(1); }
+    return;
+  }
+  if (Math.abs(p - eruptP) < 0.002 && Math.abs(b - eruptB) < 0.01) return;
+  if (p === 0 && b === 0 && !eruptDriven) return;
+  eruptP = p; eruptB = b; eruptDriven = true;
+  themeBlend = Math.min(1, p + ERUPT.skyBoil * b * (1 - p));
+  themePath(themeBlend, theme);
+  const M = THEMES.marsh, L = THEMES.lava;
+  for (const k of ERUPT_WATER_KEYS) theme[k] = M[k];
+  theme.padStone = 0;
+  theme.reedScorch = 0;
+  theme.reedEmber = p > 0 ? L.reedEmber : 0;
+  theme.bankScorch = p > 0 ? L.bankScorch : 0;
+  theme.lavaMix = p;
+  theme.padBoil = 0.8 * b;
+  applyTheme(theme, themeTargets);
+}
+function resetEruption(round) {
+  eruption.reset(round);
+  if (eruptDriven) { eruptDriven = false; setThemeBlend(0); }
+  eruptP = eruptB = -1;
 }
 setThemeBlend(0);
 setupLookPanel();
@@ -258,12 +301,17 @@ function syncPadRing() {
   for (let k = 0; k < MAX_PAD_RING; k++) {
     if (k >= n) { ring[k].w = 0; continue; }
     const p = pads[ringIdx[k]];
-    ring[k].set(p.x, p.z, p.r * (p.shrink ?? 1), theme.padStone > 0 ? p.heat : 1); // stone pads: only hot pads shimmer
+    // Boiling water: only ridden pads bubble. Stone pads: only hot pads shimmer.
+    const w = eruption.boil > 0 && !eruption.done ? (p.load > 0 ? 1 : 0) : theme.padStone > 0 ? p.heat : 1;
+    ring[k].set(p.x, p.z, p.r * (p.shrink ?? 1), w);
   }
 }
 const splash = new Splash(pond.waterLevel);
 const lavaFx = new LavaFx(pond, lilyPads);
 scene.add(lavaFx.group);
+const eruption = new Eruption(pond, lilyPads); // in-round marsh -> lava, per round of the match
+scene.add(eruption.group);
+eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); };
 const frogBurn = new FrogBurn(scene, pond.waterLevel); // lava death: frogs catch fire instead of drowning
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
@@ -1599,6 +1647,9 @@ function animate(now) {
   }
 
   lilyPads.update(elapsedTime, camera.position);
+  eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
+  driveEruptionTheme();
+  frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   splash.update(dt);
   lavaFx.update(dt, theme);
@@ -1757,7 +1808,7 @@ function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
-  if (frogBurn.lava) { frogBurn.start(frogState); frogState.isAirborne = false; frogState.waterT = 0; frogState.coughed = false; frogState.vel.set(frogState.vel.x * 0.2, 0, frogState.vel.z * 0.2); return; }
+  if (frogBurn.lavaAt(frogState.pos.x, frogState.pos.z)) { frogBurn.start(frogState); frogState.isAirborne = false; frogState.waterT = 0; frogState.coughed = false; frogState.vel.set(frogState.vel.x * 0.2, 0, frogState.vel.z * 0.2); return; }
   waterSplash();
   frogState.isAirborne = false;
   frogState.waterT = 0;
@@ -2295,6 +2346,7 @@ function startRound() {
   barks.clear();
   sparkle?.reset(); clearAnnouncer();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
+  resetEruption(roundNumber);
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
   lilyPads.regenerate({ seed: padSeed }); // fresh pads (sunk / ripped / swallowed ones back)
@@ -2316,6 +2368,16 @@ btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
 btnRound3.addEventListener('click', () => { roundNumber++; exhibition = true; startRound(); });
 btnPlayAgain.addEventListener('click', newMatch);
 roundLabelEl.textContent = 'R1';
+// Debug: jump straight to round 1, 2 or 3 (Debug tab buttons, or ?round=N on load).
+function startAtRound(n) {
+  roundNumber = n; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
+  startRound();
+}
+for (const n of [1, 2, 3]) document.getElementById('btnStartR' + n)?.addEventListener('click', () => startAtRound(n));
+{
+  const q = parseInt(new URLSearchParams(location.search).get('round'), 10);
+  if (q >= 2 && q <= MATCH_ROUNDS) { roundNumber = q; roundLabelEl.textContent = `R${q}`; resetEruption(q); }
+}
 
 window.__round = {
   get speed() { return roundDebugSpeed; }, set speed(v) { roundDebugSpeed = v; },
@@ -2325,7 +2387,10 @@ window.__round = {
   onPhase(fn) { phaseListeners.push(fn); },
   onRoundEnd(fn) { roundEndListeners.push(fn); },
   end() { roundLeft = 0; },
+  start: startAtRound,
+  eruption: null,
 };
+window.__round.eruption = eruption;
 phaseListeners.push(phase => {
   if (phase.id !== 'lava' || !sparkle) return;
   announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6, say: 'Sparkle bug!' });

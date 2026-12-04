@@ -539,7 +539,7 @@ export class Rivals {
     b.targetPad = -1;
     b.waterT = 0;
     b.coughed = false;
-    if (this.ctx.burn?.lava) { this.ctx.burn.start(b); b.vel.set(b.vel.x * 0.2, 0, b.vel.z * 0.2); return; } // lava: burns, no splash
+    if (this.ctx.burn?.lavaAt(b.pos.x, b.pos.z)) { this.ctx.burn.start(b); b.vel.set(b.vel.x * 0.2, 0, b.vel.z * 0.2); return; } // lava: burns, no splash
     b.vel.x *= 0.3; b.vel.z *= 0.3;
     b.vel.y = Math.min(b.vel.y * 0.25, -0.6);
     b.squashY = 0.8;

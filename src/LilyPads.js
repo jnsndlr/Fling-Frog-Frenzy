@@ -52,6 +52,7 @@ export const PAD_DEFAULTS = {
   heatTime: 4.5,         // seconds of standing from cold to crumbling
   coolRate: 0.3,         // heat lost per second while nobody stands on it
   crumbleRegrow: 6.5,    // seconds before a fresh stone pad replaces a crumbled one
+  burnRegrow: 2.2,       // eruption: seconds from a leaf burning up to its stone pad growing back
   // Bending (vertex-shader dent around each rider; up to 2 riders per pad).
   bendDepth: 0.14,       // dent depth (m) at 100% load
   bendK: 90,             // dent spring stiffness (wobble after landings)
@@ -83,6 +84,9 @@ export class LilyPads {
     this.group.name = 'LilyPads';
     this.pads = [];
     this.crumbled = []; // pad indices that crumbled this step (stone pads)
+    this.burned = [];   // pad indices that went up in flames this step (eruption)
+    this.pendingBurn = []; // queued by burnPad(); applied in the next step()
+    this.anyStone = false;
     this.regenerate();
   }
 
@@ -106,7 +110,11 @@ export class LilyPads {
       pad.dentVel = 0;
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
       pad.heat = 0;        // stone pads: 0 cold .. 1 crumbles (lava theme only)
+      pad.stone = 0;       // per-pad stone (eruption: lava burnt the leaf, a rock regrew); max'd with uPadStone
+      pad.lavaT = 0;       // eruption: seconds the lava front has been under this pad
     }
+    this.anyStone = false;
+    this.pendingBurn.length = 0;
     this._buildMeshes();
     return this.pads;
   }
@@ -246,10 +254,13 @@ export class LilyPads {
       const ddx = px - b.x, ddz = pz - b.z;
       y += amt * (-Math.exp(-(ddx * ddx + ddz * ddz) / 0.22) - (px * b.x + pz * b.z) * 0.35);
     }
-    const stone = this.material.userData.paintUniforms.uPadStone.value;
+    const stone = Math.max(this.material.userData.paintUniforms.uPadStone.value, pad.stone);
     if (stone > 0) y = y * (1 - stone) + stone * stoneDomeH(Math.min(1, Math.hypot(px, pz)));
     return this.surfaceY(i) + y;
   }
+
+  /** Eruption: lava reached pad i; it goes up in flames on the next step (see step()). */
+  burnPad(i) { if (!this.pendingBurn.includes(i)) this.pendingBurn.push(i); }
 
   /**
    * Float physics. Stable pads (load ≤ capacity) spring toward a resting dip
@@ -262,10 +273,24 @@ export class LilyPads {
     const maxRate = o.sinkDepth / o.minSinkTime;
     const sunk = [];
     this.crumbled.length = 0;
-    const stone = this.material.userData.paintUniforms.uPadStone.value;
+    this.burned.length = 0;
+    const uStone = this.material.userData.paintUniforms.uPadStone.value;
+    // Eruption: lava reached these leaves. They go up in flames and sink; riders fall in,
+    // and a stone pad grows back in their place once underTimer runs out.
+    for (const i of this.pendingBurn) {
+      const pad = this.pads[i];
+      if (!pad || pad.stone > 0) continue;
+      pad.sink = o.sinkDepth; pad.sinkVel = 0; pad.sinking = false; pad.ripT = 0;
+      if (pad.swallowed) pad.swallowed = false;
+      pad.fold = 0; pad.shrink = 0; pad.underTimer = o.burnRegrow; pad.heat = 0;
+      pad.stone = 1; this.anyStone = true;
+      this.burned.push(i); sunk.push(i);
+    }
+    this.pendingBurn.length = 0;
     this.bumps = this._drift(dt);
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
+      const stone = Math.max(uStone, pad.stone);
       // Dent spring: depth follows load, wobbles after impacts.
       if (pad.contacts.length) {
         // Contacts are fresh objects each frame, so keep references in a reused array.
@@ -345,9 +370,9 @@ export class LilyPads {
     this.material.userData.paintUniforms.uTime.value = time;
     const stone = this.material.userData.paintUniforms.uPadStone.value;
     for (const batch of this.batches) {
-      batch.rock.visible = stone > 0;
+      batch.rock.visible = stone > 0 || this.anyStone;
       batch.mesh.visible = stone < 1;
-      const { mesh, pads, bend, fold, heat } = batch;
+      const { mesh, pads, bend, fold, heat, stoneA } = batch;
       batchBounds.makeEmpty();
       let margin = 0;
       for (let i = 0; i < pads.length; i++) {
@@ -372,6 +397,7 @@ export class LilyPads {
         const f = pad.fold;
         fold.setXY(i, f * f * (3 - 2 * f), pad.r);
         heat.setX(i, pad.heat);
+        stoneA.setX(i, pad.stone);
         const total = pad.bendPts.reduce((sum, c) => sum + c.mass, 0) || 1;
         for (let k = 0; k < MAX_CONTACTS; k++) {
           const c = pad.bendPts[k];
@@ -390,6 +416,7 @@ export class LilyPads {
       mesh.instanceMatrix.needsUpdate = true;
       fold.needsUpdate = true;
       heat.needsUpdate = true;
+      stoneA.needsUpdate = true;
       for (const attr of bend) attr.needsUpdate = true;
     }
   }
@@ -423,6 +450,7 @@ export class LilyPads {
       const bend = Array.from({ length: MAX_CONTACTS }, () =>
         new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
       const heat = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+      const stoneA = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
       const seed = new THREE.InstancedBufferAttribute(Float32Array.from(pads, p => p.phase / TAU * 50), 1);
       // Both detail levels use the same instance slots, paint seeds and rider contacts.
       function geometryFor(shape) {
@@ -434,6 +462,7 @@ export class LilyPads {
         geo.setAttribute('aSeed', seed);
         geo.setAttribute('aFold', fold);
         geo.setAttribute('aHeat', heat);
+        geo.setAttribute('aStone', stoneA);
         bend.forEach((attr, k) => geo.setAttribute('aBend' + k, attr));
         return geo;
       }
@@ -454,6 +483,7 @@ export class LilyPads {
         geo.setAttribute('aRock', shape.attributes.aRock);
         geo.setAttribute('aSeed', seed);
         geo.setAttribute('aHeat', heat);
+        geo.setAttribute('aStone', stoneA);
         return geo;
       };
       const rockNear = rockFor(rockNearShape), rockFar = rockFor(rockFarShape);
@@ -465,7 +495,7 @@ export class LilyPads {
       rock.renderOrder = 3;
       rock.visible = false;
       this.group.add(rock);
-      this.batches.push({ pads, mesh, near, far, fold, bend, heat, rock, rockNear, rockFar });
+      this.batches.push({ pads, mesh, near, far, fold, bend, heat, stoneA, rock, rockNear, rockFar });
     }
     this.update(0);
   }
@@ -577,15 +607,17 @@ function rockMaterial(uniforms) {
 attribute float aSeed;
 attribute float aHeat;
 attribute vec3 aRock;
+attribute float aStone;
 uniform float uPadStone;
 varying vec2 vPadP;
-varying float vSeed, vHeat, vWall, vRockY;
+varying float vSeed, vHeat, vWall, vRockY, vStone;
 ${ROCK_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 transformed = rockShape(aRock);
 vRockY = transformed.y;
 vWall = aRock.z;
-transformed.y += (uPadStone - 1.0) * ${STONE_RISE.toFixed(3)};
+vStone = max(uPadStone, aStone);
+transformed.y += (vStone - 1.0) * ${STONE_RISE.toFixed(3)};
 vPadP = vec2(transformed.x, -transformed.z) * (1.0 + aRock.z * 0.6);
 vSeed = aSeed;
 vHeat = aHeat;`);
@@ -601,7 +633,7 @@ float rkUp = dot(rkN, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
 float rkKey = max(0.0, dot(rkN, normalize((viewMatrix * vec4(-0.45, 0.8, 0.35, 0.0)).xyz)));
 diffuseColor.rgb *= stonePad(vPadP, vSeed, vHeat) * (0.5 + 1.1 * rkKey) * (1.0 - 0.3 * vWall);
 float rkBounce = pow(clamp(1.0 - rkUp, 0.0, 1.0), 1.5) * (0.35 + 0.65 * smoothstep(0.5, -0.4, vRockY));
-padEmit += uPadEmber * (rkBounce * 0.55 + smoothstep(0.1, -0.3, vRockY) * (0.6 + vHeat)) * uPadStone;`)
+padEmit += uPadEmber * (rkBounce * 0.55 + smoothstep(0.1, -0.3, vRockY) * (0.6 + vHeat)) * vStone;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += padEmit;`);
   };
@@ -843,14 +875,17 @@ function padMaterial() {
 attribute float aSeed;
 attribute float aHeat;
 attribute float aTop;
+attribute float aStone;
 uniform float uPadStone;
 varying vec2 vPadP;
 varying float vSeed;
 varying float vHeat;
+varying float vStone;
 ${BEND_GLSL}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vStone = max(uPadStone, aStone);
 vec3 stoneP = position;
-stoneP.y -= uPadStone * 1.2; // lava: the leaf sinks out of sight while the rock mesh rises
+stoneP.y -= vStone * 1.2; // lava: the leaf sinks out of sight while the rock mesh rises
 {
   const float e = 0.02;
   vec2 q = position.xz;
@@ -866,7 +901,7 @@ stoneP.y -= uPadStone * 1.2; // lava: the leaf sinks out of sight while the rock
 }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 transformed = stoneP;
-transformed.y += padBend(position.xz) * (1.0 - aFold.x) * (1.0 - uPadStone);
+transformed.y += padBend(position.xz) * (1.0 - aFold.x) * (1.0 - vStone);
 if (aFold.x > 1e-3) { vec3 fn; transformed = padFold(transformed, fn); }
 vPadP = vec2(position.x, -position.z);
 vSeed = aSeed;
@@ -929,6 +964,7 @@ varying vec2 vPadP;
 varying float vSeed;
 varying float vHeat;
 uniform float uPadStone, uCrackGlow;
+varying float vStone; // max(uPadStone, per-pad aStone)
 uniform vec3 uStoneCol;
 uniform vec3 uDark, uMid, uLight, uHi, uCore, uRimCol;
 uniform float uPadHeat, uPadChar, uTime;
@@ -1038,7 +1074,7 @@ vec3 stonePad(vec2 p, float seed, float heat) {
   float glow = uCrackGlow * (0.4 + rimDark) + h * h * 1.4;
   vec3 hotCol = mix(uPadEmber, vec3(1.0, 0.7, 0.25), smoothstep(0.7, 1.0, h));
   vec3 e = hotCol * seam * glow * flick + uPadEmber * h * h * 0.35 * (1.0 - bevel);
-  padEmit = mix(padEmit, e, uPadStone);
+  padEmit = mix(padEmit, e, vStone);
   return c;
 }
 `;

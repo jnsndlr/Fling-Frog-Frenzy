@@ -106,7 +106,7 @@ export class LavaFx {
   }
 
   update(dt, theme) {
-    const on = theme.padStone > 0 && theme.lavaMix > 0;
+    const on = (theme.padStone > 0 || this.pads.anyStone) && theme.lavaMix > 0;
     this.glow.value = theme.bubbleGlow; this.ember.value.set(theme.emberColor);
     const pads = this.pads.pads;
     const wl = this.pond.waterLevel;

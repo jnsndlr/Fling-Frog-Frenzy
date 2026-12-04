@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { themeUniforms as U } from './themes.js';
+import { eruptUniforms } from './Eruption.js';
 import { paintBulrushAtlas, stripUVs } from './reedAtlas.js';
 
 // ==============================================================================
@@ -246,7 +247,7 @@ function reedMaterial(pond, key, tree = false) {
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, reedU, {
       uReedColor: U.uReedColor, uReedTip: U.uReedTip, uReedSway: U.uReedSway, uReedShove: U.uReedShove,
-      uReedScorch: U.uReedScorch, uTime: pond.rippleTime,
+      uReedScorch: U.uReedScorch, uTime: pond.rippleTime, uSweep: eruptUniforms.uSweep,
       uReedEmber: U.uReedEmber, uEmberColor: U.uEmberColor,
     });
     if (tree) sh.defines = { ...sh.defines, REED_TREE: '' };
@@ -254,6 +255,7 @@ function reedMaterial(pond, key, tree = false) {
       .replace('#include <common>', `#include <common>
 attribute vec2 uvScorch;
 uniform float uTime, uReedSway, uReedScorch;
+uniform vec3 uSweep; // eruption fire sweep: (progress, on, start angle)
 varying float vReedH;
 varying float vBurn;
 #ifdef REED_TREE
@@ -265,6 +267,11 @@ ${SWAY_GLSL}`)
     vec3 ip0 = instanceMatrix[3].xyz;
     // Each clump burns once the scorch level passes its own threshold.
     float burn = step(fract(sin(dot(ip0.xz, vec2(12.9898, 78.233))) * 43758.5453) * 0.98 + 0.01, uReedScorch);
+    if (uSweep.y > 0.5) {
+      // Eruption: clumps catch as the shore fire runs past them.
+      float ad = abs(mod(atan(ip0.z, ip0.x) - uSweep.z + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
+      burn = step(ad + fract(sin(dot(ip0.xz, vec2(7.13, 3.71))) * 917.13) * 0.02, uSweep.x);
+    }
     vMapUv = mix(uv, uvScorch, burn);
     // Burnt clumps smoulder, each on its own slow flicker.
     float hb = fract(sin(dot(ip0.xz, vec2(39.3, 11.7))) * 24634.63);
@@ -504,7 +511,7 @@ export class Reeds {
    * states with pos, vel, isAirborne, inWater, onShore) and pad bumps ({x, z, speed}).
    */
   update(dt, frogs, bumps) {
-    const scorched = U.uReedScorch.value > 0;
+    const scorched = U.uReedScorch.value > 0 || eruptUniforms.uSweep.value.y > 0;
     for (const tr of this.trees) tr.visible = scorched;
     const t = this.pond.rippleTime.value, r = this._rand, g = this._gust;
     if (t > g.blowAt + g.blow + 8) {

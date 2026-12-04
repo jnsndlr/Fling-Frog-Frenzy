@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { themeUniforms } from './themes.js';
+import { eruptUniforms, ERUPT_GLSL } from './Eruption.js';
 import { bankGrassTexture } from './grassTexture.js';
 
 // ==============================================================================
@@ -214,6 +215,7 @@ vec3 lavaSurface(vec2 w, float tReal, float stir){
   float crust=shore*smoothstep(0.03,0.2,min(pool.x,fine*0.6+0.04))*uLavaCrust;
   return mix(col,uLavaCrustCol*(0.7+0.6*body),crust);
 }
+${ERUPT_GLSL}
 // Boiling ring hugging each pad's edge: bubbles in water, swelling domes that
 // burst in lava. Returns premultiplied-ish colour + coverage.
 vec4 padBoilRing(vec2 w, float t){
@@ -225,7 +227,7 @@ vec4 padBoilRing(vec2 w, float t){
     if(rn<0.92||rn>1.6) continue;
     // hot shimmer band pressed against the pad
     float band=smoothstep(1.55,1.0,rn)*smoothstep(0.92,1.02,rn)*uPadHeat*pr.w;
-    acc.rgb+=mix(vec3(1.0,0.85,0.7),uLavaHot,uLavaMix)*band*(0.08+0.06*wNoise(w*3.0+t*1.5));
+    acc.rgb+=mix(vec3(1.0,0.85,0.7),uLavaHot,gLM)*band*(0.08+0.06*wNoise(w*3.0+t*1.5));
     float cells=floor(10.0+R*4.0);
     float ang=atan(dv.y,dv.x)/6.2831+0.5;
     for(int ring=0;ring<2;ring++){
@@ -233,10 +235,10 @@ vec4 padBoilRing(vec2 w, float t){
       float cell=mod(floor(ang*cells+off),cells);
       float h1=wHash(vec2(cell,float(i)*3.7+off)), h2=wHash(vec2(cell+3.1,float(i)*1.3+off));
       if(h1>uPadBoil*1.15) continue;
-      float life=fract(t*mix(0.9+1.6*uPadBoil,0.4+0.45*uPadBoil,uLavaMix)*(0.7+0.6*h2)+h1*7.0+off*3.0);
+      float life=fract(t*mix(0.9+1.6*uPadBoil,0.4+0.45*uPadBoil,gLM)*(0.7+0.6*h2)+h1*7.0+off*3.0);
       float a=(cell+0.5-off)/cells*6.2831-3.14159;
       vec2 c=pr.xy+vec2(cos(a),sin(a))*R*(1.1+0.26*h2);
-      float full=R*mix(0.04+0.08*h1,0.08+0.1*h1,uLavaMix);
+      float full=R*mix(0.04+0.08*h1,0.08+0.1*h1,gLM);
       float size=full*(0.3+0.7*pow(min(life/0.8,1.0),0.6));
       float bd=length(w-c), e=0.04;
       float fade=1.0-smoothstep(0.8,1.0,life);
@@ -246,8 +248,8 @@ vec4 padBoilRing(vec2 w, float t){
       // water: a bright rim and faint fill; lava: a dark skin stretched hot over the top
       vec3 skin=mix(uLavaCool,uLavaHot,smoothstep(0.0,0.5,top));
       skin=mix(skin,uLavaBright,smoothstep(0.15,0.95,top)*life*life);
-      vec3 bc=mix(uWaterFoam*(rim*0.85+dome*0.2),skin*dome+uLavaBright*rim*smoothstep(0.6,0.8,life)*0.7,uLavaMix);
-      float cov=mix(clamp(rim*0.85+dome*0.25,0.0,1.0),dome,uLavaMix);
+      vec3 bc=mix(uWaterFoam*(rim*0.85+dome*0.2),skin*dome+uLavaBright*rim*smoothstep(0.6,0.8,life)*0.7,gLM);
+      float cov=mix(clamp(rim*0.85+dome*0.25,0.0,1.0),dome,gLM);
       acc.rgb=bc+acc.rgb*(1.0-cov); acc.a=cov+acc.a*(1.0-cov);
     }
   }
@@ -304,9 +306,17 @@ vec4 pondWater(vec2 world, vec3 viewDir, float tReal, out vec2 slope, out float 
   alpha=max(alpha,cap);
   alpha=max(alpha,sparkle);
 
-  if(uLavaMix>0.0){
-    col=mix(col,lavaSurface(world,tReal,foam),uLavaMix);
-    alpha=mix(alpha,1.0,uLavaMix);
+  float lm=lavaMask(world,uLavaMix);
+  gLM=lm;
+  if(uBoil>0.0&&lm<1.0){
+    float bf=boilFoam(world,tReal)*(1.0-lm);
+    col=mix(col,uWaterFoam,bf*0.75);
+    alpha=max(alpha,bf*0.75);
+  }
+  if(lm>0.0){
+    col=mix(col,lavaSurface(world,tReal,foam),lm);
+    alpha=mix(alpha,1.0,lm);
+    if(uVentOn>0.5) col+=uLavaBright*lm*(1.0-lm)*1.4; // hot advancing front
   }
   if(uPadBoil>0.0||uPadHeat>0.0){
     vec4 b=padBoilRing(world,tReal);
@@ -538,7 +548,7 @@ export class Pond {
     const prev = mat.onBeforeCompile;
     mat.onBeforeCompile = (sh, r) => {
       prev?.call(mat, sh, r);
-      Object.assign(sh.uniforms, themeUniforms, {
+      Object.assign(sh.uniforms, themeUniforms, eruptUniforms, {
         uRipples: { value: this.rippleUniforms },
         uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
@@ -665,7 +675,7 @@ export class Pond {
     this.bankMat = mat;
     // Lava look: the bank chars and smoulders with ember speckle (skipped while bankScorch is 0).
     mat.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, { uBankScorch: themeUniforms.uBankScorch, uEmberColor: themeUniforms.uEmberColor, uTime: this.rippleTime });
+      Object.assign(sh.uniforms, { uSweep: eruptUniforms.uSweep, uBankScorch: themeUniforms.uBankScorch, uEmberColor: themeUniforms.uEmberColor, uTime: this.rippleTime });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vBankW;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvBankW = (modelMatrix * vec4(transformed, 1.0)).xz;');
@@ -674,17 +684,23 @@ export class Pond {
 varying vec2 vBankW;
 uniform float uBankScorch, uTime;
 uniform vec3 uEmberColor;
+uniform vec3 uSweep; // eruption fire sweep: (progress, on, start angle)
 float bkHash(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
 float bkNoise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
   return mix(mix(bkHash(i),bkHash(i+vec2(1,0)),u.x), mix(bkHash(i+vec2(0,1)),bkHash(i+vec2(1,1)),u.x), u.y); }`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  if (uBankScorch > 0.0) {
+  float bankS = uBankScorch;
+  if (uSweep.y > 0.5) {
+    float ad = abs(mod(atan(vBankW.y, vBankW.x) - uSweep.z + 3.14159265, 6.2831853) - 3.14159265) / 3.14159265;
+    bankS *= 1.0 - smoothstep(uSweep.x - 0.015, uSweep.x + 0.005, ad);
+  }
+  if (bankS > 0.0) {
     // Burnt patches go to ash; the driest stretches still glow in thin seams.
     float patchN = bkNoise(vBankW / 6.0);
-    diffuseColor.rgb *= mix(1.0, mix(0.35, 0.75, patchN), uBankScorch);
+    diffuseColor.rgb *= mix(1.0, mix(0.35, 0.75, patchN), bankS);
     float seam = 1.0 - smoothstep(0.0, 0.06, abs(bkNoise(vBankW / 1.7 + 3.3) - 0.5));
     float smoulder = smoothstep(0.55, 0.8, patchN) * seam * (0.6 + 0.4 * sin(uTime * 2.0 + patchN * 30.0));
-    totalEmissiveRadiance += uEmberColor * smoulder * uBankScorch * 1.5;
+    totalEmissiveRadiance += uEmberColor * smoulder * bankS * 1.5;
   }`);
     };
     mat.customProgramCacheKey = () => 'pond-bank-scorch';
@@ -706,7 +722,7 @@ float bkNoise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
     const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, metalness: 0.0 });
     const harm = this.harmonics.map(h => new THREE.Vector3(h.k, h.a, h.phase));
     mat.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, themeUniforms, {
+      Object.assign(shader.uniforms, themeUniforms, eruptUniforms, {
         uRipples: { value: this.rippleUniforms },
         uRippleR: { value: this.rippleRadii },
         uRippleTime: this.rippleTime,
