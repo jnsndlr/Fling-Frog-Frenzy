@@ -1,3 +1,5 @@
+import { BARK_FILES } from './barkLines.js';
+import { VOICE_FILES } from './voiceLines.js';
 // The bass's rising bubble warning and sampled effects share one Web Audio context.
 
 let ctx = null;
@@ -30,9 +32,7 @@ async function loadSample(c, file) {
   }
 }
 
-const BARKS = ['brutus', 'sly', 'gulp'].flatMap(r =>
-  ['taunt', 'stomp', 'stunned', 'drown', 'puff', 'haul', 'round', 'match'].map(e => `barks/${r}-${e}.mp3`));
-const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3', ...BARKS];
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3', 'audio/reeds.m4a', ...BARK_FILES, ...VOICE_FILES];
 
 /** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
 export async function preloadAudio() {
@@ -60,6 +60,7 @@ function playSample(file, offset = 0, playbackRate = 1, volume = 1) {
     source.connect(gain).connect(ctx.destination);
   }
   source.start(0, offset);
+  return source;
 }
 
 /** Rival voice line; returns its duration in seconds (0 if not loaded or audio is unavailable). */
@@ -67,8 +68,25 @@ export function playBark(file, volume = 0.9) {
   if (!ctx || ctx.state !== 'running') return 0;
   const buffer = samples.get(file);
   if (!buffer) return 0;
-  playSample(file, 0, 1, volume);
+  barkSource = playSample(file, 0, 1, volume);
   return buffer.duration;
+}
+let barkSource = null;
+/** Cut the rival bark that's playing (the Documentarian / Announcer talk over nobody). */
+export function stopBark() { try { barkSource?.stop(); } catch { /* already ended */ } barkSource = null; }
+
+/** Narrator / announcer clip through its own gain (for ducking). Returns { source, gain, dur } or null. */
+export function playVoice(file, volume = 1) {
+  if (!ctx || ctx.state !== 'running') return null;
+  const buffer = samples.get(file);
+  if (!buffer) return null;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  const gain = ctx.createGain();
+  gain.gain.value = volume;
+  source.connect(gain).connect(ctx.destination);
+  source.start();
+  return { source, gain, dur: buffer.duration, ctx };
 }
 
 export function landingSplat() { playSample('frogsplat.mp3', 0, 1, 0.35); }
@@ -117,3 +135,39 @@ export function heartbeat(seconds = 0.5) {
 }
 
 export function stopHeartbeat() { pending.forEach(clearTimeout); pending = []; }
+
+// Reed swish: only one at a time, so flying through a whole stand doesn't stack them.
+let reedSource = null;
+export function reedSwish() {
+  if (reedSource || !ctx || ctx.state !== 'running') return;
+  const src = playSample('audio/reeds.m4a', 0, 0.92 + Math.random() * 0.16, 0.7);
+  if (!src) return;
+  reedSource = src;
+  src.onended = () => { if (reedSource === src) reedSource = null; };
+}
+
+// Lava music: once the lava breaks out, play the tracks in random order (no immediate repeats).
+const LAVA_TRACKS = ['audio/lava1.m4a', 'audio/lava2.m4a', 'audio/lava3.m4a'];
+let music = null, lastTrack = -1;
+function nextLavaTrack() {
+  let i;
+  do i = Math.floor(Math.random() * LAVA_TRACKS.length); while (LAVA_TRACKS.length > 1 && i === lastTrack);
+  lastTrack = i;
+  music.src = new URL('../' + LAVA_TRACKS[i], import.meta.url).href;
+  music.play().catch(() => {});
+}
+export function startLavaMusic() {
+  if (music && !music.paused) return;
+  if (!music) {
+    music = new Audio();
+    music.volume = 0.55;
+    music.addEventListener('ended', nextLavaTrack);
+  }
+  nextLavaTrack();
+}
+export function stopLavaMusic() {
+  if (!music) return;
+  music.pause();
+  music.removeAttribute('src');
+  music.load();
+}

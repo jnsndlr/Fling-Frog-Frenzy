@@ -28,9 +28,10 @@ import { Rivals, DIFFICULTY } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
+import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio } from './Heartbeat.js';
+import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -193,6 +194,7 @@ scene.add(skyDome.mesh);
 const reeds = new Reeds(pond, THEMES.marsh.reedBed);
 scene.add(reeds.group);
 window.__reeds = reeds;
+reeds.onPlayerBend = reedSwish; // the player bending reeds swishes (one at a time)
 const reedFrogs = []; // player + rivals, refilled in place each frame for the reed pushers
 
 // --- Shadow quality: map resolution, filter, and whether the reed bed casts ---
@@ -273,6 +275,7 @@ function driveEruptionTheme() {
 }
 function resetEruption(round) {
   eruption.reset(round);
+  stopLavaMusic(); // a new round starts quiet; the first vent brings the music back
   if (eruptDriven) { eruptDriven = false; setThemeBlend(0); }
   eruptP = eruptB = -1;
 }
@@ -336,7 +339,7 @@ scene.add(eruption.group);
 const padCountdown = new PadCountdown(scene); // sinking / burning timer ring round the player's pad
 window.__eruption = eruption; window.__ERUPT = ERUPT; // debug handles
 const eruptLavaAt = (x, z) => eruption.lavaAt(x, z); // reused each frame (no per-frame closure)
-eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); };
+eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); startLavaMusic(); rivalsShout('lava'); };
 const frogBurn = new FrogBurn(scene, pond.waterLevel); // lava death: frogs catch fire instead of drowning
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
@@ -638,6 +641,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     splash.emit(x, z, 5);
     pond.addRipple(x, z, 0.45);
     camShake = 0.45;
+    rivalsShout('bass');
   };
   bass.onClose = (pad, x, z) => {
     const bot = bassPrey?.bot;
@@ -657,6 +661,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     if (!onIt && !inMouth) return; // escaped at the last second
     coughUpBugs(0.25); // eaten: ceil(25%) bursts out, like a stomp
     abortSlingshotPull();
+    voices.narrate('bass');
     frogState.eaten = true;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
@@ -692,6 +697,7 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
     frogState.vel.set(0, 0, 0);
     frogRoot.visible = false;
   };
+  snake.onWarn = () => rivalsShout('snake');
   snake.onDone = () => {
     if (frogState.eaten && frogState.respawnT === Infinity && !frogState.carried) frogState.respawnT = 1.0;
     for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.0;
@@ -702,7 +708,7 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
 Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
   hawk = new Hawk(gltf, pond, lavaGltf);
   hawk.viewer = camera;
-  hawk.onScreech = hawkScreech;
+  hawk.onScreech = () => { hawkScreech(); rivalsShout('hawk'); };
   hawk.light = keyLight;
   scene.add(hawk.root, hawk.shadow, hawk.path.mesh, hawk.skyShadow, ...hawk.ghosts);
   hawk.onStrike = (x, z) => {
@@ -720,6 +726,7 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
     // Snatched: ceil(25%) of the bugs burst out; the frog rides in the talons until the hawk is off-screen.
     coughUpBugs(0.25);
     abortSlingshotPull();
+    voices.narrate('hawk');
     frogState.eaten = true;
     frogState.carried = true;
     frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
@@ -909,6 +916,9 @@ function releaseSlingshotPull() {
   const pullDistance = pullVec.length();
   if (pullDistance > 0.18) {
     const power = Math.min(pullDistance / MAX_PULL, 1);
+    const fromPad = lilyPads.pads[frogState.padIndex];
+    if (fromPad?.sinking && fromPad.sink / lilyPads.opts.sinkDepth > 0.6 && !frogState.isAirborne) voices.narrate('closecall');
+    else if (power > 0.9 && Math.random() < 0.35) voices.narrate('fling');
     launchFrog(computeLaunchVelocity(pullVec, power));
     launchSwish(power);
     // Keep the tongue pinned while it reels the frog back toward the anchor; it lets go once the
@@ -1085,12 +1095,15 @@ function sparkleCaught(f) {
   if (bot) {
     bot.gulpPulse = 1;
     rivals?.onBark?.(bot, 'haul');
-    announce(`${bot.def.name.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true, say: `${bot.def.name} snags the sparkle bug!` });
+    announce(`${bot.def.name.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true });
+    voices.announce('sparkle-eaten');
   } else {
     for (const p of SPARKLE.powerUps) powerUps.grant(p, { frogController, frogState });
     gulpPulse = 1;
     updateBugCounter();
-    announce('SPARKLEBUG!', `+${SPARKLE.reward} bugs · magnet · skip · long tongue`, { rainbow: true, say: 'Sparkle bug! What a catch!' });
+    announce('SPARKLEBUG!', `+${SPARKLE.reward} bugs · magnet · skip · long tongue`, { rainbow: true });
+    voices.announce('sparkle-eaten');
+    voices.narrate('sparkle');
   }
 }
 
@@ -1146,6 +1159,7 @@ function swallow(bug) {
   if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
   bugs.eat(bug, frogState.pos);
   eatenKinds.push(bug.kind);
+  if (frogController.bugsEaten > 0 && frogController.bugsEaten % 5 === 0 && Math.random() < 0.5) voices.narrate('haul');
 }
 function drainSnatch(eat) {
   for (const b of snatchQueue) { if (eat && b.alive) swallow(b); else b.targeted = false; }
@@ -1512,6 +1526,7 @@ function animate(now) {
     // Bass: a frog that lingers on one pad becomes a target.
     if (frogState.padIndex >= 0 && frogState.padIndex === frogState.idlePad && !frogState.isAirborne) frogState.idleT += dt;
     else { frogState.idlePad = frogState.padIndex; frogState.idleT = 0; }
+    if (frogState.idleT > 8 && frogState.idleT - dt <= 8 && !roundFrozen) voices.narrate('idle');
     if (frogState.eaten) {
       // Game-time timer (so slow-mo slows it too).
       frogState.respawnT -= dt;
@@ -1694,6 +1709,7 @@ function animate(now) {
   updateScoreBoard(rawDt);
   updateEdgeArrows();
   updatePadBubbles();
+  voices.update();
   if (rivalSpeakers.length) barks.update(rivalSpeakers, roundFrozen);
   padRipples.update(dt, lilyPads.pads);
   if (eruption.boil > 0 && !eruption.done) bubbles.simmer(dt, eruption.boil * (1 - eruption.p), camera.position, lilyPads.pads, eruptLavaAt);
@@ -1846,6 +1862,7 @@ function landOnShore(st, mass) {
   st.centerSlide = false;
   Combat.landed(st);
   reeds?.shove(st.pos.x, st.pos.z, 0.6 + impact, Math.hypot(st.vel.x, st.vel.z));
+  if (st === frogState) reedSwish();
   st.vel.set(0, 0, 0);
   st.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
   if (st === frogState) {
@@ -1868,6 +1885,7 @@ function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
+  if (!roundFrozen) voices.narrate(frogBurn.lavaAt(frogState.pos.x, frogState.pos.z) ? 'burn' : 'drown');
   if (frogBurn.lavaAt(frogState.pos.x, frogState.pos.z)) { frogBurn.start(frogState); frogState.isAirborne = false; frogState.waterT = 0; frogState.coughed = false; frogState.vel.set(frogState.vel.x * 0.2, 0, frogState.vel.z * 0.2); return; }
   waterSplash();
   frogState.isAirborne = false;
@@ -1933,6 +1951,7 @@ function puffPlayer() {
   if (!combat || !frogController) return;
   const pad = lilyPads.pads[frogState.padIndex];
   combat.puff(combatFrogs[0], !!pad && pad.sinking && !frogState.isAirborne);
+  if (frogState.puffSaved && pad?.sinking) voices.narrate('puff');
 }
 
 // Stomp combat: one view per frog (player first), shared by Combat and the rivals' hook.
@@ -1956,13 +1975,15 @@ function initCombat() {
     onRepel: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
-      if (!b.isPlayer) barkFor(b.state, 'puff');
+      if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.narrate('puff');
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
+      voices.announce('stomp');
+      if (a.isPlayer) voices.narrate('stomp'); else if (b.isPlayer) voices.narrate('stunned');
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       window.__lastStomp = { stomper: a.name, victim: b.name, coughed: n, at: performance.now() };
@@ -1981,6 +2002,8 @@ function initCombat() {
 const scoreFrogs = [];
 const scoreBoardEl = document.getElementById('scoreBoard');
 let boardTimer = 0;
+let leadHolder = null;      // scoreFrogs entry currently strictly ahead (for lead-change barks)
+const LEAD_MIN_BUGS = 3;
 function initScoreBoard() {
   scoreFrogs.length = 0;
   scoreFrogs.push({ name: 'You', color: '#7ee04a', pos: frogState.pos, self: null, state: frogState, count: 0, gone: false, shown: -1, row: null });
@@ -2003,6 +2026,17 @@ function updateScoreBoard(realDt) {
     const src = f.self ?? frogState;
     f.gone = src.eaten || src.inWater;
     if (!lead || f.count > lead.count) lead = f;
+  }
+  // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
+  if (lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
+    const prev = leadHolder;
+    leadHolder = lead;
+    if (prev && !roundFrozen) {
+      voices.announce('new-leader');
+      if (!lead.self) voices.narrate('lead'); else if (!prev.self) voices.narrate('lostlead');
+      const bragged = lead.self && barkFor(lead.self, 'lead');
+      if (!bragged && prev.self) barkFor(prev.self, 'lostlead');
+    }
   }
   if ((boardTimer -= realDt) > 0) return;
   boardTimer = 0.25;
@@ -2260,6 +2294,7 @@ const powerListEl = document.getElementById('powerUps');
 const roundOverEl = document.getElementById('roundOver');
 const powerRows = new Map(); // id -> { row, bar, max }
 const roundClockEl = document.getElementById('roundClock');
+const CLOCK_CALLS = { 120: '2min', 60: '1min', 30: '30s', 10: '10s', 5: '5', 4: '4', 3: '3', 2: '2', 1: '1' };
 let roundLeft = ROUND_SECONDS, roundOver = false, roundFrozen = false, shownSecond = -1;
 
 function updateRoundAndPowerHud(realDt) {
@@ -2272,6 +2307,8 @@ function updateRoundAndPowerHud(realDt) {
       shownSecond = s;
       roundClockEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       roundTimerEl.classList.toggle('low', s <= 10);
+      const call = CLOCK_CALLS[s];
+      if (call && roundLeft < ROUND_SECONDS - 1) voices.announce(call, { cut: s <= 5 });
     }
     if (roundLeft <= 0) endRound();
   }
@@ -2334,6 +2371,17 @@ function firePhaseEvents(elapsed) {
   }
 }
 const roundEndListeners = [];
+phaseListeners.push((phase) => {
+  if (phase.id === 'boil') voices.announce('boil');
+  if (phase.id === 'lava') { voices.announce('eruption'); voices.later(2.5, () => voices.narrate('eruption')); }
+});
+/** Round-start callouts: "ROUND TWO!" / "FINAL ROUND!" / "EXHIBITION ROUND!", "FLING!", then the Documentarian. */
+function voiceRoundStart() {
+  voices.clear();
+  voices.announce(exhibition ? 'exhibition' : roundNumber >= MATCH_ROUNDS ? 'final-round' : `round-${roundNumber}`);
+  voices.announce('fling');
+  voices.later(4.2, () => voices.narrate('round'));
+}
 
 function playBuzzer() { roundChime(); }
 
@@ -2351,7 +2399,7 @@ function endRound() {
   if (!exhibition) for (const f of winners) f.roundWins++;
   setPips();
   for (const fn of roundEndListeners) fn({ round: roundNumber, winners, standings, exhibition });
-  barks.clear();
+  barks.clear(); leadHolder = null;
 
   // Is the match settled? Nobody else can catch the leader in the rounds left.
   const left = MATCH_ROUNDS - roundNumber;
@@ -2391,11 +2439,17 @@ function endRound() {
   btnPlayAgain.hidden = !matchDone;
 
   playBuzzer();
+  voices.clear();
+  voices.announce('round-over');
+  const decided = matchDone && !matchShown;
+  if (decided) { voices.later(1.8, () => { voices.announce('match-over'); voices.announce('champion'); }); }
+  const youWon = (decided ? matchChamps : winners).some(f => !f.self);
+  voices.later(decided ? 6.6 : 2.4, () => voices.narrate(youWon ? 'win' : 'lose', { force: true }));
   // A winning rival gloats once the buzzer settles (match win beats round win).
   const gloater = (matchDone && !matchShown ? matchChamps : winners).find(f => f.self);
   const gloat = matchDone && !matchShown && matchChamps.includes(gloater) ? 'match' : 'round';
   if (matchDone) matchShown = true;
-  if (gloater) setTimeout(() => barkFor(gloater.self, gloat, true), BUZZER_FREEZE * 1000 + 250);
+  if (gloater) voices.later(decided ? 12 : 8, () => barkFor(gloater.self, gloat, true)); // after the narrator
   buzzerEl.hidden = false;
   setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
 }
@@ -2404,8 +2458,9 @@ function endRound() {
 function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
   roundOverEl.hidden = true; buzzerEl.hidden = true;
-  barks.clear();
+  barks.clear(); leadHolder = null;
   sparkle?.reset(); clearAnnouncer(); rollSparkle();
+  voiceRoundStart();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   resetEruption(roundNumber);
   eatenKinds.length = 0;
@@ -2460,8 +2515,11 @@ rollSparkle();
 function sparkleClock(elapsed) {
   if (sparkleFired || !sparkle || elapsed < sparkleAt) return;
   sparkleFired = true;
-  announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6, say: 'Sparkle bug!' });
+  announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6 });
+  voices.announce('sparkle');
   sparkle.schedule();
+  voices.later(2.2, () => rivalsShout('sparkle', true)); // after the announcer's line
+
 }
 
 // --- Off-screen edge arrows: rivals, the hawk, and anything registered later (sparkle bugs) ---
@@ -2615,6 +2673,9 @@ window.__addEdgeTarget = addEdgeTarget; // e.g. sparkle bug: { pos, color: '#7df
 
 // --- Rival barks (voiced one-liners + speech bubble) ---
 const barks = new Barks(camera);
+const voices = new Voices();
+barks.voices = voices;
+window.__voices = voices;
 const rivalSpeakers = [];
 function initBarks() {
   for (const b of rivals.bots) {
@@ -2623,7 +2684,12 @@ function initBarks() {
   }
   rivals.onBark = (bot, event) => { if (!roundFrozen) barkFor(bot, event); };
 }
-function barkFor(bot, event, force = false) { return bot?.speaker ? barks.say(bot.speaker, event, force) : false; }
+function barkFor(bot, event, force = false) {
+  if (event === 'drown' && frogBurn.lava) event = 'lava'; // falling in lava burns: no "water" lines
+  return bot?.speaker ? barks.say(bot.speaker, event, force) : false;
+}
+/** Some rival on the pond reacts to a hazard/event (not while the round is frozen). */
+function rivalsShout(event, force = false) { if (!roundFrozen && rivalSpeakers.length) barks.sayAny(rivalSpeakers, event, force); }
 window.__barks = barks;
 
 // --- Title screen: holds the round until Play ---
@@ -2654,4 +2720,5 @@ document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
   titleEl.hidden = true;
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+  voiceRoundStart();
 });

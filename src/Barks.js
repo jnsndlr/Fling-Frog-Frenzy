@@ -3,22 +3,16 @@
 import * as THREE from 'three';
 import { playBark } from './Heartbeat.js';
 
-export const BARK_LINES = {
-  Brutus: {
-    taunt: "This pond's MINE, tadpole!", stomp: 'SQUASHED!', stunned: 'Who DARES?!', drown: 'Glub — not fair!',
-    puff: "Can't sink me!", haul: 'More muscle!', round: 'Bow to Brutus!', match: 'KING of the pond!',
-  },
-  Sly: {
-    taunt: 'Psst… nice bugs. Shame if someone took ’em.', stomp: 'Thanks for the leftovers!', stunned: 'Ow… that was rude.',
-    drown: 'I meant to do that…', puff: 'Ha, missed me.', haul: 'Finders keepers.', round: 'Slick as ever.', match: 'Too clever by half. Ha!',
-  },
-  Gulp: {
-    taunt: 'Mmm, I can smell snacks from here.', stomp: 'Cough it up, cough it UP!', stunned: 'Hey! My lunch!', drown: 'Too… heavy…',
-    puff: 'Big boy coming through!', haul: 'Burp. Oh, pardon me.', round: 'Mine, all mine!', match: "The whole pond's my pantry now!",
-  },
-};
+import { BARK_LINES } from './barkLines.js';
+export { BARK_LINES };
+
 // Chance an event barks at all (round/match always do).
-const CHANCE = { taunt: 1, stomp: 0.8, stunned: 0.6, drown: 0.7, puff: 0.6, haul: 0.5, round: 1, match: 1 };
+const CHANCE = {
+  taunt: 1, stomp: 0.8, stunned: 0.6, drown: 0.7, puff: 0.6, haul: 0.5, round: 1, match: 1,
+  lead: 1, lostlead: 1, sparkle: 1, lava: 0.8, bass: 0.9, hawk: 0.8, snake: 0.8,
+};
+// Min seconds between two barks of the same event (any rival), so a hazard doesn't get narrated twice in a row.
+const EVENT_GAP = { lead: 10, lostlead: 10, lava: 9, bass: 6, hawk: 8, snake: 8 };
 const COOLDOWN = 6;      // s between barks from the same rival
 const GAP = 0.6;         // s of silence after any bark before the next
 const TAUNT_EVERY = [14, 26]; // s range between idle taunts (one rival at a time)
@@ -28,6 +22,8 @@ export class Barks {
     this.camera = camera;
     this.busyUntil = 0;
     this.next = new Map(); // name -> time it may bark again
+    this.eventNext = new Map(); // event -> time it may be barked again
+    this.bags = new Map(); // "name/event" -> shuffled line indices still to play (no repeats until all used)
     this.tauntAt = now() + 8;
     this.layer = document.getElementById('barkLayer');
     this.bubble = null;
@@ -82,16 +78,48 @@ export class Barks {
 
   /** speaker: { name, pos: Vector3, tint, visible?: () => bool }. force skips chance and cooldown. */
   say(speaker, event, force = false) {
-    const line = BARK_LINES[speaker.name]?.[event];
-    if (!line) return false;
+    const lines = BARK_LINES[speaker.name]?.[event];
+    if (!lines?.length) return false;
     const t = now();
+    if (this.voices?.busy()) return false; // the Documentarian / Announcer has the floor
     if (t < this.busyUntil && !force) return false;
-    if (!force && (t < (this.next.get(speaker.name) ?? 0) || Math.random() > CHANCE[event])) return false;
-    const dur = playBark(`barks/${speaker.name.toLowerCase()}-${event}.mp3`) || 1.6 + line.length * 0.03;
+    if (!force && (t < (this.next.get(speaker.name) ?? 0) || t < (this.eventNext.get(event) ?? 0)
+      || Math.random() > (CHANCE[event] ?? 1))) return false;
+    const i = this._pick(speaker.name, event, lines.length);
+    const line = lines[i].replace(/\[[^\]]*\]\s*/g, '').trim();
+    const dur = playBark(`barks/${speaker.name.toLowerCase()}-${event}-${i + 1}.mp3`) || 1.6 + line.length * 0.03;
     this.busyUntil = t + dur + GAP;
     this.next.set(speaker.name, t + Math.max(COOLDOWN, dur + GAP));
+    if (EVENT_GAP[event]) this.eventNext.set(event, t + EVENT_GAP[event]);
     this._show(speaker, line, dur + 0.5);
     return true;
+  }
+
+  /** Any one of `speakers` (visible ones only) says `event`; tries each in random order. */
+  sayAny(speakers, event, force = false) {
+    const ok = speakers.filter(s => !s.visible || s.visible());
+    for (let n = ok.length; n > 0; n--) {
+      const s = ok.splice((Math.random() * n) | 0, 1)[0];
+      if (this.say(s, event, force)) return true;
+      if (!force && now() < this.busyUntil) return false; // someone else is talking
+    }
+    return false;
+  }
+
+  /** Shuffle-bag pick: every line plays once before any repeats, and never the same line twice in a row. */
+  _pick(name, event, n) {
+    const key = name + '/' + event;
+    let bag = this.bags.get(key);
+    if (!bag?.length) {
+      const last = bag?.last;
+      bag = [...Array(n).keys()];
+      for (let i = n - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      if (n > 1 && bag[bag.length - 1] === last) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+      this.bags.set(key, bag);
+    }
+    const i = bag.pop();
+    bag.last = i;
+    return i;
   }
 
   _show(speaker, text, secs) {
@@ -111,8 +139,7 @@ export class Barks {
     const t = now();
     if (!frozen && t > this.tauntAt) {
       this.tauntAt = t + TAUNT_EVERY[0] + Math.random() * (TAUNT_EVERY[1] - TAUNT_EVERY[0]);
-      const ok = speakers.filter(s => !s.visible || s.visible());
-      if (ok.length) this.say(ok[(Math.random() * ok.length) | 0], 'taunt');
+      this.sayAny(speakers, 'taunt');
     }
     const b = this.bubble;
     if (!b) return;
@@ -132,7 +159,7 @@ export class Barks {
     b.el.classList.toggle('pinned', !on);
   }
 
-  clear() { this.bubble?.el.remove(); this.bubble = null; this.busyUntil = 0; this.tauntAt = now() + 8; }
+  clear() { this.bubble?.el.remove(); this.bubble = null; this.busyUntil = 0; this.tauntAt = now() + 8; this.eventNext.clear(); }
 }
 
 const AVOID_SELECTOR = '.round-timer, .bug-counter, .score-board, .hud, .touch-btns button';
