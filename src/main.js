@@ -861,15 +861,18 @@ function releaseSlingshotPull() {
   }
 }
 
+// Off-pad grab radius (m): about a mid-size lily pad's radius.
+const SHORE_GRAB_RADIUS = 2.3;
+
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { puffPlayer(); return; }
   if (e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
-  // Grab target: anywhere on the frog's lily pad (or near the frog when it isn't on one).
+  // Grab target: anywhere on the frog's lily pad; off a pad (shore), a pad-sized circle around the frog.
   const pad = frogState.padIndex >= 0 ? lilyPads.pads[frogState.padIndex] : null;
-  const onFrog = Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < 1.15;
+  const onFrog = Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < (pad ? 1.15 : SHORE_GRAB_RADIUS);
   if (onFrog || (pad && Math.hypot(hit.x - pad.x, hit.z - pad.z) < pad.r)) {
     isDragging = true;
     controls.enabled = false;
