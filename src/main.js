@@ -748,6 +748,7 @@ loader.load(
       hawkTalons: (out) => hawk?.talons(out),
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
       onLandShore: (b) => landOnShore(b, b.fc.mass),
+      speedSkip: (b) => speedSkip(b),
       burn: frogBurn, burnFloat: (b, dt) => burnFloat(b, dt),
       onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
@@ -1385,8 +1386,9 @@ function animate(now) {
         }
         if (shoreY !== null) {
           landOnShore(frogState, frogController.mass);
-        } else if (landPad < 0 && padHop()) {
-          // Pad Hopper: skipped off the water like a stone instead of going under.
+        } else if (landPad < 0 && (padHop() || speedSkip())) {
+          // Skipped off the water like a stone instead of going under: Pad Hopper always does,
+          // otherwise only while still moving fast enough (each skip bleeds speed until it sinks).
         } else if (landPad < 0) {
           // Missed every pad: splash scales with momentum (mass · entry speed).
           enterWater(frogController.mass * frogState.vel.length() / 9);
@@ -1803,6 +1805,32 @@ function padHop() {
   splash.emit(p.x, p.z, 0.8);
   pond.addRipple(p.x, p.z, 0.06);
   waterSplash();
+  return true;
+}
+
+// Speed skipping: a frog hitting the water fast enough skips like a stone. Each skip keeps
+// only part of its horizontal speed and pops a lower hop, so a short-falling fling bridges a
+// little further before it finally sinks.
+const SKIP = {
+  minSpeed: 7.5,   // horizontal m/s needed at touchdown to skip
+  keep: 0.62,      // horizontal speed kept per skip
+  lift: 0.32,      // hop vy = kept horizontal speed × lift
+  maxLift: 4.5,    // cap on the hop's vy
+};
+function speedSkip(st = frogState) {
+  const v = st.vel, p = st.pos;
+  const h = Math.hypot(v.x, v.z);
+  if (h < SKIP.minSpeed || frogBurn.lavaAt(p.x, p.z)) return false; // lava swallows, no skipping
+  p.y = Math.max(p.y, pond.waterLevel + 0.05);
+  v.x *= SKIP.keep;
+  v.z *= SKIP.keep;
+  v.y = Math.min(SKIP.maxLift, h * SKIP.keep * SKIP.lift);
+  st.isAirborne = true;
+  st.squashY = 0.8;
+  const k = Math.min(1, h / FLING.maxSpeed);
+  splash.emit(p.x, p.z, 0.35 + 0.4 * k);
+  pond.addRipple(p.x, p.z, 0.03 + 0.04 * k);
+  if (st === frogState) waterSplash();
   return true;
 }
 

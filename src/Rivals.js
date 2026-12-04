@@ -483,6 +483,7 @@ export class Rivals {
       b.thinkT = Math.max(b.thinkT, b.def.think[0]);
       return;
     }
+    if (landPad < 0 && this.ctx.speedSkip?.(b)) return; // fast enough: skips off the water like a stone
     if (landPad < 0) { this._enterWater(b, b.fc.mass * b.vel.length() / 9); return; }
     const lp = lilyPads.pads[landPad];
     const ox = b.pos.x - lp.x, oz = b.pos.z - lp.z, od = Math.hypot(ox, oz), maxD = lp.r * 0.8;
