@@ -867,7 +867,10 @@ canvas.addEventListener('pointerdown', (e) => {
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
 
-  if (Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < 1.15) {
+  // Grab target: anywhere on the frog's lily pad (or near the frog when it isn't on one).
+  const pad = frogState.padIndex >= 0 ? lilyPads.pads[frogState.padIndex] : null;
+  const onFrog = Math.hypot(hit.x - frogState.pos.x, hit.z - frogState.pos.z) < 1.15;
+  if (onFrog || (pad && Math.hypot(hit.x - pad.x, hit.z - pad.z) < pad.r)) {
     isDragging = true;
     controls.enabled = false;
     // OrbitControls already fired 'start' for this pointerdown; disabling it means
@@ -880,6 +883,8 @@ canvas.addEventListener('pointerdown', (e) => {
       aimCamera.updateMatrixWorld();
     }
     beginSlingshotPull(frogState.pos);
+    // Drag is relative to where you grabbed, so grabbing the pad rim doesn't yank the frog there.
+    if (screenToGround(e.clientX, e.clientY, hit)) pullSlack.set(hit.x - dragAnchorWorld.x, 0, hit.z - dragAnchorWorld.z);
   }
 });
 
