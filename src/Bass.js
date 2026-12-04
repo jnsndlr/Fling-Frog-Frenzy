@@ -50,7 +50,7 @@ const MARSH_RIG = {
 };
 const LAVA_RIG = {
   jaws: ['Bone_020', 'Bone_018'], lipLo: 'Bone_019', lipHi: 'Bone_017',
-  jawOpen: [0.42, -0.16],     // rad about model X at full gape (lower down, upper up), before jawBoost
+  jawOpen: [0.76, -0.16],     // rad about model X at full gape (lower down, upper up), before jawBoost
   tail: ['Bone_016', 'Bone_015', 'Bone_014', 'Bone_013', 'Bone_012', 'Bone_011', 'Bone_010', 'Bone_009'],
   fins: ['Bone_005', 'Bone_007'],
   mouthLocal: new THREE.Vector3(0, 0.6, 1.4),
@@ -450,7 +450,6 @@ const _q = new THREE.Quaternion();
 const _prep = new THREE.Vector3();
 
 /** Procedural Swim (tail wave + fin paddle, 1 s loop) and Gulp (jaw, marsh key times) clips. */
-const SHUT = 0.55;   // lava jaw closing past its (open) rest pose, × jawOpen
 function lavaClips(model, rig) {
   model.updateMatrixWorld(true);
   const rootInv = model.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -474,10 +473,10 @@ function lavaClips(model, rig) {
       t => Math.sin(t * Math.PI * 2 - i * 0.55) * (0.05 + 0.035 * i), Y)),
     ...rig.fins.map((n, i) => track(prep(n), swimT, t => Math.sin(t * Math.PI * 2 + i * Math.PI) * 0.35, Z)),
   ];
-  // Gulp: rest → wide 0.38–0.50 s, hold to 0.75 s, snap shut by 0.88 s, ease back to rest by
-  // 1.375 s. The model's rest pose already gapes, so "shut" is past rest (negative gape).
-  const gulpT = [0, 0.38, 0.44, 0.5, 0.75, 0.82, 0.88, 1.15, 1.375];
-  const gape = [0, 0, 0.7, 1, 1, 0.2, -SHUT, -SHUT, 0];
+  // Gulp: shut (the rest pose is a closed mouth) → wide 0.38–0.50 s, hold to 0.75 s, snap shut
+  // by 0.88 s, then a second quick chomp before settling shut.
+  const gulpT = [0, 0.38, 0.44, 0.5, 0.75, 0.82, 0.88, 1.0, 1.08, 1.15, 1.375];
+  const gape = [0, 0, 0.7, 1, 1, 0.2, 0, 0.35, 0.35, 0, 0];
   const gulp = rig.jaws.map((n, k) => track(prep(n), gulpT, t => gape[gulpT.indexOf(t)] * rig.jawOpen[k], X));
   return [new THREE.AnimationClip('Swim', 1, swim), new THREE.AnimationClip('Gulp', 1.375, gulp)];
 }
