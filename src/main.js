@@ -2206,6 +2206,7 @@ function updateRoundAndPowerHud(realDt) {
   if (!roundOver && frogController) {
     roundLeft = Math.max(0, roundLeft - realDt * roundDebugSpeed);
     firePhaseEvents(ROUND_SECONDS - roundLeft);
+    sparkleClock(ROUND_SECONDS - roundLeft);
     const s = Math.ceil(roundLeft);
     if (s !== shownSecond) {
       shownSecond = s;
@@ -2344,7 +2345,7 @@ function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
   roundOverEl.hidden = true; buzzerEl.hidden = true;
   barks.clear();
-  sparkle?.reset(); clearAnnouncer();
+  sparkle?.reset(); clearAnnouncer(); rollSparkle();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   resetEruption(roundNumber);
   eatenKinds.length = 0;
@@ -2391,11 +2392,17 @@ window.__round = {
   eruption: null,
 };
 window.__round.eruption = eruption;
-phaseListeners.push(phase => {
-  if (phase.id !== 'lava' || !sparkle) return;
+// SPARKLEBUG: once per round, at a random moment between 1:30 and 2:00 elapsed.
+const SPARKLE_WINDOW = [90, 120];
+let sparkleAt = 0, sparkleFired = false;
+function rollSparkle() { sparkleAt = SPARKLE_WINDOW[0] + Math.random() * (SPARKLE_WINDOW[1] - SPARKLE_WINDOW[0]); sparkleFired = false; }
+rollSparkle();
+function sparkleClock(elapsed) {
+  if (sparkleFired || !sparkle || elapsed < sparkleAt) return;
+  sparkleFired = true;
   announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6, say: 'Sparkle bug!' });
   sparkle.schedule();
-});
+}
 
 // --- Off-screen edge arrows: rivals, the hawk, and anything registered later (sparkle bugs) ---
 // Pooled DOM; each frame only writes transforms/opacity, text only when the distance changes.

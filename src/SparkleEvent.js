@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { BugTrail } from './BugTrail.js';
 
-// SPARKLEBUG — the lava-phase event bug. One per round, a golden snitch: it zips pad to pad,
+// SPARKLEBUG — the mid-round event bug (spawns 1:30–2:00 in, main.js). One per round, a golden snitch: it zips pad to pad,
 // never perches longer than PERCH_MAX, shies away from frogs (the leader most of all) and
 // can't be tongued. The only way to eat it is to LAND on its pad while it's perched there:
 // too early and it reroutes away, too late and it's already gone.
@@ -13,7 +13,7 @@ export const SPARKLE = {
     { id: 'padHopper', duration: 10 }, // skip off the water
     { id: 'longTongue', duration: 8 },
   ],
-  spawnDelay: 2.5,            // s after the lava phase begins (the announcer goes first)
+  spawnDelay: 2.5,            // s after the announcer call
   perchMin: 0.9, perchMax: 2, // s it sits on a pad
   speed: 17,                  // m/s zip speed
   hopMin: 5, hopMax: 24,      // m: next pad distance window
