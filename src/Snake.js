@@ -38,42 +38,35 @@ export const SNAKE_TUNE = {
 const T = SNAKE_TUNE;
 const HEAD = ['Bone_009', 'Bone_008', 'Bone_007', 'Bone_006', 'Bone_005', 'Bone_004', 'Bone_003', 'Bone_002', 'Bone_001'];
 const TAIL = ['Bone_021', 'Bone_020', 'Bone_019', 'Bone_018', 'Bone_017', 'Bone_016', 'Bone_015', 'Bone_014', 'Bone_013', 'Bone_012', 'Bone_011'];
-const MOUTH = new THREE.Vector3(-0.35, 0.85, 8.6);   // between the jaw tips, unscaled
+const MARSH_RIG = {
+  spine: [...HEAD].reverse().concat(TAIL), neck: ['Bone_006', 'Bone_005'], skull: 'Bone_003',
+  jawLo: 'Bone_023', jawHi: 'Bone_025', lipLo: 'Bone_022', lipHi: 'Bone_024',
+  mouth: new THREE.Vector3(-0.35, 0.85, 8.6), scaleFactor: 1, jawOffset: 0,
+};
+// Bite drives Spine_17 (the last neck joint) and Mandible. The other joints carry the slither and rear.
+const LAVA_RIG = {
+  spine: ['Skull', ...Array.from({ length: 17 }, (_, i) => 'Spine_' + String(16 - i).padStart(2, '0'))],
+  neck: ['Spine_14', 'Spine_15'], skull: 'Skull', jawLo: 'Mandible',
+  lipLo: 'LowerLip', lipHi: 'UpperLip', mouth: new THREE.Vector3(0, 0.78, 6.35),
+  scaleFactor: 1.38, jawOffset: -0.45, glow: 0.7,
+};
+// Landmarks in the 60 fps Bite action, mapped to each gameplay phase even if its duration is tuned.
+const BITE_READY = 18 / 60, BITE_CONTACT = 32 / 60, BITE_HELD = 46 / 60;
 const smooth = k => { k = THREE.MathUtils.clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 const lerp = THREE.MathUtils.lerp;
 const AXIS_Y = new THREE.Vector3(0, 1, 0), AXIS_X = new THREE.Vector3(1, 0, 0);
 
 export class Snake {
-  constructor(gltf, pond, reeds) {
+  constructor(gltf, pond, reeds, lavaGltf = null) {
     this.pond = pond;
     this.reeds = reeds;
     this.root = new THREE.Group();
     this.root.rotation.order = 'YXZ';
-    this.root.scale.setScalar(T.scale);
-    this.model = gltf.scene;
-    this.model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-    this.root.add(this.model);
     this.root.visible = false;
-
-    this.model.updateMatrixWorld(true);
-    const rootInv = this.model.getWorldQuaternion(new THREE.Quaternion()).invert();
-    const rig = n => {
-      const b = this.model.getObjectByName(n);
-      const w = b.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
-      return { b, rest: b.quaternion.clone(), w, wInv: w.clone().invert() };
-    };
-    // Spine ordered head → tail, each with its distance down the body (0 = head) for the wave.
-    const head = HEAD.map(rig).reverse(), tail = TAIL.map(rig);
-    this.spine = [...head.map((j, i) => ({ ...j, d: i, k: i < 3 ? 0.35 : 1 })),
-      ...tail.map((j, i) => ({ ...j, d: head.length + i, k: 1 }))];
-    this.neck = ['Bone_006', 'Bone_005'].map(rig);   // lift the front of the body
-    this.skull = rig('Bone_003');                     // keeps the head level while reared
-    this.lipLo = this.model.getObjectByName('Bone_022');
-    this.lipHi = this.model.getObjectByName('Bone_024');
-    this.jawLo = rig('Bone_023');
-    this.jawHi = rig('Bone_025');
-
     this.state = 'hide';
+    this.marsh = this._skin(gltf, MARSH_RIG);
+    this.lava = lavaGltf ? this._skin(lavaGltf, LAVA_RIG) : null;
+    this.setLava(false);
     this.t = 0;
     this.cool = 0;
     this.wave = 0;
@@ -88,6 +81,51 @@ export class Snake {
     this.onEat = null;         // (frogState) jaw shut on the frog
     this.onWarn = null;        // (frogState, seconds)
     this.onDone = null;        // () back in the grass
+  }
+
+  _skin({ scene: model, animations }, spec) {
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.frustumCulled = false;
+      if (spec.glow && o.material.map) {
+        o.material.emissiveMap = o.material.map;
+        o.material.emissive.set(0xffffff);
+        o.material.emissiveIntensity = spec.glow;
+      }
+    });
+    model.visible = false;
+    this.root.add(model);
+    model.updateMatrixWorld(true);
+    const rootInv = model.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const bone = name => model.getObjectByName(name);
+    const joint = name => {
+      const b = bone(name);
+      const w = b.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
+      return { b, rest: b.quaternion.clone(), w, wInv: w.clone().invert() };
+    };
+    const clip = animations?.find(a => a.name === 'Bite');
+    const bite = clip ? new THREE.AnimationMixer(model).clipAction(clip) : null;
+    if (bite) {
+      bite.play();
+      bite.paused = true; // The attack state sets the action time before placing the mouth.
+    }
+    return {
+      bite,
+      model, spec, spine: spec.spine.map(joint), neck: spec.neck.map(joint), skull: joint(spec.skull),
+      jawLo: joint(spec.jawLo), jawHi: spec.jawHi && joint(spec.jawHi),
+      lipLo: bone(spec.lipLo), lipHi: bone(spec.lipHi),
+    };
+  }
+
+  // The theme is sampled every frame. Finish a visible attack with the skin that started it.
+  setLava(on) {
+    const skin = on && this.lava ? this.lava : this.marsh;
+    if (this.state !== 'hide' || this.skin === skin) return;
+    if (this.skin) this.skin.model.visible = false;
+    this.skin = skin;
+    skin.model.visible = true;
+    this.root.scale.setScalar(T.scale * skin.spec.scaleFactor);
   }
 
   /**
@@ -113,6 +151,8 @@ export class Snake {
           this.dir.set(best.pos.x, 0, best.pos.z).normalize().negate();
           this.back = T.approachFrom;
           this.root.visible = true;
+          this._pose(0, 0, 0, 0.12);
+          this._place(this.back, -0.8);
           this._go('warn');
           this.onWarn?.(best, T.approach + T.pause);
         }
@@ -146,7 +186,7 @@ export class Snake {
         if (!st.onShore || st.eaten) { this._retreat(); break; }
         this.at.copy(st.pos);
         const k = this.t / T.pause;
-        this._pose(dt, 0.15, T.jawOpen * 0.5 * smooth(k * 2), lerp(0.12, 1, smooth(k * 2.2)));
+        this._pose(dt, 0.15, T.jawOpen * 0.5 * smooth(k * 2), lerp(0.12, 1, smooth(k * 2.2)), BITE_READY * Math.min(k, 1));
         this._place(T.lunge, 0);
         if (this.t >= T.pause) this._go('strike');
         break;
@@ -154,7 +194,8 @@ export class Snake {
       case 'strike': {
         // Lunges down onto the frog's spot, jaws wide.
         const k = this.t / T.strike, e = smooth(k);
-        this._pose(dt, 1.2, lerp(T.jawOpen * 0.5, T.jawOpen, smooth(k * 2)), 1 - e);
+        this._pose(dt, 1.2, lerp(T.jawOpen * 0.5, T.jawOpen, smooth(k * 2)), 1 - e,
+          lerp(BITE_READY, BITE_CONTACT, Math.min(k, 1)));
         this._place(T.lunge * (1 - e), 0);
         const st = this.prey;
         if (this.t >= T.strike) {
@@ -165,14 +206,15 @@ export class Snake {
         break;
       }
       case 'hold': {
-        this._pose(dt, 0.6, lerp(T.jawOpen, -T.jawShut, smooth(this.t / 0.08)), 0.25 * smooth(this.t / T.hold));
+        this._pose(dt, 0.6, lerp(T.jawOpen, -T.jawShut, smooth(this.t / 0.08)), 0.25 * smooth(this.t / T.hold),
+          lerp(BITE_CONTACT, BITE_HELD, Math.min(this.t / T.hold, 1)));
         this._place(0, 0);
-        if (this.t >= T.hold) this._go('retreat');
+        if (this.t >= T.hold) this._retreat();
         break;
       }
       case 'retreat': {
         const k = smooth(this.t / T.retreat);
-        this._pose(dt, -1.4, -T.jawShut * (1 - k), 0.25 * (1 - k));
+        this._pose(dt, -1.4, -T.jawShut * (1 - k), 0.25 * (1 - k), lerp(this.biteFrom, this.biteTo, k));
         this._place(this.back + k * T.lunge * 1.4, -1.6 * k);
         this._part(dt);
         if (this.t >= T.retreat) {
@@ -190,24 +232,24 @@ export class Snake {
 
   /** Place the body so the mouth is `back` m up the bank from the frog's spot and `dy` m below the ground. */
   _place(back, dy) {
-    const s = T.scale, yaw = Math.atan2(this.dir.x, this.dir.z);
+    const mouth = this.skin.spec.mouth, s = this.root.scale.x, yaw = Math.atan2(this.dir.x, this.dir.z);
     const mx = this.at.x - this.dir.x * back, mz = this.at.z - this.dir.z * back;
     // Lie along the slope: ground under the mouth and ~half a body length back up the bank.
-    const L = 8.6 * s;
+    const L = mouth.z * s;
     const g0 = this.pond.groundAt(mx, mz) ?? this.pond.waterLevel;
     const g1 = this.pond.groundAt(mx - this.dir.x * L, mz - this.dir.z * L) ?? g0;
     const pitch = Math.atan2(g1 - g0, L);
     this.root.rotation.set(pitch, yaw, 0);
     this.root.updateMatrix();
-    _v.copy(MOUTH).multiplyScalar(s).applyEuler(this.root.rotation);
-    this.root.position.set(mx - _v.x, g0 + dy + 0.05 - (_v.y - MOUTH.y * s), mz - _v.z);
+    _v.copy(mouth).multiplyScalar(s).applyEuler(this.root.rotation);
+    this.root.position.set(mx - _v.x, g0 + dy + 0.05 - (_v.y - mouth.y * s), mz - _v.z);
     // Rearing moves the real mouth: slide the body so the mouth (between the lip bones) is on the spot.
     this.root.updateMatrixWorld(true);
-    const lo = this.lipLo.getWorldPosition(_v), hi = this.lipHi.getWorldPosition(_v2);
+    const lo = this.skin.lipLo.getWorldPosition(_v), hi = this.skin.lipHi.getWorldPosition(_v2);
     this.root.position.x += mx - (lo.x + hi.x) / 2;
     this.root.position.z += mz - (lo.z + hi.z) / 2;
     this.mouth = _m.set(mx, (lo.y + hi.y) / 2, mz);
-    const neck = this.neck[0].b.getWorldPosition(_v);
+    const neck = this.skin.neck[0].b.getWorldPosition(_v);
     this.pushers[0].pos.set(mx, g0, mz);
     this.pushers[1].pos.set((mx + neck.x) / 2, g0, (mz + neck.z) / 2);
     for (const p of this.pushers) p.eaten = !this.root.visible;
@@ -222,20 +264,28 @@ export class Snake {
   }
 
   /** Slither (travelling lateral wave, `speed` sets its direction/rate) and jaw (rad past rest, + = wider). */
-  _pose(dt, speed, jaw, rear = 0) {
+  _pose(dt, speed, jaw, rear = 0, biteTime = 0) {
     this.wave += dt * T.slitherRate * Math.PI * 2 * speed;
-    for (const j of this.spine) {
-      const a = Math.sin(this.wave + j.d * 0.6) * T.slitherAmp * j.k;
-      _set(j, AXIS_Y, a);
+    const skin = this.skin;
+    for (let i = 0; i < skin.spine.length; i++) {
+      const a = Math.sin(this.wave + i * 0.6) * T.slitherAmp * (i < 3 ? 0.35 : 1);
+      _set(skin.spine[i], AXIS_Y, a);
     }
-    for (const j of this.neck) _set(j, AXIS_X, -T.rear * 0.5 * rear, true);
-    _set(this.skull, AXIS_X, T.rear * 0.75 * rear, true);
-    _set(this.jawLo, AXIS_X, jaw);
-    _set(this.jawHi, AXIS_X, -jaw * 0.35);
+    for (const j of skin.neck) _set(j, AXIS_X, -T.rear * 0.5 * rear, true);
+    _set(skin.skull, AXIS_X, T.rear * 0.75 * rear, true);
+    if (skin.bite) {
+      skin.bite.time = biteTime;
+      skin.bite.getMixer().update(0);
+    } else {
+      _set(skin.jawLo, AXIS_X, jaw + skin.spec.jawOffset);
+      if (skin.jawHi) _set(skin.jawHi, AXIS_X, -jaw * 0.35);
+    }
   }
 
-  /** Called off (the frog left the shore): slide back up into the grass from wherever it got to. */
+  /** Release after a bite, or unwind the wind-up if the frog escaped. */
   _retreat() {
+    this.biteFrom = this.skin.bite?.time ?? 0;
+    this.biteTo = this.state === 'hold' ? (this.skin.bite?.getClip().duration ?? 0) : 0;
     if (this.state === 'pause') this.back = T.lunge;
     this._go('retreat');
   }

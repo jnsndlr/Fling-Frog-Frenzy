@@ -600,8 +600,8 @@ let hawk = null;
 // Snake: lurks in the bank grass, eats a frog that stands on the shore too long.
 let snake = null;
 const snakeFrogs = []; // [{ st, safe }] player + rivals, refilled in place each frame
-loader.loadAsync('./snake.glb').then(gltf => {
-  snake = new Snake(gltf, pond, reeds);
+Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).then(([gltf, lavaGltf]) => {
+  snake = new Snake(gltf, pond, reeds, lavaGltf);
   scene.add(snake.root);
   snake.onEat = (st) => {
     st.onShore = false;
@@ -1419,6 +1419,7 @@ function animate(now) {
     if (bass) bass.setLava(theme.lavaMix > 0.5);
     if (hawk) hawk.setLava(theme.lavaMix > 0.5);
     if (snake) {
+      snake.setLava(theme.lavaMix > 0.5);
       (snakeFrogs[0] ??= { st: frogState }).safe = safe;
       if (rivals) for (let i = 0; i < rivals.bots.length; i++) {
         const b = rivals.bots[i];
