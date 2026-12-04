@@ -14,6 +14,7 @@ import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
 import { FrogBurn } from './FrogBurn.js';
 import { LavaFx } from './LavaFx.js';
+import { PadCountdown } from './PadCountdown.js';
 import { PadRipples } from './PadRipples.js';
 import { Bass } from './Bass.js';
 import { Hawk } from './PondHawk.js';
@@ -284,6 +285,27 @@ window.__theme = {
 // Boiling-ring pad list for the water shader: the pads nearest the camera, refreshed
 // only while the lava look wants it. Insertion sort over reused arrays (no allocation).
 const ringIdx = new Int16Array(256), ringD = new Float32Array(256);
+// Timing ring round the player's pad (Fling-Frog's sink countdown): a leaf sinking toward
+// ripping and going under, or a stone pad heating toward burning through.
+function drawPadCountdown(dt) {
+  const i = frogState.isPulling && frogState.padIndex < 0 ? frogState.launchPad : frogState.padIndex;
+  const pad = i >= 0 && !frogState.isAirborne && !frogState.inWater ? lilyPads.pads[i] : null;
+  if (!pad || pad.underTimer > 0 || pad.swallowed) { padCountdown.draw(null, 0, 0, 0, 0, dt); return; }
+  const o = lilyPads.opts, wl = pond.waterLevel;
+  const stone = Math.max(theme.padStone, pad.stone);
+  if (stone > 0) {
+    if (pad.heat < 0.02) { padCountdown.draw(null, 0, 0, 0, 0, dt); return; }
+    // Heating fills the first 75%; the last 25% is the white-hot burnGrace window.
+    const frac = pad.heat < 1 ? 0.75 * pad.heat : 0.75 + 0.25 * pad.burnT / o.burnGrace;
+    const left = (1 - pad.heat) * o.heatTime / stone + o.burnGrace - pad.burnT;
+    padCountdown.draw(pad, frac, left, wl + 0.06, pad.r * 1.3 + 0.3, dt);
+  } else if (pad.ripT > 0) {
+    padCountdown.draw(pad, 0.8 + 0.2 * (1 - pad.ripT / o.ripGrace), pad.ripT, wl + 0.04, pad.r * 1.12 + 0.2, dt);
+  } else if (pad.sinking) {
+    const ripAt = o.sinkDepth * o.noReturn, rate = Math.max(1e-3, pad.sinkVel);
+    padCountdown.draw(pad, 0.8 * Math.min(1, pad.sink / ripAt), (ripAt - pad.sink) / rate + o.ripGrace, wl + 0.04, pad.r * 1.12 + 0.2, dt);
+  } else padCountdown.draw(null, 0, 0, 0, 0, dt);
+}
 function syncPadRing() {
   const ring = pond.padRing, pads = lilyPads.pads, cx = camera.position.x, cz = camera.position.z;
   let n = 0;
@@ -311,6 +333,7 @@ const lavaFx = new LavaFx(pond, lilyPads);
 scene.add(lavaFx.group);
 const eruption = new Eruption(pond, lilyPads); // in-round marsh -> lava, per round of the match
 scene.add(eruption.group);
+const padCountdown = new PadCountdown(scene); // sinking / burning timer ring round the player's pad
 window.__eruption = eruption; window.__ERUPT = ERUPT; // debug handles
 const eruptLavaAt = (x, z) => eruption.lavaAt(x, z); // reused each frame (no per-frame closure)
 eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); };
@@ -1438,6 +1461,8 @@ function animate(now) {
     rivals?.setPads(hits, 1);
     const onPad = frogState.padIndex;
     const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
+    lilyPads.tethered.length = 0;
+    if (frogState.isPulling && frogState.launchPad >= 0 && !frogState.inWater) lilyPads.tethered.push(frogState.launchPad);
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
@@ -1653,6 +1678,7 @@ function animate(now) {
   driveEruptionTheme();
   frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
+  drawPadCountdown(dt);
   splash.update(dt);
   lavaFx.update(dt, theme);
   frogBurn.update(dt, theme, elapsedTime);

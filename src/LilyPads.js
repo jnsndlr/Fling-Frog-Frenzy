@@ -49,7 +49,8 @@ export const PAD_DEFAULTS = {
   ripGrace: 0.5,         // seconds a ripped pad takes to go under (riders' window to hop off)
   resurfaceDelay: 2.5,   // seconds a sunk pad stays under before popping back
   // Stone pads (lava theme, scaled by padStone): standing heats the rock; at full heat it crumbles.
-  heatTime: 4.5,         // seconds of standing from cold to crumbling
+  heatTime: 1.5,         // seconds of standing (or tongue-tethered) from cold to white-hot
+  burnGrace: 0.5,        // seconds a white-hot stone holds before it burns through (riders' window to jump)
   coolRate: 0.3,         // heat lost per second while nobody stands on it
   crumbleRegrow: 6.5,    // seconds before a fresh stone pad replaces a crumbled one
   burnRegrow: 2.2,       // eruption: seconds from a leaf burning up to its stone pad growing back
@@ -85,6 +86,7 @@ export class LilyPads {
     this.pads = [];
     this.crumbled = []; // pad indices that crumbled this step (stone pads)
     this.burned = [];   // pad indices that went up in flames this step (eruption)
+    this.tethered = []; // pad indices a frog is pulling back from (tongue still attached): they keep heating
     this.pendingBurn = []; // queued by burnPad(); applied in the next step()
     this.anyStone = false;
     this.regenerate();
@@ -109,6 +111,7 @@ export class LilyPads {
       pad.dent = 0;        // current dent amount (m), springs toward load target
       pad.dentVel = 0;
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
+      pad.burnT = 0;       // >0 while a white-hot stone counts down burnGrace to burning through
       pad.heat = 0;        // stone pads: 0 cold .. 1 crumbles (lava theme only)
       pad.stone = 0;       // per-pad stone (eruption: lava burnt the leaf, a rock regrew); max'd with uPadStone
       pad.lavaT = 0;       // eruption: seconds the lava front has been under this pad
@@ -304,9 +307,11 @@ export class LilyPads {
       if (!pad.swallowed && pad.fold > 0) pad.fold = 0;
       if (!pad.swallowed && pad.underTimer <= 0 && pad.shrink < 1) pad.shrink = Math.min(1, pad.shrink + dt * 1.6);
       if (stone > 0 && pad.underTimer <= 0 && !pad.swallowed) {
-        if (pad.load > 0) pad.heat = Math.min(1, pad.heat + dt * stone / o.heatTime);
+        if (pad.heat >= 1) pad.burnT += dt; // white-hot: burns through after burnGrace no matter what
+        else if (pad.load > 0 || this.tethered.includes(i)) pad.heat = Math.min(1, pad.heat + dt * stone / o.heatTime);
         else pad.heat = Math.max(0, pad.heat - dt * o.coolRate);
-        if (pad.heat >= 1) {
+        if (pad.burnT >= o.burnGrace) {
+          pad.burnT = 0;
           // Burnt through: the stone breaks apart (LavaFx throws the chunks) and riders fall in.
           pad.sink = o.sinkDepth; pad.sinkVel = 0; pad.sinking = false; pad.ripT = 0;
           pad.shrink = 0; pad.underTimer = o.crumbleRegrow;
@@ -316,7 +321,7 @@ export class LilyPads {
       } else if (pad.heat > 0 && stone <= 0) pad.heat = 0;
       if (pad.underTimer > 0) {
         pad.underTimer -= dt;
-        if (pad.underTimer <= 0) pad.heat = 0;
+        if (pad.underTimer <= 0) { pad.heat = 0; pad.burnT = 0; }
         if (pad.underTimer <= 0 && pad.swallowed) { pad.swallowed = false; pad.shrink = 0.05; continue; }
         if (pad.underTimer <= 0) { pad.sinking = false; pad.sinkVel = -1.2; } // pop back up
         else continue;
@@ -335,6 +340,14 @@ export class LilyPads {
         continue;
       }
       const L = pad.loadRatio;
+      if (stone > 0) {
+        // Stone never sinks under load (so no panic flail): it only heats, and burns through at heat 1.
+        pad.sinking = false;
+        const target = o.restSinkAtFull * Math.min(1, L);
+        pad.sinkVel += (o.springK * (target - pad.sink) - o.springDamp * pad.sinkVel) * dt;
+        pad.sink += pad.sinkVel * dt;
+        continue;
+      }
       if (L > 1) {
         if (!pad.sinking) pad.sinkFrom = pad.sink; // cap measured from where sinking starts
         pad.sinking = true;

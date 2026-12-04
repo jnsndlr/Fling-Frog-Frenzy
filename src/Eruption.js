@@ -334,8 +334,28 @@ export class Eruption {
         this._shoreFlame(a, 0.45);
       }
     }
+    this._stoneFlames(dt);
     this.fire.step(dt);
     this.steam.step(dt);
+  }
+
+  /** Heating stone pads catch fire: flames lick off the rock top, thicker and taller as it nears burning through. */
+  _stoneFlames(dt) {
+    const pads = this.pads.pads, uStone = this.pads.material.userData.paintUniforms.uPadStone.value;
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      if (pad.heat < 0.15 || pad.underTimer > 0 || pad.swallowed) continue;
+      const stone = Math.max(uStone, pad.stone);
+      if (stone <= 0) continue;
+      const k = (pad.heat - 0.15) / 0.85, top = this.pads.surfaceAt(i, pad.x, pad.z);
+      for (let n = 0, c = Math.floor(dt * (6 + 60 * k * k) * stone + Math.random()); n < c; n++) {
+        const a = Math.random() * 6.283, d = (0.35 + 0.65 * Math.sqrt(Math.random())) * pad.r * 0.95;
+        const f = this.fire.spawn(pad.x + Math.cos(a) * d, top - 0.1, pad.z + Math.sin(a) * d,
+          (0.25 + Math.random() * 0.35) * (0.5 + k) * (0.6 + pad.r * 0.4), 0.4 + Math.random() * 0.3 + k * 0.3);
+        f.vy = 0.8 + Math.random() * 1.2 + k * 1.4; f.g = 0.3; f.grow = -0.35;
+        f.vx = Math.cos(a) * 0.15; f.vz = Math.sin(a) * 0.15;
+      }
+    }
   }
 
   _ventBurst(v) {
