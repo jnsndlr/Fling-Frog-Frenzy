@@ -30,6 +30,7 @@ import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
+import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic } from './Heartbeat.js';
 
@@ -347,6 +348,37 @@ scene.add(splash.group);
 const bubbles = new Bubbles(pond);
 const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
+// Whirlpool: forms every 40-60 s (not on lava), drags pads round and sucks the ones that reach
+// the drain under, with any frog aboard (same takeLoss bug cough as the bass / hawk / snake).
+const whirlpool = new Whirlpool(pond);
+scene.add(whirlpool.mesh);
+window.__whirlpool = whirlpool; // debug: __whirlpool.wait = 0
+whirlpool.onForm = (x, z) => { pond.addRipple(x, z, 0.3); camShake = Math.max(camShake, 0.15); };
+whirlpool.onSwallow = (i, x, z) => {
+  splash.emit(x, z, 2.5);
+  pond.addRipple(x, z, 0.25);
+  waterSplash();
+  const aboard = (st) => !st.isAirborne && !st.eaten && (st.padIndex === i || st.isPulling && st.launchPad === i || st.inWater && Math.hypot(st.pos.x - x, st.pos.z - z) < 3);
+  for (const b of rivals?.bots ?? []) {
+    if (!aboard(b)) continue;
+    if (!b.coughed) rivals.coughUp(b);
+    b.eaten = b.whirled = true; b.inWater = false; b.respawnT = Infinity; b.vel.set(0, 0, 0); b.root.visible = false; b.padIndex = -1;
+  }
+  if (!aboard(frogState)) return;
+  coughUpBugs(0.25);
+  abortSlingshotPull();
+  voices.narrate('drown');
+  frogState.eaten = frogState.whirled = true;
+  frogState.respawnT = Infinity; // dropped back in once the whirlpool lets go
+  frogState.vel.set(0, 0, 0);
+  frogRoot.visible = false;
+};
+whirlpool.onSpit = (i, x, z) => { splash.emit(x, z, 1.2); pond.addRipple(x, z, 0.1); };
+/** The drain lets go: frogs it swallowed come back. */
+function whirlpoolLetGo() {
+  if (frogState.whirled && frogState.respawnT === Infinity) { frogState.whirled = false; frogState.respawnT = 1.0; }
+  for (const b of rivals?.bots ?? []) if (b.whirled && b.respawnT === Infinity) { b.whirled = false; b.respawnT = 1.0; }
+}
 // Browsers only allow audio after a gesture; any click/drag on the page unlocks it.
 preloadAudio();
 window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -1484,6 +1516,8 @@ function animate(now) {
     if (frogState.isPulling && frogState.launchPad >= 0 && !frogState.inWater) lilyPads.tethered.push(frogState.launchPad);
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
+    whirlpool.update(dt, lilyPads, !roundFrozen && theme.lavaMix < 0.05 && !(eruption.p > 0), pond.waterLevel);
+    if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
       // Ride the drifting pad.
       frogState.pos.x += lilyPads.pads[onPad].x - rideFrom.x;
@@ -2466,6 +2500,9 @@ function startRound() {
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
   lilyPads.regenerate({ seed: padSeed }); // fresh pads (sunk / ripped / swallowed ones back)
+  whirlpool.reset();
+  frogState.whirled = false;
+  for (const b of rivals?.bots ?? []) b.whirled = false;
   if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
   bugCountEl.textContent = 0;
   frogState.padIndex = -1;
