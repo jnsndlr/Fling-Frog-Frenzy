@@ -1252,6 +1252,17 @@ window.__setArmFlail = (v) => {
   document.getElementById('btnFlail')?.classList.toggle('active', frogState.flailOverride > 0);
 };
 
+// Debug: force a whirlpool (ends any active one first). "Near me" sits 6 m off the frog so it
+// gets dragged in rather than swallowed on the spot.
+function debugWhirlpool(near) {
+  whirlpool.reset(lilyPads); whirlpoolLetGo();
+  if (!near) return whirlpool.startInPond();
+  const a = Math.random() * Math.PI * 2;
+  whirlpool.start(frogState.pos.x + Math.cos(a) * 6, frogState.pos.z + Math.sin(a) * 6);
+}
+document.getElementById('btnWhirlNear').addEventListener('click', () => debugWhirlpool(true));
+document.getElementById('btnWhirlRandom').addEventListener('click', () => debugWhirlpool(false));
+
 // UI bindings
 document.getElementById('btnFling').addEventListener('click', startDemoSlingshot);
 document.getElementById('btnTongue').addEventListener('click', dartAtFly);
