@@ -9,11 +9,11 @@ import * as THREE from 'three';
 export const WHIRLPOOL_TUNE = {
   radius: 16,        // m, full-grown pull radius
   core: 2.6,         // m, drain lip: a pad centre inside this goes under (draining phase)
-  gather: 5, drain: 9, hold: 2, release: 4, settle: 3, // phase seconds
+  gather: 5, drain: 15, hold: 2, release: 4, settle: 3, // phase seconds
   waitMin: 40, waitMax: 60, // s between whirlpools
   firstWait: 25,     // s into a round before the first one may form
-  inward: [1.0, 4.2], // m/s inward pull (base, + × strength)
-  tangent: [0.8, 4.2], // m/s swirl (base, + × strength)
+  inward: [0.45, 1.1], // m/s inward pull (base, + × strength); low vs tangent so pads lap ~1+ times before draining
+  tangent: [1.2, 4.8], // m/s swirl (base, + × strength)
   dipRange: 2.7,     // m outside the core over which pads dip/shrink
   spitSpeed: [3.5, 6.8], // m/s pads fly out on release
 };
@@ -45,7 +45,7 @@ export class Whirlpool {
     });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
     this.mesh.rotation.x = -Math.PI / 2;
-    this.mesh.renderOrder = 2;
+    this.mesh.renderOrder = 2.5; // after the (transparent, order 2) water, before pads (3): never sorted under the water
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
   }
@@ -94,7 +94,7 @@ export class Whirlpool {
     if (!this.pulling || d > R || d < 1e-3) return [0, 0];
     const s = this.strength;
     const inward = (T.inward[0] + T.inward[1] * s) * (0.6 + 0.4 * (1 - d / R));
-    const tangent = (T.tangent[0] + T.tangent[1] * s) * Math.min(1, d / 6.7);
+    const tangent = (T.tangent[0] + T.tangent[1] * s) * Math.min(1, d / 3);
     // Clockwise seen from above (+y), matching the shader's spin.
     return [(-dx * inward - dz * tangent) / d, (-dz * inward + dx * tangent) / d];
   }
