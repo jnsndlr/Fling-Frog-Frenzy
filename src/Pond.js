@@ -366,6 +366,7 @@ export class Pond {
     this.rippleUniforms = Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0));
     this.rippleRadii = new Array(MAX_RIPPLES).fill(0);
     this.rippleTime = { value: 0 };
+    this.vortex = { value: new THREE.Vector4(0, 0, 1, 0) }; // whirlpool (x, z, radius, on 0..1), written by Whirlpool.js
     /** (x, z, r, live) per pad for the lava boiling ring; main.js fills it while padBoil > 0. */
     this.padRing = Array.from({ length: MAX_PAD_RING }, () => new THREE.Vector4());
     this.fishTrail = Array.from({ length: FISH_TRAIL }, () => new THREE.Vector4());
@@ -736,6 +737,7 @@ float bkNoise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.0-2.0*f);
         uDepth: { value: this.depth },
         uPadRing: { value: this.padRing },
         uFishTrail: { value: this.fishTrail },
+        uVortex: this.vortex,
       });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
@@ -752,20 +754,25 @@ uniform float uRippleTime;`)
   transformed.y += dot(sin(swellPhase), vec2(uSwellA.w, uSwellB.w));`)
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvRipWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + WATER_GLSL)
+        .replace('#include <common>', '#include <common>\n' + WATER_GLSL + '\nuniform vec4 uVortex;')
         .replace('vec4 diffuseColor = vec4( diffuse, opacity );', `
   vec2 wSlope; float wSparkle;
   vec3 wView = normalize(vRipWorld - cameraPosition);
   vec4 wAll = pondWater(vRipWorld.xz, wView, uRippleTime, wSlope, wSparkle);
   vec3 wCol = wAll.rgb;
   // Lighting multiplies this back up; divide out roughly so the look matches the 2D tuning.
-  vec4 diffuseColor = vec4(wCol * 0.42, wAll.a);`)
+  vec4 diffuseColor = vec4(wCol * 0.42, wAll.a);
+  // Whirlpool (x, z, radius, on): fade out over the funnel mesh, which is the surface there.
+  if (uVortex.w > 0.0) {
+    float vr = length(vRipWorld.xz - uVortex.xy) / uVortex.z;
+    diffuseColor.a *= mix(1.0, smoothstep(0.5, 0.88, vr), uVortex.w);
+  }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   normal = normalize(normal + (viewMatrix * vec4(-wSlope.x * 0.35, 0.0, -wSlope.y * 0.35, 0.0)).xyz);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   totalEmissiveRadiance += wCol * (0.18 + uWaterGlow) + vec3(0.85, 0.97, 1.0) * wSparkle;`);
     };
-    mat.customProgramCacheKey = () => 'pond-water-v4';
+    mat.customProgramCacheKey = () => 'pond-water-v5';
     const mesh = new THREE.Mesh(this.waterGeo, mat);
     mesh.position.y = this.waterLevel;
     mesh.receiveShadow = true;

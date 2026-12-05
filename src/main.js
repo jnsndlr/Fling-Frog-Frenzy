@@ -365,14 +365,29 @@ whirlpool.onSwallow = (i, x, z) => {
     b.eaten = b.whirled = true; b.inWater = false; b.respawnT = Infinity; b.vel.set(0, 0, 0); b.root.visible = false; b.padIndex = -1;
   }
   if (!aboard(frogState)) return;
-  coughUpBugs(0.25);
+  whirlSwallowPlayer();
+};
+/** Player sucked down the drain: one bug cough (none if drowning already coughed), hidden until let go. */
+function whirlSwallowPlayer() {
+  if (!frogState.coughed) coughUpBugs(0.25);
   abortSlingshotPull();
   voices.narrate('drown');
   frogState.eaten = frogState.whirled = true;
   frogState.respawnT = Infinity; // dropped back in once the whirlpool lets go
   frogState.vel.set(0, 0, 0);
   frogRoot.visible = false;
-};
+}
+/** A frog in the water down the funnel's wall is sucked under (it can't float above the dip). */
+function whirlSwallowSwimmers() {
+  if (!whirlpool.isActive) return;
+  const inFunnel = (st) => st.inWater && !st.eaten && whirlpool.heightAt(st.pos.x, st.pos.z) < -0.3;
+  for (const b of rivals?.bots ?? []) {
+    if (!inFunnel(b)) continue;
+    if (!b.coughed) rivals.coughUp(b);
+    b.eaten = b.whirled = true; b.inWater = false; b.respawnT = Infinity; b.vel.set(0, 0, 0); b.root.visible = false; b.padIndex = -1;
+  }
+  if (inFunnel(frogState)) { frogState.inWater = false; whirlSwallowPlayer(); }
+}
 whirlpool.onSpit = (i, x, z) => { splash.emit(x, z, 1.2); pond.addRipple(x, z, 0.1); };
 /** The drain lets go: frogs it swallowed come back. */
 function whirlpoolLetGo() {
@@ -1528,6 +1543,7 @@ function animate(now) {
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
     whirlpool.update(dt, lilyPads, !roundFrozen && theme.lavaMix < 0.05 && !(eruption.p > 0), pond.waterLevel);
+    whirlSwallowSwimmers();
     if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
       // Ride the drifting pad.

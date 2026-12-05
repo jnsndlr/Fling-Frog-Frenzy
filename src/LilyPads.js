@@ -241,7 +241,7 @@ export class LilyPads {
     const pad = this.pads[i];
     if (!pad) return this.pond.waterLevel;
     // Must match the mesh placement in update(): base offset + top-layer thickness + bob.
-    return this.pond.waterLevel + 0.03 + THICK - pad.sink + (pad.bob || 0) + (pad.swallowed ? pad.lift || 0 : 0);
+    return this.pond.waterLevel + 0.03 + THICK - pad.sink + (pad.bob || 0) + (pad.wy || 0) + (pad.swallowed ? pad.lift || 0 : 0);
   }
 
   /** Surface y at world (x, z) on pad i, including the bend dent (mirrors BEND_GLSL). */
@@ -395,10 +395,11 @@ export class LilyPads {
         pad.bob = bob + this.pond.swellAt(pad.x, pad.z);
         const [sx, sz] = this.pond.swellSlope(pad.x, pad.z, undefined, swellGradient);
         const lift = pad.swallowed ? pad.lift || 0 : 0;
-        padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + lift, pad.z);
+        padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + (pad.wy || 0) + lift, pad.z);
         tiltAngles.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
         padRotation.setFromEuler(tiltAngles);
-        tiltAngles.set(-Math.atan(sz), 0, Math.atan(sx));
+        // Swell slope plus the whirlpool funnel's slope (Whirlpool.js sets wy / wtx / wtz).
+        tiltAngles.set(-Math.atan(sz + (pad.wtz || 0)), 0, Math.atan(sx + (pad.wtx || 0)));
         padRotation.premultiply(swellTilt.setFromEuler(tiltAngles));
         const scale = Math.max(pad.shrink, 1e-3);
         padScale.set(pad.r * scale, scale, pad.r * scale);

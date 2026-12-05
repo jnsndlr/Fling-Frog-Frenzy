@@ -14,7 +14,10 @@ export const WHIRLPOOL_TUNE = {
   firstWait: 25,     // s into a round before the first one may form
   inward: [0.45, 1.1], // m/s inward pull (base, + × strength); low vs tangent so pads lap ~1+ times before draining
   tangent: [1.2, 4.8], // m/s swirl (base, + × strength)
-  dipRange: 2.7,     // m outside the core over which pads dip/shrink
+  dipRange: 2.7,     // m outside the core over which pads shrink
+  depth: 4.5,        // m, funnel depth at the eye at full strength
+  wallEnd: 0.92,     // fraction of the radius where the funnel meets flat water
+  wallPow: 2.4,      // funnel profile: higher = flatter rim, steeper throat
   spitSpeed: [3.5, 6.8], // m/s pads fly out on release
 };
 const T = WHIRLPOOL_TUNE;
@@ -24,6 +27,7 @@ const DUR = [T.gather, T.drain, T.hold, T.release, T.settle];
 export class Whirlpool {
   constructor(pond) {
     this.pond = pond;
+    this.depthNow = 0;   // m, current eye depth (strength × fade)
     this.phase = 'inactive';
     this.elapsed = 0;
     this.rotation = 0;
@@ -37,14 +41,14 @@ export class Whirlpool {
     this.onSpit = null;    // (padIndex, x, z)
     this.onDone = null;
 
-    this.uniforms = { uSpin: { value: 0 }, uStrength: { value: 0 }, uAlpha: { value: 0 } };
+    this.uniforms = { uSpin: { value: 0 }, uStrength: { value: 0 }, uAlpha: { value: 0 },
+      uDepthNow: { value: 0 }, uWallEnd: { value: T.wallEnd }, uWallPow: { value: T.wallPow } };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
-      transparent: true, depthWrite: false, premultipliedAlpha: true,
+      transparent: true, depthWrite: false, premultipliedAlpha: true, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-    this.mesh.rotation.x = -Math.PI / 2;
+    this.mesh = new THREE.Mesh(funnelGeometry(), mat);
     this.mesh.renderOrder = 2.5; // after the (transparent, order 2) water, before pads (3): never sorted under the water
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
@@ -63,6 +67,12 @@ export class Whirlpool {
     if (this.phase === 'releasing') return 1 - Math.min(1, this.elapsed / T.release);
     return 0;
   }
+  /** Funnel surface offset below the water level at (x, z) (<= 0). Mirrors funnelH() in VERT. */
+  heightAt(x, z) {
+    if (!this.isActive || this.depthNow <= 0) return 0;
+    const r = Math.hypot(x - this.x, z - this.z) / this.radius;
+    return -this.depthNow * Math.pow(Math.max(0, 1 - r / T.wallEnd), T.wallPow);
+  }
   affects(x, z) { return this.pulling && Math.hypot(x - this.x, z - this.z) <= this.radius; }
 
   /** Back to idle (new round). Swallowed pads come straight back. */
@@ -70,7 +80,9 @@ export class Whirlpool {
     for (const i of this.drained) lilyPads?.release(i, 0);
     this.drained.length = 0;
     this.phase = 'inactive'; this.elapsed = 0; this.wait = T.firstWait;
-    this.mesh.visible = false;
+    this.mesh.visible = false; this.depthNow = 0;
+    if (this.pond.vortex) this.pond.vortex.value.set(0, 0, 1, 0);
+    for (const p of lilyPads?.pads ?? []) p.wy = p.wtx = p.wtz = 0;
   }
 
   start(x, z) {
@@ -121,7 +133,6 @@ export class Whirlpool {
         p.rot = (p.rot || 0) - dt * this.strength * 1.2;
         const dip = THREE.MathUtils.clamp((d - T.core) / T.dipRange, 0, 1);
         p.shrink = Math.min(p.shrink, 0.45 + dip * 0.55);
-        p.sink = Math.max(p.sink, (1 - dip) * 0.25 * this.strength);
         if (this.phase !== 'draining' || d > T.core) continue;
         lilyPads.hide(i);
         p.shrink = 0; p.vx = p.vz = 0;
@@ -145,6 +156,14 @@ export class Whirlpool {
     }
     if (this.pulling || this.phase === 'holding') this.releaseClock = 0;
     this._draw(waterY);
+    // Every floating pad sits on the funnel surface, tilted down its slope.
+    for (const p of pads) {
+      if (!this.isActive || p.underTimer > 0) { p.wy = p.wtx = p.wtz = 0; continue; }
+      const e = 0.4, h = this.heightAt(p.x, p.z);
+      p.wy = h;
+      p.wtx = (this.heightAt(p.x + e, p.z) - h) / e; // dh/dx
+      p.wtz = (this.heightAt(p.x, p.z + e) - h) / e; // dh/dz
+    }
   }
 
   _tick(dt) {
@@ -164,22 +183,64 @@ export class Whirlpool {
   }
 
   _draw(waterY) {
-    if (!this.isActive) { this.mesh.visible = false; return; }
+    if (!this.isActive) {
+      this.mesh.visible = false; this.depthNow = 0;
+      this.pond.vortex?.value.set(0, 0, 1, 0);
+      return;
+    }
     const fade = this.phase === 'settling' ? 1 - this.elapsed / T.settle
       : this.phase === 'gathering' ? Math.min(1, this.elapsed / 1.5) : 1;
     const R = this.radius;
     this.mesh.visible = true;
-    this.mesh.position.set(this.x, waterY + 0.04, this.z);
-    this.mesh.scale.set(R, R, 1);
+    // Funnel deepens with the pull (a shallow dimple while it gathers), flattens as it settles.
+    this.depthNow = T.depth * fade * (0.15 + 0.85 * this.strength);
+    this.mesh.position.set(this.x, waterY, this.z);
+    this.mesh.scale.set(R, 1, R);
+    this.uniforms.uDepthNow.value = this.depthNow;
+    // Pond water fades out over the funnel so the dipped surface shows through.
+    this.pond.vortex?.value.set(this.x, this.z, R, fade);
     this.uniforms.uSpin.value = this.rotation;
     this.uniforms.uStrength.value = this.strength;
     this.uniforms.uAlpha.value = fade;
   }
 }
 
+// Radial grid in the xz plane, unit radius, rings packed toward the eye (where the funnel bends).
+function funnelGeometry(rings = 56, segs = 128) {
+  const pos = [], idx = [];
+  for (let r = 0; r <= rings; r++) {
+    const u = Math.pow(r / rings, 1.6);
+    for (let s = 0; s <= segs; s++) {
+      const a = s / segs * Math.PI * 2;
+      pos.push(Math.cos(a) * u, 0, Math.sin(a) * u);
+    }
+  }
+  const row = segs + 1;
+  for (let r = 0; r < rings; r++) for (let s = 0; s < segs; s++) {
+    const a = r * row + s, b = a + 1, d = a + row, e = d + 1;
+    idx.push(a, d, b, b, d, e);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 const VERT = /* glsl */`
+uniform float uDepthNow, uWallEnd, uWallPow;
 varying vec2 vP;
-void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+varying float vSlope;
+float funnelH(float r){ return -uDepthNow * pow(max(0.0, 1.0 - r / uWallEnd), uWallPow); }
+void main() {
+  float r = length(position.xz);
+  vP = vec2(position.x, -position.z);
+  vec3 p = position;
+  p.y = funnelH(r); // metres (mesh y scale is 1)
+  // Wall steepness for shading: dh/dr per world metre (xz is scaled by the radius).
+  float R = length(modelMatrix[0].xyz);
+  vSlope = (funnelH(r) - funnelH(r + 0.01)) / (0.01 * R);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}`;
 
 // Log-polar spiral: arms are straight lines there and inward flow is a translation, so
 // streaks and foam travel down the funnel forever without winding up. Premultiplied alpha.
@@ -187,6 +248,7 @@ void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix
 const FRAG = /* glsl */`
 precision highp float;
 varying vec2 vP;
+varying float vSlope;
 uniform float uSpin, uStrength, uAlpha;
 #define TAU 6.28318530718
 float hash(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
@@ -224,7 +286,13 @@ void main(){
   vec2 dir = p / max(r, 0.001);
   float wall = smoothstep(0.08, 0.35, r) * (1.0 - smoothstep(0.35, 0.7, r));
   col *= 1.0 - 0.35 * dot(dir, vec2(-0.6, 0.8)) * wall * s;
+  // Wall shading: steeper = darker, and the side facing the sun (top-left) catches light.
+  float steep = clamp(vSlope * 0.9, 0.0, 1.0);
+  col *= 1.0 - 0.45 * steep;
+  col += vec3(0.10, 0.16, 0.16) * steep * max(0.0, dot(dir, vec2(-0.6, 0.8)));
   float alpha = edge * (0.18 + 0.30 * smoothstep(0.3, 0.8, bands) + 0.55 * depth) + eye * 0.35;
+  // Inside, the pond water is faded out (Pond uVortex), so the funnel is the surface: solid there.
+  alpha = max(alpha, 1.0 - smoothstep(0.55, 0.9, r));
   float strk  = pow(1.0 - abs(2.0 * strkN - 1.0), 7.0) * foamW * (0.4 + 0.6 * s);
   float foam  = smoothstep(0.58, 0.78, foamN) * foamW * (0.3 + 0.7 * s);
   float spray = smoothstep(0.45, 0.7, foamN) * lip;
