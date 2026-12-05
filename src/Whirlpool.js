@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { themeUniforms } from './themes.js';
 
 // WHIRLPOOL — ported from Fling Frog (gameplay/Whirlpool.ts + shaders/whirlpool.frag.ts).
 // Every so often a vortex forms somewhere in the pond: it gathers, then drains — pads inside
@@ -19,6 +20,12 @@ export const WHIRLPOOL_TUNE = {
   wallEnd: 0.92,     // fraction of the radius where the funnel meets flat water
   wallPow: 2.4,      // funnel profile: higher = flatter rim, steeper throat
   spitSpeed: [3.5, 6.8], // m/s pads fly out on release
+  // Look: colours come from the pond theme so the funnel matches the water around it.
+  rimGain: 0.62,     // × theme waterDeep at the funnel rim (matches the lit pond surface)
+  eyeGain: 0.07,     // × theme waterDeep down the throat
+  rimFoam: 0.85,     // foam band where the funnel meets flat water
+  sprayMax: 220,     // throat spray droplets
+  sprayRate: 90,     // droplets/s at full strength
 };
 const T = WHIRLPOOL_TUNE;
 const PHASES = ['gathering', 'draining', 'holding', 'releasing', 'settling'];
@@ -42,7 +49,9 @@ export class Whirlpool {
     this.onDone = null;
 
     this.uniforms = { uSpin: { value: 0 }, uStrength: { value: 0 }, uAlpha: { value: 0 },
-      uDepthNow: { value: 0 }, uWallEnd: { value: T.wallEnd }, uWallPow: { value: T.wallPow } };
+      uDepthNow: { value: 0 }, uWallEnd: { value: T.wallEnd }, uWallPow: { value: T.wallPow },
+      uWaterShallow: themeUniforms.uWaterShallow, uWaterDeep: themeUniforms.uWaterDeep, uWaterFoam: themeUniforms.uWaterFoam,
+      uRimGain: { value: T.rimGain }, uEyeGain: { value: T.eyeGain }, uRimFoam: { value: T.rimFoam } };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
       transparent: true, depthWrite: false, premultipliedAlpha: true, side: THREE.DoubleSide,
@@ -52,6 +61,65 @@ export class Whirlpool {
     this.mesh.renderOrder = 2.5; // after the (transparent, order 2) water, before pads (3): never sorted under the water
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
+    this._buildSpray();
+  }
+
+  /** Throat spray: droplets flung up off the drain lip, whirled round, falling back in. */
+  _buildSpray() {
+    const n = T.sprayMax;
+    this.drops = Array.from({ length: n }, () => ({ life: 0, a: 0, r: 0, y: 0, vy: 0, vr: 0, w: 0 }));
+    this.dropPos = new Float32Array(n * 3);
+    this.dropA = new Float32Array(n);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.dropPos, 3));
+    g.setAttribute('aAlpha', new THREE.BufferAttribute(this.dropA, 1));
+    this.sprayAcc = 0;
+    this.spray = new THREE.Points(g, new THREE.ShaderMaterial({
+      uniforms: { uFoam: themeUniforms.uWaterFoam, uSize: { value: 0.22 } },
+      transparent: true, depthWrite: false,
+      vertexShader: `attribute float aAlpha; varying float vA; uniform float uSize;
+        void main(){ vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = uSize * 900.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform vec3 uFoam; varying float vA;
+        void main(){ vec2 c = gl_PointCoord - 0.5; float d = dot(c, c); if (d > 0.25) discard;
+          gl_FragColor = vec4(uFoam, vA * (1.0 - d * 4.0));
+          #include <colorspace_fragment>
+        }`,
+    }));
+    this.spray.frustumCulled = false;
+    this.spray.renderOrder = 4;
+    this.spray.visible = false;
+  }
+
+  _updateSpray(dt, waterY) {
+    const on = this.isActive ? this.strength * (this.phase === 'settling' ? 0 : 1) : 0;
+    this.sprayAcc += dt * T.sprayRate * on;
+    const eyeY = waterY + this.heightAt(this.x + T.core, this.z);
+    let live = 0;
+    for (let i = 0; i < this.drops.length; i++) {
+      const d = this.drops[i];
+      if (d.life <= 0 && this.sprayAcc >= 1) {
+        this.sprayAcc -= 1;
+        d.life = 0.7 + Math.random() * 0.6; d.max = d.life;
+        d.a = Math.random() * Math.PI * 2; d.r = T.core * (0.7 + Math.random() * 0.6);
+        d.y = eyeY; d.vy = 1.5 + Math.random() * 2.5 * on; d.vr = 0.6 + Math.random() * 1.2;
+        d.w = 2.5 + Math.random() * 1.5; // rad/s round the eye
+      }
+      if (d.life > 0) {
+        d.life -= dt; d.vy -= 9 * dt; d.y += d.vy * dt; d.r += d.vr * dt; d.a -= d.w * dt;
+        this.dropPos[i * 3] = this.x + Math.cos(d.a) * d.r;
+        this.dropPos[i * 3 + 1] = d.y;
+        this.dropPos[i * 3 + 2] = this.z + Math.sin(d.a) * d.r;
+        this.dropA[i] = Math.max(0, d.life / d.max) * 0.9;
+        live++;
+      } else this.dropA[i] = 0;
+    }
+    this.sprayAcc = Math.min(this.sprayAcc, 4);
+    this.spray.visible = live > 0;
+    if (live) {
+      this.spray.geometry.attributes.position.needsUpdate = true;
+      this.spray.geometry.attributes.aAlpha.needsUpdate = true;
+    }
   }
 
   get isActive() { return this.phase !== 'inactive'; }
@@ -156,6 +224,7 @@ export class Whirlpool {
     }
     if (this.pulling || this.phase === 'holding') this.releaseClock = 0;
     this._draw(waterY);
+    this._updateSpray(dt, waterY);
     // Every floating pad sits on the funnel surface, tilted down its slope.
     for (const p of pads) {
       if (!this.isActive || p.underTimer > 0) { p.wy = p.wtx = p.wtz = 0; continue; }
@@ -249,7 +318,8 @@ const FRAG = /* glsl */`
 precision highp float;
 varying vec2 vP;
 varying float vSlope;
-uniform float uSpin, uStrength, uAlpha;
+uniform float uSpin, uStrength, uAlpha, uRimGain, uEyeGain, uRimFoam;
+uniform vec3 uWaterShallow, uWaterDeep, uWaterFoam;
 #define TAU 6.28318530718
 float hash(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float pnoise(vec2 p, float per){
@@ -280,7 +350,11 @@ void main(){
   float eye   = (1.0 - smoothstep(0.02, 0.13, r)) * mix(0.3, 1.0, s);
   float foamW = smoothstep(0.1, 0.32, r) * edge;
   float lip   = exp(-pow((r - 0.17) / 0.05, 2.0)) * s;
-  vec3 deep = vec3(0.01, 0.06, 0.14), mid = vec3(0.04, 0.30, 0.44), light = vec3(0.30, 0.70, 0.80), foamC = vec3(0.86, 0.97, 1.0);
+  // Theme colours (linear): rim matches the lit pond, darkening to the eye.
+  vec3 mid = uWaterDeep * uRimGain;
+  vec3 light = mix(mid, uWaterShallow * 0.75, 0.55);
+  vec3 deep = uWaterDeep * uEyeGain;
+  vec3 foamC = uWaterFoam * 0.92;
   vec3 col = mix(mid, light, smoothstep(0.35, 0.75, bands) * 0.7);
   col = mix(col, deep, pow(depth, 1.3));
   vec2 dir = p / max(r, 0.001);
@@ -297,9 +371,14 @@ void main(){
   float foam  = smoothstep(0.58, 0.78, foamN) * foamW * (0.3 + 0.7 * s);
   float spray = smoothstep(0.45, 0.7, foamN) * lip;
   float glint = smoothstep(0.88, 0.97, glntN) * foamW * s;
-  float white = clamp(strk * 0.7 + foam * 0.85 + spray * 0.9 + glint, 0.0, 1.0);
+  // Ragged foam ring where the funnel wall meets flat water, churning round with the spin.
+  float rimN = pfbm(vec2((th / TAU + spin * 0.3) * 24.0, uSpin * 0.5), 24.0);
+  float rimBand = exp(-pow((r - 0.8 - (rimN - 0.5) * 0.08) / 0.045, 2.0));
+  float rimFoam = rimBand * smoothstep(0.35, 0.65, rimN) * uRimFoam * (0.35 + 0.65 * s);
+  float white = clamp(strk * 0.7 + foam * 0.85 + spray * 0.9 + glint + rimFoam, 0.0, 1.0);
   col = mix(col, foamC, white);
   alpha = max(alpha, white * 0.9 * edge);
   alpha = clamp(alpha, 0.0, 0.94) * uAlpha;
   gl_FragColor = vec4(col * alpha, alpha);
+  #include <colorspace_fragment>
 }`;

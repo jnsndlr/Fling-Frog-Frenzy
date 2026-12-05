@@ -351,7 +351,8 @@ scene.add(bubbles.group);
 // Whirlpool: forms every 40-60 s (not on lava), drags pads round and sucks the ones that reach
 // the drain under, with any frog aboard (same takeLoss bug cough as the bass / hawk / snake).
 const whirlpool = new Whirlpool(pond);
-scene.add(whirlpool.mesh);
+scene.add(whirlpool.mesh, whirlpool.spray);
+let whirlTug = 0; // 0..1 smoothed: how far down the funnel the player's pad is (camera pull)
 window.__whirlpool = whirlpool; // debug: __whirlpool.wait = 0
 whirlpool.onForm = (x, z) => { pond.addRipple(x, z, 0.3); camShake = Math.max(camShake, 0.15); };
 whirlpool.onSwallow = (i, x, z) => {
@@ -1786,6 +1787,17 @@ function animate(now) {
     camera.position.y += (Math.random() - 0.5) * camShake;
     camera.position.z += (Math.random() - 0.5) * camShake;
     camShake *= Math.exp(-9 * rawDt);
+  }
+  // Whirlpool tug: riding the funnel, the camera leans toward the eye and sways with the spin.
+  const padW = frogState.padIndex >= 0 ? lilyPads.pads[frogState.padIndex]?.wy ?? 0 : 0;
+  whirlTug += (Math.min(1, -padW / 2) - whirlTug) * (1 - Math.exp(-3 * rawDt));
+  if (whirlTug > 0.01) {
+    shook ??= camera.position.clone();
+    const dx = whirlpool.x - frogState.pos.x, dz = whirlpool.z - frogState.pos.z, d = Math.hypot(dx, dz) || 1;
+    const sway = Math.sin(elapsedTime * 2.2) * 0.35 * whirlTug;
+    camera.position.x += (dx / d * 1.4 - dz / d * sway) * whirlTug;
+    camera.position.z += (dz / d * 1.4 + dx / d * sway) * whirlTug;
+    camera.position.y -= 1.2 * whirlTug;
   }
   hawk?.renderShadow(renderer);
   renderer.render(scene, camera);
