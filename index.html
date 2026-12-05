@@ -107,6 +107,20 @@
     .btn-settings { font: 800 17px/1 system-ui, sans-serif; padding: 11px 34px; border-radius: 30px; cursor: pointer;
       background: rgba(255,255,255,0.08); color: #eef6e4; border: 2px solid rgba(238,246,228,0.35); }
     .btn-settings:hover { background: rgba(255,255,255,0.16); }
+    .setup-card { max-width: 640px; }
+    .setup-card h2 { font: 900 38px/1 system-ui, sans-serif; color: #b7f24b; margin: 0 0 18px; }
+    .setup-label { font-weight: 800; opacity: 0.85; margin: 0 0 8px; }
+    .seg { display: inline-flex; gap: 6px; background: rgba(255,255,255,0.06); padding: 5px; border-radius: 30px; }
+    .seg button { font: 800 16px/1 system-ui, sans-serif; padding: 9px 20px; border-radius: 24px; border: 0; cursor: pointer;
+      background: transparent; color: #eef6e4; }
+    .seg button.on { background: #b7f24b; color: #1d2a10; }
+    .setup-bots { display: grid; gap: 8px; margin: 20px auto 0; max-width: 520px; text-align: left; }
+    .setup-bot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px;
+      border-radius: 14px; background: rgba(255,255,255,0.06); border-left: 5px solid var(--tint); }
+    .setup-bot b { font-size: 17px; } .setup-bot small { opacity: 0.7; margin-left: 6px; }
+    .setup-bot .seg button { padding: 7px 12px; font-size: 13px; }
+    .setup-bot .seg button.on { background: var(--tint); color: #fff; }
+    .setup-note { font-size: 13px; opacity: 0.55; margin: 16px 0 0; }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
     .pause { z-index: 30; backdrop-filter: blur(3px); }
@@ -301,6 +315,19 @@
       </div>
     </div>
   </div>
+  <div class="title" id="setup" hidden>
+    <div class="title-card setup-card">
+      <h2>Round Setup</h2>
+      <p class="setup-label">Rival frogs</p>
+      <div class="seg" id="setupCount"></div>
+      <div class="setup-bots" id="setupBots"></div>
+      <p class="setup-note">Round length &amp; number of rounds: coming soon.</p>
+      <div class="title-buttons">
+        <button class="btn-play" id="btnSetupStart">Start</button>
+        <button class="btn-settings" id="btnSetupBack">Back</button>
+      </div>
+    </div>
+  </div>
   <div class="settings pause" id="pause" hidden>
     <div class="title-card round-over-card">
       <h1>Paused</h1>
@@ -330,6 +357,8 @@
           <div class="rival" style="--tint:#c9503c"><h3>Brutus <small>the Bully</small></h3><p>Big, heavy, and stomps first.</p><q>This pond's MINE, tadpole!</q></div>
           <div class="rival" style="--tint:#8c6bd6"><h3>Sly <small>the Scavenger</small></h3><p>Lurks near fights to grab the spilled bugs.</p><q>Finders keepers.</q></div>
           <div class="rival" style="--tint:#d9b13a"><h3>Gulp <small>the Hoarder</small></h3><p>Eats everything. Sinks pads. Never shares.</p><q>Mine, all mine!</q></div>
+          <div class="rival" style="--tint:#3fb8a8"><h3>Dart <small>the Sprinter</small></h3><p>Light and twitchy. Hops before you've blinked.</p></div>
+          <div class="rival" style="--tint:#e06fa8"><h3>Moss <small>the Ambusher</small></h3><p>Waits patiently, then pounces on the leader.</p></div>
         </div>
       </section>
       <section class="spanel" data-spanel="controls">

@@ -24,7 +24,7 @@ import { SparkleEvent, SPARKLE } from './SparkleEvent.js';
 import { announce, clearAnnouncer } from './Announcer.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
-import { Rivals, DIFFICULTY } from './Rivals.js';
+import { Rivals, DIFFICULTY, RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 import { Barks } from './Barks.js';
@@ -816,6 +816,7 @@ loader.load(
     initEdgeArrows();
     initBarks();
     window.__rivals = rivals;
+    if (new URLSearchParams(location.search).has('skipTitle')) applyRoster();
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
@@ -1557,7 +1558,9 @@ function animate(now) {
     combat?.update(dt, combatFrogs, camera.quaternion);
     reedFrogs[0] = frogState;
     if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
-    if (snake) { reedFrogs[4] = snake.pushers[0]; reedFrogs[5] = snake.pushers[1]; }
+    { const n = rivals ? rivals.bots.length + 1 : 1;
+      if (snake) { reedFrogs[n] = snake.pushers[0]; reedFrogs[n + 1] = snake.pushers[1]; }
+      reedFrogs.length = snake ? n + 2 : n; }
     reeds.update(dt, reedFrogs, lilyPads.bumps);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of frogBurn.lava ? [] : sunkPads) {
@@ -1619,6 +1622,7 @@ function animate(now) {
         const b = rivals.bots[i];
         (snakeFrogs[i + 1] ??= { st: b }).st = b; snakeFrogs[i + 1].safe = rivals.safe(b);
       }
+      snakeFrogs.length = (rivals ? rivals.bots.length : 0) + 1;
       snake.update(dt, snakeFrogs);
     }
     if (bassPrey) bass.update(dt, bassPrey, lilyPads);
@@ -2618,7 +2622,7 @@ function addEdgeTarget(t) {
   return t;
 }
 function initEdgeArrows() {
-  for (const b of rivals.bots) addEdgeTarget({ pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && !b.eaten });
+  for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && !b.eaten });
 }
 let hawkArrowAdded = false;
 function updateEdgeArrows() {
@@ -2758,7 +2762,7 @@ window.__voices = voices;
 const rivalSpeakers = [];
 function initBarks() {
   for (const b of rivals.bots) {
-    b.speaker = { name: b.def.name, pos: b.pos, tint: b.def.tint, visible: () => b.root.visible && !b.eaten && !b.inWater };
+    b.speaker = { bot: b, name: b.def.name, pos: b.pos, tint: b.def.tint, visible: () => b.root.visible && !b.eaten && !b.inWater };
     rivalSpeakers.push(b.speaker);
   }
   rivals.onBark = (bot, event) => { if (!roundFrozen) barkFor(bot, event); };
@@ -2795,9 +2799,66 @@ document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', ()
   document.querySelectorAll('.stab').forEach((x) => x.classList.toggle('active', x === t));
   document.querySelectorAll('.spanel').forEach((p) => p.classList.toggle('active', p.dataset.spanel === t.dataset.stab));
 }));
+// --- Round setup: how many rivals, and each one's skill level (Play → setup → Start) ---
+// TODO(later): round length and number of rounds belong on this screen too.
+const setupEl = document.getElementById('setup');
+const SETUP_KEY = 'fff.roundSetup';
+const setup = (() => {
+  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal') };
+  try { const v = JSON.parse(localStorage.getItem(SETUP_KEY)); if (v) Object.assign(d, v); } catch {}
+  d.count = Math.min(Math.max(d.count | 0, 3), RIVAL_DEFS.length);
+  return d;
+})();
+function renderSetup() {
+  const countEl = document.getElementById('setupCount');
+  countEl.innerHTML = '';
+  for (let n = 3; n <= RIVAL_DEFS.length; n++) {
+    const b = document.createElement('button');
+    b.textContent = `${n} bots`; b.classList.toggle('on', n === setup.count);
+    b.onclick = () => { setup.count = n; renderSetup(); };
+    countEl.appendChild(b);
+  }
+  const botsEl = document.getElementById('setupBots');
+  botsEl.innerHTML = '';
+  RIVAL_DEFS.slice(0, setup.count).forEach((def, i) => {
+    const row = document.createElement('div');
+    row.className = 'setup-bot'; row.style.setProperty('--tint', def.tint);
+    row.innerHTML = `<span><b>${def.name}</b><small>${def.title}</small></span><span class="seg"></span>`;
+    const seg = row.querySelector('.seg');
+    for (const [key, lv] of Object.entries(SKILL_LEVELS)) {
+      const b = document.createElement('button');
+      b.textContent = lv.label; b.classList.toggle('on', setup.levels[i] === key);
+      b.onclick = () => { setup.levels[i] = key; renderSetup(); };
+      seg.appendChild(b);
+    }
+    botsEl.appendChild(row);
+  });
+}
+/** Drop the unused rivals from every per-frog list (once per page: Quit reloads). */
+function applyRoster() {
+  const keep = rivals.bots.slice(0, setup.count);
+  const gone = new Set(rivals.bots.slice(setup.count));
+  rivals.setRoster(setup.count, setup.levels);
+  const drop = (arr, isGone) => { for (let i = arr.length - 1; i >= 0; i--) if (isGone(arr[i])) arr.splice(i, 1); };
+  drop(combatFrogs, f => gone.has(f.state));
+  drop(scoreFrogs, f => { const g = gone.has(f.self); if (g) f.row?.remove(); return g; });
+  drop(edgeTargets, t => { const g = t.bot && gone.has(t.bot); if (g) t.el.remove(); return g; });
+  drop(rivalSpeakers, sp => gone.has(sp.bot));
+  window.__roster = keep.map(b => `${b.name}:${b.level}`);
+}
 document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
   titleEl.hidden = true;
+  renderSetup();
+  setupEl.hidden = false;
+});
+document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
+document.getElementById('btnSetupStart').addEventListener('click', () => {
+  if (!rivals) return; // frogs still loading
+  localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+  setupEl.hidden = true;
+  applyRoster();
+  rivals.reset(frogState);
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
   voiceRoundStart();
 });

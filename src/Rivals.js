@@ -28,7 +28,30 @@ export const RIVAL_DEFS = [
     sparkle: 'chase',   // beelines for its pad
     think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35,
   },
+  {
+    name: 'Dart', title: 'the Sprinter', tint: '#3fb8a8', hat: 'cap',
+    w: { bug: 1.4, loose: 1.0, leader: 0.6, rival: 0.4, safety: 0.2, dist: 0.2, stomp: 1.0 },
+    sparkle: 'chase',   // fast and twitchy: always first to the SPARKLEBUG
+    think: [0.35, 0.8], aimErr: 0.08, miss: 1.2, bugMassMul: 0.85, puff: 0.1,
+  },
+  {
+    name: 'Moss', title: 'the Ambusher', tint: '#e06fa8', hat: 'helmet',
+    w: { bug: 0.9, loose: 1.6, leader: 1.4, rival: 0.8, safety: 1.2, dist: 0.9, stomp: 2.2 },
+    sparkle: 'lurk',    // patient: waits near the action, then pounces
+    think: [1.0, 1.8], aimErr: 0.04, miss: 0.8, bugMassMul: 1.1, puff: 0.25,
+  },
 ];
+
+/**
+ * Per-bot skill levels (picked on the round setup screen). Each multiplies the matching
+ * DIFFICULTY knob for that bot; 'normal' is the classic tuning (all 1).
+ */
+export const SKILL_LEVELS = {
+  easy:   { label: 'Easy',   missChance: 1.5,  aimErrMul: 1.4,  thinkMul: 1.3,  reachMul: 0.9,  snapDelay: 1.4,  eatCooldown: 1.3, choiceNoise: 1.5 },
+  normal: { label: 'Normal', missChance: 1,    aimErrMul: 1,    thinkMul: 1,    reachMul: 1,    snapDelay: 1,    eatCooldown: 1,   choiceNoise: 1 },
+  hard:   { label: 'Hard',   missChance: 0.6,  aimErrMul: 0.7,  thinkMul: 0.8,  reachMul: 1.12, snapDelay: 0.7,  eatCooldown: 0.8, choiceNoise: 0.6 },
+  brutal: { label: 'Brutal', missChance: 0.3,  aimErrMul: 0.45, thinkMul: 0.62, reachMul: 1.25, snapDelay: 0.45, eatCooldown: 0.6, choiceNoise: 0.3 },
+};
 
 /**
  * DIFFICULTY — every bot-strength knob in one place (live-editable: window.__difficulty).
@@ -46,6 +69,9 @@ export const DIFFICULTY = {
   eatCooldown: 0.5,  // s between bot tongue snaps
   choiceNoise: 2.2,  // random noise in pad choice (higher = less optimal picks)
 };
+
+/** DIFFICULTY knob k scaled by bot b's skill level. */
+const dk = (b, k) => DIFFICULTY[k] * (b.skill?.[k] ?? 1);
 
 const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
@@ -107,6 +133,12 @@ export class Rivals {
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
+  }
+
+  /** Keep only the first `count` bots (the rest leave the scene) and give each a skill level. */
+  setRoster(count, levels = []) {
+    for (const b of this.bots.splice(count)) b.root.parent?.remove(b.root);
+    this.bots.forEach((b, i) => { b.level = levels[i] ?? 'normal'; b.skill = SKILL_LEVELS[b.level] ?? SKILL_LEVELS.normal; });
   }
 
   equipHats(kit) {
@@ -222,7 +254,7 @@ export class Rivals {
       if (i === b.padIndex || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
-      let s = -w.dist * d / maxR + Math.random() * DIFFICULTY.choiceNoise;
+      let s = -w.dist * d / maxR + Math.random() * dk(b,'choiceNoise');
       // Shared pads: landing on frogs stuns them all, unless one puffs (then I'm in the drink).
       // Stompers (Brutus) love crowded pads; careful frogs weigh the puff risk.
       if (this._sittersOn(i, b, frogs, _sit)) {
@@ -269,13 +301,13 @@ export class Rivals {
     const stayS = here && !here.sinking && here.loadRatio < 0.9 ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
-    const err = b.def.aimErr * DIFFICULTY.aimErrMul;
+    const err = b.def.aimErr * dk(b,'aimErrMul');
     const dx = p.x - b.pos.x, dz = p.z - b.pos.z;
     const d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
     let power = this._powerFor(b, d);
     if (power < 0) return false;
     let a = Math.atan2(dx, dz) + (Math.random() * 2 - 1) * err * 0.5;
-    b.missed = Math.random() < DIFFICULTY.missChance * (b.def.miss ?? 1);
+    b.missed = Math.random() < dk(b,'missChance') * (b.def.miss ?? 1);
     if (b.missed) { // botched fling: short or long, a bit sideways — usually a splash
       const [lo, hi] = DIFFICULTY.missPower;
       const off = lo + Math.random() * (hi - lo);
@@ -381,7 +413,7 @@ export class Rivals {
           if (b.windupT <= 0) this._launch(b);
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
-          b.thinkT = (lo + Math.random() * (hi - lo)) * DIFFICULTY.thinkMul;
+          b.thinkT = (lo + Math.random() * (hi - lo)) * dk(b,'thinkMul');
           if (this.ctx.getSparkle?.()?.alive) b.thinkT *= 0.45; // SPARKLEBUG out: everyone gets twitchy
           if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
         }
@@ -396,10 +428,10 @@ export class Rivals {
       if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
-          const bug = bugs.nearest(b.pos, bugs.opts.reach * DIFFICULTY.reachMul, b);
+          const bug = bugs.nearest(b.pos, bugs.opts.reach * dk(b,'reachMul'), b);
           if (!bug) b.snapT = 0;
-          else if ((b.snapT = (b.snapT ?? 0) + dt) >= DIFFICULTY.snapDelay) {
-            b.snapT = 0; b.eatCd = DIFFICULTY.eatCooldown;
+          else if ((b.snapT = (b.snapT ?? 0) + dt) >= dk(b,'snapDelay')) {
+            b.snapT = 0; b.eatCd = dk(b,'eatCooldown');
             this._eat(b, bug, bugs);
           }
         }
