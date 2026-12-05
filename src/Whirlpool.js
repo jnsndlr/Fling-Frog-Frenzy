@@ -349,7 +349,7 @@ void main(){
   float depth = (1.0 - smoothstep(0.0, 0.62, r)) * mix(0.35, 1.0, s);
   float eye   = (1.0 - smoothstep(0.02, 0.13, r)) * mix(0.3, 1.0, s);
   float foamW = smoothstep(0.1, 0.32, r) * edge;
-  float lip   = exp(-pow((r - 0.17) / 0.05, 2.0)) * s;
+  float lip   = exp(-pow((r - 0.17) / 0.09, 2.0)) * s * 0.5; // soft churn at the drain lip (a thin band read as a hard ring)
   // Theme colours (linear): rim matches the lit pond, darkening to the eye.
   vec3 mid = uWaterDeep * uRimGain;
   vec3 light = mix(mid, uWaterShallow * 0.75, 0.55);
@@ -365,20 +365,24 @@ void main(){
   col *= 1.0 - 0.45 * steep;
   col += vec3(0.10, 0.16, 0.16) * steep * max(0.0, dot(dir, vec2(-0.6, 0.8)));
   float alpha = edge * (0.18 + 0.30 * smoothstep(0.3, 0.8, bands) + 0.55 * depth) + eye * 0.35;
-  // Inside, the pond water is faded out (Pond uVortex), so the funnel is the surface: solid there.
-  alpha = max(alpha, 1.0 - smoothstep(0.55, 0.9, r));
+  // The real pond water covers the outer funnel (Pond uVortex fades it only over 0.35..0.6 R),
+  // so the funnel body is solid only in the deep middle; outside it just lays streaks/foam
+  // over the water, fading to nothing well before the mesh edge (no seam, no hard ring).
   float strk  = pow(1.0 - abs(2.0 * strkN - 1.0), 7.0) * foamW * (0.4 + 0.6 * s);
   float foam  = smoothstep(0.58, 0.78, foamN) * foamW * (0.3 + 0.7 * s);
   float spray = smoothstep(0.45, 0.7, foamN) * lip;
   float glint = smoothstep(0.88, 0.97, glntN) * foamW * s;
   // Ragged foam ring where the funnel wall meets flat water, churning round with the spin.
   float rimN = pfbm(vec2((th / TAU + spin * 0.3) * 24.0, uSpin * 0.5), 24.0);
-  float rimBand = exp(-pow((r - 0.8 - (rimN - 0.5) * 0.08) / 0.045, 2.0));
+  float rimBand = exp(-pow((r - 0.7 - (rimN - 0.5) * 0.08) / 0.045, 2.0));
   float rimFoam = rimBand * smoothstep(0.35, 0.65, rimN) * uRimFoam * (0.35 + 0.65 * s);
   float white = clamp(strk * 0.7 + foam * 0.85 + spray * 0.9 + glint + rimFoam, 0.0, 1.0);
+  white *= 0.75; // streaks read as foam on the water, not paint
   col = mix(col, foamC, white);
-  alpha = max(alpha, white * 0.9 * edge);
-  alpha = clamp(alpha, 0.0, 0.94) * uAlpha;
+  float body = 1.0 - smoothstep(0.4, 0.62, r);
+  float outer = 1.0 - smoothstep(0.78, 0.96, r);
+  alpha = max(body, max(alpha * 0.35, white * 0.9) * outer);
+  alpha = clamp(alpha, 0.0, 1.0) * uAlpha;
   gl_FragColor = vec4(col * alpha, alpha);
   #include <colorspace_fragment>
 }`;

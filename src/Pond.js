@@ -765,7 +765,7 @@ uniform float uRippleTime;`)
   // Whirlpool (x, z, radius, on): fade out over the funnel mesh, which is the surface there.
   if (uVortex.w > 0.0) {
     float vr = length(vRipWorld.xz - uVortex.xy) / uVortex.z;
-    diffuseColor.a *= mix(1.0, smoothstep(0.5, 0.88, vr), uVortex.w);
+    diffuseColor.a *= mix(1.0, smoothstep(0.35, 0.6, vr), uVortex.w);
   }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
   normal = normalize(normal + (viewMatrix * vec4(-wSlope.x * 0.35, 0.0, -wSlope.y * 0.35, 0.0)).xyz);`)
