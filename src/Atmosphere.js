@@ -546,13 +546,17 @@ export class Reeds {
       if (d !== null) {
         const ground = this.pond.groundAt(f.pos.x, f.pos.z) ?? this.pond.waterLevel;
         const low = f.pos.y - ground < 2.6;
-        if (low && !f.isAirborne) target = 1.4;                            // standing among them: part a gap
+        if (low && !f.isAirborne) {                                        // standing among them: part a gap
+          target = 1.4;
+          if (i === 0 && p.w < 0.3) this.onPlayerBend?.();
+        }
         else if (low) {
           target = 0.15;
           const sp = Math.hypot(f.vel.x, f.vel.z);
           if (sp > 2 && this._frogT[i] === 0) {                    // flying through: brush them aside
             this._frogT[i] = 0.25;
             this.shove(f.pos.x, f.pos.z, 0.25 + Math.min(sp, 15) * 0.03, sp, f.vel.x, f.vel.z);
+            if (i === 0) this.onPlayerBend?.();
           }
         }
         p.x = f.pos.x; p.y = f.pos.z;

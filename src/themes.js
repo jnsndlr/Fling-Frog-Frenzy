@@ -48,6 +48,8 @@ export const SCHEMA = [
   // Stone pads: leaves turn to cracked rock that heats up under a rider (glow shows through the cracks).
   ['padStone', 'num', 'Lava', 0, 1, 0.01], ['stoneCol', 'color', 'Lava'], ['crackGlow', 'num', 'Lava', 0, 2, 0.01],
   ['bubbleGlow', 'num', 'Lava', 0, 3, 0.05],
+  // Frog readability: skin self-lights by its own texture so frogs keep their colour under dim orange light.
+  ['frogGlow', 'num', 'Lava', 0, 1.5, 0.01],
 ].map(([key, type, group, min, max, step]) => ({ key, type, group, min, max, step }));
 
 /** Lily Marsh: lush, sunny late-morning pond. */
@@ -73,7 +75,7 @@ export const marsh = {
   lavaMix: 0, lavaCool: '#4d0905', lavaHot: '#ff5e08', lavaBright: '#ffd04a', lavaCrustCol: '#1c0b08',
   lavaHeat: 0.4, lavaRiver: 0.5, lavaCrust: 0.85, lavaFlow: 1,
   emberColor: '#ff6a1a', padHeat: 0, padChar: 0, padBoil: 0,
-  padStone: 0, stoneCol: '#5a4440', crackGlow: 0.35, bubbleGlow: 1.2,
+  padStone: 0, stoneCol: '#5a4440', crackGlow: 0.35, bubbleGlow: 1.2, frogGlow: 0,
   // Reed bed layout (built once, not blended): ONE mix from the waterline to the
   // outer edge so the landing band never reads as its own zone. Only the mesh detail
   // (segments, shadow casting) changes past nearOut, which the eye can't pick out.
@@ -109,6 +111,7 @@ export const lava = {
   lavaHeat: 0.28, lavaRiver: 0.4, lavaCrust: 0.85, lavaFlow: 1,
   emberColor: '#ff6a1a', padHeat: 0.5, padChar: 0.4, padBoil: 0,
   padStone: 1, stoneCol: '#3e3438', crackGlow: 0.35, bubbleGlow: 1.2,
+  frogGlow: 0.3,
 };
 
 export const THEMES = { marsh, lava };
@@ -197,4 +200,22 @@ export function applyTheme(th, t) {
   U.uLavaBright.value.set(th.lavaBright); U.uLavaCrustCol.value.set(th.lavaCrustCol);
   U.uLavaHeat.value = th.lavaHeat; U.uLavaRiver.value = th.lavaRiver; U.uLavaCrust.value = th.lavaCrust;
   U.uLavaFlow.value = th.lavaFlow;
+  if (th.frogGlow !== _frogGlow) setFrogGlow(t.scene, th.frogGlow);
+}
+
+// Frog skin/eye/eyelid materials (player + rivals) self-light by their own texture, scaled by frogGlow.
+// Only walks the scene when the value changes; at 0 (marsh) the materials are left exactly as loaded.
+let _frogGlow = 0;
+function _glowMat(m) {
+  if (!m || !m.name || !m.name.startsWith('Mat_Frog_') || m.name === 'Mat_Frog_Tongue' || !m.emissive) return;
+  if (m.emissiveMap !== m.map) { m.emissiveMap = m.map; m.needsUpdate = true; }
+  m.emissive.copy(m.color).multiplyScalar(_frogGlow);
+}
+function _glowObj(o) {
+  if (!o.isMesh) return;
+  if (Array.isArray(o.material)) o.material.forEach(_glowMat); else _glowMat(o.material);
+}
+function setFrogGlow(scene, k) {
+  _frogGlow = k;
+  scene.traverse(_glowObj);
 }
