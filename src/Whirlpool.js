@@ -16,6 +16,8 @@ export const WHIRLPOOL_TUNE = {
   firstWait: 25,     // s into a round before the first one may form
   inward: [0.45, 1.1], // m/s inward pull (base, + × strength); low vs tangent so pads lap ~1+ times before draining
   tangent: [1.2, 4.8], // m/s swirl (base, + × strength)
+  outerSwirl: 0.6,   // × tangent at the rim (1 at the eye): slower outer rotation
+  spinRate: [0.2, 2.0], // rad/s visual spin (base, + × strength)
   dipRange: 2.7,     // m outside the core over which pads shrink
   depth: 4.5,        // m, funnel depth at the eye at full strength
   wallEnd: 0.92,     // fraction of the radius where the funnel meets flat water
@@ -178,7 +180,8 @@ export class Whirlpool {
     if (!this.pulling || d > R || d < 1e-3) return [0, 0];
     const s = this.strength;
     const inward = (T.inward[0] + T.inward[1] * s) * (0.6 + 0.4 * (1 - d / R));
-    const tangent = (T.tangent[0] + T.tangent[1] * s) * Math.min(1, d / 3);
+    // Swirl eases off toward the rim (outerSwirl at the edge) so the outer ring turns slower.
+    const tangent = (T.tangent[0] + T.tangent[1] * s) * Math.min(1, d / 3) * (1 - (1 - T.outerSwirl) * d / R);
     // Clockwise seen from above (+y), matching the shader's spin.
     return [(-dx * inward - dz * tangent) / d, (-dz * inward + dx * tangent) / d];
   }
@@ -241,7 +244,7 @@ export class Whirlpool {
 
   _tick(dt) {
     this.elapsed += dt;
-    this.rotation += dt * (0.25 + this.strength * 2.6);
+    this.rotation += dt * (T.spinRate[0] + this.strength * T.spinRate[1]);
     let i = PHASES.indexOf(this.phase);
     while (i >= 0 && this.elapsed >= DUR[i]) {
       this.elapsed -= DUR[i++];
