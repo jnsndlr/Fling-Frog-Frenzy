@@ -160,24 +160,25 @@
     .mouse .btn { fill: #ffd23a; stroke: #1c2416; stroke-width: 2; }
     .keys-extra { margin: 18px 0 0; font-size: 13px; opacity: 0.75; text-align: center; }
     .round-over {
-      position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
-      background: rgba(10, 12, 14, 0.55); backdrop-filter: blur(3px);
+      position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; overflow: auto; padding: 16px;
+      background: radial-gradient(ellipse at 50% 30%, rgba(30,60,30,0.55), rgba(6,10,8,0.85)); backdrop-filter: blur(4px);
     }
     .round-over[hidden] { display: none; }
-    .round-over-card {
-      background: rgba(24, 24, 30, 0.92); border: 1px solid rgba(170, 230, 100, 0.3); border-radius: 18px;
-      padding: 24px 36px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-    }
-    .round-over-card h2 { margin: 0 0 8px; font-size: 32px; }
-    .round-over-card p { font-size: 22px; margin: 0 0 16px; color: #b7f24b; }
+    .round-over-card { width: min(560px, 100%); text-align: center; color: #eef6e4; }
+    .round-over-card h2 { font: 900 clamp(34px, 6vw, 58px)/0.95 system-ui, sans-serif; margin: 6px 0 10px; color: #b7f24b;
+      text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); transform: rotate(-2deg); }
+    .round-over-card p { font-size: 18px; margin: 0 0 18px; opacity: 0.85; }
     .round-timer small { font-size: 12px; opacity: 0.6; margin-right: 4px; }
-    .ro-kicker { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
-    .ro-table { margin: 0 auto 16px; border-collapse: collapse; font-size: 17px; color: #e8f2da; }
-    .ro-table td { padding: 3px 10px; text-align: left; }
+    .ro-kicker { font-size: 13px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.6; }
+    .ro-table { margin: 0 auto; border-collapse: separate; border-spacing: 0 6px; font-size: 17px; color: #eef6e4; }
+    .ro-table td { padding: 7px 14px; text-align: left; background: rgba(255,255,255,0.06); }
+    .ro-table td:first-child { border-radius: 14px 0 0 14px; } .ro-table td:last-child { border-radius: 0 14px 14px 0; }
+    .ro-table tr:first-child td { background: none; font-size: 13px; opacity: 0.6; padding-bottom: 0; }
+    .ro-table tr.win td { background: rgba(255,210,58,0.12); }
     .ro-table td.n { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
     .ro-table tr.win { color: #ffd23a; }
     .ro-table i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-    .ro-buttons { display: flex; gap: 10px; justify-content: center; }
+    .ro-buttons { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 26px; }
     .ro-buttons [hidden] { display: none; }
     .pips { margin-left: 6px; font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.25); }
         .pips .on { color: #ffd23a; }
@@ -405,9 +406,10 @@
       <p id="roSub"></p>
       <table class="ro-table" id="roTable"></table>
       <div class="ro-buttons">
-        <button id="btnNextRound" class="primary">Next round</button>
-        <button id="btnRound3" hidden>Play round 3 anyway</button>
-        <button id="btnPlayAgain" class="primary" hidden>Play again</button>
+        <button id="btnRoMenu" class="btn-play" hidden>Main menu</button>
+        <button id="btnNextRound" class="btn-play">Next round</button>
+        <button id="btnRound3" class="btn-settings" hidden>Play round 3 anyway</button>
+        <button id="btnPlayAgain" class="btn-settings" hidden>Play again</button>
       </div>
     </div>
   </div>

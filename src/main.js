@@ -2568,6 +2568,7 @@ function endRound() {
   btnRound3.hidden = !(matchDone && roundNumber < MATCH_ROUNDS);
   btnRound3.textContent = `Play round ${roundNumber + 1} anyway`;
   btnPlayAgain.hidden = !matchDone;
+  btnRoMenu.hidden = !matchDone;
 
   playBuzzer();
   voices.clear();
@@ -2632,6 +2633,8 @@ function newMatch() {
 btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
 btnRound3.addEventListener('click', () => { roundNumber++; exhibition = true; startRound(); });
 btnPlayAgain.addEventListener('click', newMatch);
+const btnRoMenu = document.getElementById('btnRoMenu');
+btnRoMenu.addEventListener('click', () => location.assign(location.pathname)); // back to the title (drops debug ?skipTitle etc.)
 roundLabelEl.textContent = 'R1';
 // Debug: jump straight to round 1, 2 or 3 (Debug tab buttons, or ?round=N on load).
 function startAtRound(n) {
