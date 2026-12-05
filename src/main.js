@@ -348,7 +348,7 @@ scene.add(splash.group);
 const bubbles = new Bubbles(pond);
 const mouthPosition = new THREE.Vector3();
 scene.add(bubbles.group);
-// Whirlpool: forms every 40-60 s (not on lava), drags pads round and sucks the ones that reach
+// Whirlpool: forms every 40-60 s (molten on a lava pond, never mid-eruption), drags pads round and sucks the ones that reach
 // the drain under, with any frog aboard (same takeLoss bug cough as the bass / hawk / snake).
 const whirlpool = new Whirlpool(pond);
 scene.add(whirlpool.mesh, whirlpool.spray);
@@ -356,9 +356,9 @@ let whirlTug = 0; // 0..1 smoothed: how far down the funnel the player's pad is 
 window.__whirlpool = whirlpool; // debug: __whirlpool.wait = 0
 whirlpool.onForm = (x, z) => { pond.addRipple(x, z, 0.3); camShake = Math.max(camShake, 0.15); };
 whirlpool.onSwallow = (i, x, z) => {
-  splash.emit(x, z, 2.5);
   pond.addRipple(x, z, 0.25);
-  waterSplash();
+  if (theme.lavaMix < 0.5) { splash.emit(x, z, 2.5); waterSplash(); }
+  else camShake = Math.max(camShake, 0.2);
   const aboard = (st) => !st.isAirborne && !st.eaten && (st.padIndex === i || st.isPulling && st.launchPad === i || st.inWater && Math.hypot(st.pos.x - x, st.pos.z - z) < 3);
   for (const b of rivals?.bots ?? []) {
     if (!aboard(b)) continue;
@@ -372,7 +372,7 @@ whirlpool.onSwallow = (i, x, z) => {
 function whirlSwallowPlayer() {
   if (!frogState.coughed) coughUpBugs(0.25);
   abortSlingshotPull();
-  playerDied('drown');
+  playerDied(theme.lavaMix >= 0.5 ? 'burn' : 'drown');
   frogState.eaten = frogState.whirled = true;
   frogState.respawnT = Infinity; // dropped back in once the whirlpool lets go
   frogState.vel.set(0, 0, 0);
@@ -380,7 +380,7 @@ function whirlSwallowPlayer() {
 }
 /** A frog in the water down the funnel's wall is sucked under (it can't float above the dip). */
 function whirlSwallowSwimmers() {
-  if (!whirlpool.isActive) return;
+  if (!whirlpool.isActive || frogBurn.lava) return; // in lava a swimmer is already burning
   const inFunnel = (st) => st.inWater && !st.eaten && whirlpool.heightAt(st.pos.x, st.pos.z) < -0.3;
   for (const b of rivals?.bots ?? []) {
     if (!inFunnel(b)) continue;
@@ -389,7 +389,7 @@ function whirlSwallowSwimmers() {
   }
   if (inFunnel(frogState)) { frogState.inWater = false; whirlSwallowPlayer(); }
 }
-whirlpool.onSpit = (i, x, z) => { splash.emit(x, z, 1.2); pond.addRipple(x, z, 0.1); };
+whirlpool.onSpit = (i, x, z) => { if (theme.lavaMix < 0.5) splash.emit(x, z, 1.2); pond.addRipple(x, z, 0.1); };
 /** The drain lets go: frogs it swallowed come back. */
 function whirlpoolLetGo() {
   if (frogState.whirled && frogState.respawnT === Infinity) { frogState.whirled = false; frogState.respawnT = 1.0; }
@@ -1543,7 +1543,7 @@ function animate(now) {
     if (frogState.isPulling && frogState.launchPad >= 0 && !frogState.inWater) lilyPads.tethered.push(frogState.launchPad);
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
-    whirlpool.update(dt, lilyPads, !roundFrozen && theme.lavaMix < 0.05 && !(eruption.p > 0), pond.waterLevel);
+    whirlpool.update(dt, lilyPads, !roundFrozen && (eruption.done || (theme.lavaMix < 0.05 && !(eruption.p > 0))), pond.waterLevel);
     whirlSwallowSwimmers();
     if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {

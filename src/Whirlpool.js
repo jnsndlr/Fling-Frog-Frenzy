@@ -6,7 +6,8 @@ import { themeUniforms } from './themes.js';
 // its radius are dragged round and inward by the current, twist and dip as they near the core,
 // and any pad that crosses the drain lip is sucked under along with every frog on it. After a
 // short hold the swallowed pads are spat back out round the rim and the whirlpool settles.
-// Never forms on lava. Distances are Fling Frog's px scaled to this pond (1800 px → 80 m).
+// On a lava pond it becomes a molten vortex (theme lavaMix recolours it: crusted walls, glowing
+// eye, ember spray). Never forms mid-eruption. Distances are Fling Frog's px scaled to this pond (1800 px → 80 m).
 export const WHIRLPOOL_TUNE = {
   radius: 16,        // m, full-grown pull radius
   core: 2.6,         // m, drain lip: a pad centre inside this goes under (draining phase)
@@ -51,6 +52,8 @@ export class Whirlpool {
     this.uniforms = { uSpin: { value: 0 }, uStrength: { value: 0 }, uAlpha: { value: 0 },
       uDepthNow: { value: 0 }, uWallEnd: { value: T.wallEnd }, uWallPow: { value: T.wallPow },
       uWaterShallow: themeUniforms.uWaterShallow, uWaterDeep: themeUniforms.uWaterDeep, uWaterFoam: themeUniforms.uWaterFoam,
+      uLava: themeUniforms.uLavaMix, uLavaCool: themeUniforms.uLavaCool, uLavaHot: themeUniforms.uLavaHot,
+      uLavaBright: themeUniforms.uLavaBright, uLavaCrustCol: themeUniforms.uLavaCrustCol,
       uRimGain: { value: T.rimGain }, uEyeGain: { value: T.eyeGain }, uRimFoam: { value: T.rimFoam } };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
@@ -75,14 +78,15 @@ export class Whirlpool {
     g.setAttribute('aAlpha', new THREE.BufferAttribute(this.dropA, 1));
     this.sprayAcc = 0;
     this.spray = new THREE.Points(g, new THREE.ShaderMaterial({
-      uniforms: { uFoam: themeUniforms.uWaterFoam, uSize: { value: 0.22 } },
+      uniforms: { uFoam: themeUniforms.uWaterFoam, uEmber: themeUniforms.uEmberColor, uLava: themeUniforms.uLavaMix, uSize: { value: 0.22 } },
       transparent: true, depthWrite: false,
       vertexShader: `attribute float aAlpha; varying float vA; uniform float uSize;
         void main(){ vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = uSize * 900.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform vec3 uFoam; varying float vA;
+      fragmentShader: `uniform vec3 uFoam, uEmber; uniform float uLava; varying float vA;
         void main(){ vec2 c = gl_PointCoord - 0.5; float d = dot(c, c); if (d > 0.25) discard;
-          gl_FragColor = vec4(uFoam, vA * (1.0 - d * 4.0));
+          vec3 col = mix(uFoam, uEmber * 2.2 * (0.6 + 0.6 * vA), uLava); // lava: glowing ember gobs
+          gl_FragColor = vec4(col, vA * (1.0 - d * 4.0));
           #include <colorspace_fragment>
         }`,
     }));
@@ -320,6 +324,8 @@ varying vec2 vP;
 varying float vSlope;
 uniform float uSpin, uStrength, uAlpha, uRimGain, uEyeGain, uRimFoam;
 uniform vec3 uWaterShallow, uWaterDeep, uWaterFoam;
+uniform float uLava;
+uniform vec3 uLavaCool, uLavaHot, uLavaBright, uLavaCrustCol;
 #define TAU 6.28318530718
 float hash(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
 float pnoise(vec2 p, float per){
@@ -379,6 +385,19 @@ void main(){
   float white = clamp(strk * 0.7 + foam * 0.85 + spray * 0.9 + glint + rimFoam, 0.0, 1.0);
   white *= 0.75; // streaks read as foam on the water, not paint
   col = mix(col, foamC, white);
+  if (uLava > 0.0) {
+    // Molten vortex: dark crust plates on the rim swirl into hotter flow down the wall, and the
+    // eye glows white-hot. Foam streaks become bright tearing seams between crust plates.
+    float heat = clamp(depth * 1.2 + (bands - 0.5) * 0.5, 0.0, 1.0);
+    vec3 lc = mix(uLavaCool, uLavaHot, smoothstep(0.1, 0.8, heat));
+    float crust = smoothstep(0.45, 0.7, foamN) * foamW * (1.0 - depth);
+    lc = mix(lc, uLavaCrustCol, crust * 0.85);
+    lc += uLavaHot * (strk * 0.9 + rimFoam * 0.6) * (1.0 - crust);
+    lc = mix(lc, uLavaBright * 2.0, eye + pow(depth, 3.0) * 0.6);
+    lc *= 1.0 - 0.3 * steep * (1.0 - depth);
+    col = mix(col, lc, uLava);
+    white = mix(white, max(white, crust), uLava);
+  }
   float body = 1.0 - smoothstep(0.4, 0.62, r);
   float outer = 1.0 - smoothstep(0.78, 0.96, r);
   alpha = max(body, max(alpha * 0.35, white * 0.9) * outer);
