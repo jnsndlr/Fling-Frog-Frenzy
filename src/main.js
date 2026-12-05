@@ -2084,10 +2084,10 @@ function initScoreBoard() {
   scoreBoardEl.textContent = '';
   for (const f of scoreFrogs) {
     f.row = document.createElement('div');
-    f.row.innerHTML = `<span><i style="background:${f.color}"></i>${f.name}<span class="pips"><s>●</s><s>●</s></span></span><b>0</b>`;
+    f.row.innerHTML = `<span><i style="background:${f.color}"></i>${f.name}<span class="pips">0</span></span><b>0</b>`;
     f.num = f.row.querySelector('b');
-    f.pips = f.row.querySelectorAll('.pips s');
-    f.roundWins = 0;
+    f.pips = f.row.querySelector('.pips');
+    f.points = 0;
     scoreBoardEl.appendChild(f.row);
   }
 }
@@ -2352,7 +2352,7 @@ document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
 requestAnimationFrame(animate);
 
 // --- Round timer + active power-up HUD (top right, under the bug counter) ---
-const ROUND_SECONDS = 180; // 3-minute rounds, best of 3 (docs/DESIGN.md)
+const ROUND_SECONDS = 180; // 3-minute rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md)
 const POWER_UP_INFO = {
   longTongue: { icon: '👅', name: 'Long Tongue' },
   heavy:      { icon: '🪨', name: 'Heavy' },
@@ -2410,12 +2410,12 @@ function updateRoundAndPowerHud(realDt) {
   document.body.classList.toggle('slowmo', powerUps.active.has('slowMo'));
 }
 
-// --- Match: best of 3 rounds ---
-// Tie rule: every frog tied for the most bugs gets the round (shared win). If nobody ate a
-// bug, nobody wins the round. The match is decided once no other frog can catch the leader
-// in the rounds left; a frog that reaches 2 wins first takes it. If decided 2–0 (or any time
-// before round 3), the results offer "play round 3 anyway" as an exhibition that awards no
-// round wins. If round 3 leaves a tie on round wins, the tied frogs share the match.
+// --- Match: 3 rounds, points by placing ---
+// Each round: 1st place 3 pts, 2nd 2 pts, 3rd 1 pt (by bugs eaten). Tied frogs share the
+// place and both score it; the next place is skipped (two 1sts -> next frog is 3rd). A frog
+// that ate no bugs scores nothing. All 3 rounds are always played; the most points after
+// round 3 wins the match, and frogs tied on points share it.
+const PLACE_POINTS = [3, 2, 1];
 const MATCH_ROUNDS = 3;
 const BUZZER_FREEZE = 1.6; // s of frozen play under the buzzer before the results panel
 // Debug: ?roundSpeed=20 (or window.__round.speed = 20) runs the timer faster. Off by default.
@@ -2459,7 +2459,7 @@ function voiceRoundStart() {
 function playBuzzer() { roundChime(); }
 
 function setPips() {
-  for (const f of scoreFrogs) f.pips.forEach((p, i) => p.classList.toggle('on', i < f.roundWins));
+  for (const f of scoreFrogs) { f.pips.textContent = f.points; f.pips.classList.toggle('on', f.points > 0); }
 }
 
 function endRound() {
@@ -2469,19 +2469,20 @@ function endRound() {
   const standings = [...scoreFrogs].sort((a, b) => b.count - a.count);
   const top = standings[0].count;
   const winners = top > 0 ? standings.filter(f => f.count === top) : [];
-  if (!exhibition) for (const f of winners) f.roundWins++;
+  const gained = new Map();
+  if (!exhibition) standings.forEach(f => {
+    const place = standings.findIndex(o => o.count === f.count); // ties share the higher place
+    const pts = f.count > 0 ? (PLACE_POINTS[place] ?? 0) : 0;
+    gained.set(f, pts); f.points += pts;
+  });
   setPips();
   for (const fn of roundEndListeners) fn({ round: roundNumber, winners, standings, exhibition });
   barks.clear(); leadHolder = null;
 
-  // Is the match settled? Nobody else can catch the leader in the rounds left.
-  const left = MATCH_ROUNDS - roundNumber;
-  const byWins = [...scoreFrogs].sort((a, b) => b.roundWins - a.roundWins);
-  const best = byWins[0].roundWins;
-  const leaders = byWins.filter(f => f.roundWins === best);
-  const settled = left === 0 || (leaders.length === 1 && byWins[1].roundWins + left < best)
-    || (best >= 2 && leaders.length === 1);
-  if (settled && !matchDone) { matchDone = true; matchChamps = leaders; }
+  // The match is decided on points after the final round.
+  const best = Math.max(...scoreFrogs.map(f => f.points));
+  const leaders = scoreFrogs.filter(f => f.points === best);
+  if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
   document.getElementById('roKicker').textContent = exhibition
@@ -2499,10 +2500,10 @@ function endRound() {
     document.getElementById('roTitle').textContent = "Time's up!";
     document.getElementById('roSub').textContent = roundLine;
   }
-  let html = '<tr><td></td><td class="n">🪰</td><td class="n">Rounds</td></tr>';
+  let html = '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${'★'.repeat(f.roundWins) || '–'}</td></tr>`;
+    html += `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${gained.get(f) ? '+' + gained.get(f) : '–'}</td><td class="n">${f.points}</td></tr>`;
   }
   roTable.innerHTML = html;
   btnNextRound.hidden = matchDone;
@@ -2527,7 +2528,7 @@ function endRound() {
   setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
 }
 
-/** Reset bugs, positions and pads for a fresh round (scores reset; round wins kept). */
+/** Reset bugs, positions and pads for a fresh round (bug counts reset; match points kept). */
 function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
   roundOverEl.hidden = true; buzzerEl.hidden = true;
@@ -2552,7 +2553,7 @@ function startRound() {
 }
 function newMatch() {
   roundNumber = 1; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
-  for (const f of scoreFrogs) f.roundWins = 0;
+  for (const f of scoreFrogs) f.points = 0;
   setPips();
   startRound();
 }
@@ -2563,6 +2564,8 @@ roundLabelEl.textContent = 'R1';
 // Debug: jump straight to round 1, 2 or 3 (Debug tab buttons, or ?round=N on load).
 function startAtRound(n) {
   roundNumber = n; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
+  for (const f of scoreFrogs) f.points = 0;
+  setPips();
   startRound();
 }
 for (const n of [1, 2, 3]) document.getElementById('btnStartR' + n)?.addEventListener('click', () => startAtRound(n));

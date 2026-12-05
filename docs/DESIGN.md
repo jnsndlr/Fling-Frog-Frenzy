@@ -11,7 +11,7 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 
 ## Core loop (locked)
 - **Fling:** mouse-drag back from your frog, release. Jump distance = drag length only (weight never changes it, so hops stay predictable); a **fat frog sinks pads faster**.
-- **Score:** bugs eaten. 3-minute rounds, best of 3.
+- **Score:** bugs eaten. 3-minute rounds, 3 rounds; 1st/2nd/3rd score 3/2/1 points, most points after round 3 wins.
 - **Stomp (shared pads):** landing on a pad that already has frogs on it stomps **every** frog there: each coughs up ceil(25%) of its bugs as grabbable bugs and is stunned for 3 s (dizzy stars). The attacker stays on the pad.
 - **Death:** being eaten or drowning drops you to 0, and your bugs burst out in a pile-up scramble. Respawn on a safe pad after a short delay.
 - **Puff (Shift / right-click, 5 s cooldown, 1.2 s active):** each occupant defends on its own. A frog puffed when the attacker lands isn't stunned, and the attacker is bounced into the water and loses ceil(25%) of its bugs; occupants who didn't puff are still stunned. Puff also keeps you afloat on a sinking pad (a puffed frog barely weighs on it). It can't save you twice in a row. Bots puff with a per-personality reaction chance (Gulp most, Brutus least).

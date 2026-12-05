@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BILLBOARD_VS, FIRE_FS, BURN_NOISE } from './FrogBurn.js';
 
-// ERUPTION — the marsh boiling over into lava, one stage per round of the best of 3:
+// ERUPTION — the marsh boiling over into lava, one stage per round of the 3-round match:
 //   Round 1: plain pond.
 //   Round 2: the water starts boiling at 2:00 (steam, bubbles round ridden pads). No lava.
 //   Round 3: starts boiling; 5 s in, a vent opens every 5 s (6 in all) with a screen shake,
