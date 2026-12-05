@@ -1,0 +1,129 @@
+title-1	[warm, amused] The marsh. Home to three frogs... and you.
+title-2	[dry] Here, in the shallows, the frog prepares for battle. Mostly by sitting.
+title-3	[dry] Every frog dreams of glory. Most of them drown first.
+title-4	[warm] The lily pad. A frog's most trusted friend. [beat] Until it sinks.
+title-5	[weary] We've been filming this marsh for three years. Nobody has learned anything.
+title-6	[hushed] It's quiet. Too quiet. [beat] Press Play, would you?
+title-7	[dry] The bugs are plentiful. The frogs are not careful.
+title-8	[ominous] Somewhere out there... a bass is thinking about you.
+title-9	[sighs] Our crew has asked me to stop getting attached to the frogs.
+title-10	[dry] The tongue: twelve times the length of the body. Zero times the sense.
+title-11	[amused] Brutus. The largest frog in the marsh. He'd like you to know that.
+title-12	[conspiratorial] Sly. Never trust a frog that smiles.
+title-13	[fond] Gulp. Not a fighter. A diner.
+title-14	[dry] Whenever you're ready. The frogs certainly aren't.
+titlewait-1	[dry] Still here? Remarkable. The frog, too, has nowhere to be.
+titlewait-2	[dry] In nature, hesitation is fatal. In menus, apparently not.
+intro-match-1	[building excitement] Three rounds. Three minutes each. One very small pond.
+intro-match-2	[amused] Four frogs enter. Four frogs, frankly, will leave. Repeatedly.
+intro-match-3	[dramatic] Let the frenzy... [excited] begin!
+intro-r2-1	[dry] Round two. The survivors have learned nothing.
+intro-r2-2	[dramatic] The marsh resets. The grudges do not.
+intro-r3-1	[dramatic, intense] The final round. Everything comes down to this pond.
+intro-r3-2	[building] Round three. Tensions rise. As does the water temperature.
+intro-exhib-1	[amused] The match is decided. They're doing it again anyway. For pride.
+intro-exhib-2	[amused] An exhibition. Like a real round... but sillier.
+intro-leading-1	[pleased] Our frog leads the series. [beat] The others have noticed.
+intro-trailing-1	[determined] Behind... but not beaten. Not yet, anyway.
+call-round1-1	[excited] Round one!
+call-round2-1	[excited] Round two!
+call-final-1	[excited, dramatic] The final round!
+call-exhib-1	[excited] Exhibition round!
+call-go-1	[excited, shouting] Fling!
+call-go-2	[excited, shouting] Go, go, go!
+call-roundover-1	[excited] And... that's the round!
+call-matchover-1	[dramatic] And that... is the match!
+call-2min-1	[brisk] Two minutes remain.
+call-1min-1	[urgent] One minute left!
+call-30s-1	[urgent, excited] Thirty seconds!
+call-10s-1	[very excited] Ten seconds!
+call-5-1	[excited] Five!
+call-4-1	[excited] Four!
+call-3-1	[excited] Three!
+call-2-1	[excited] Two!
+call-1-1	[excited] One!
+call-sparkle-1	[gasps, excited] The Sparklebug! Quickly now!
+call-sparkle-2	[thrilled] There! The Sparklebug! Don't let it get away!
+call-sparkleeaten-1	[deflated] Gone. Someone else got the Sparklebug.
+call-newleader-1	[excited] A new frog takes the lead!
+call-newleader-2	[excited] And the lead changes hands!
+call-roundwin-player-1	[triumphant] The round goes to... our frog!
+call-roundwin-brutus-1	[resigned] The round goes to... Brutus.
+call-roundwin-sly-1	[resigned] The round goes to... Sly.
+call-roundwin-gulp-1	[surprised] The round goes to... Gulp!
+q-drown-1	[deadpan] Splash.
+q-drown-2	[deadpan] Sank.
+q-drown-3	[deadpan] Glub.
+q-drown-4	[dry] Not a swimmer, then.
+q-burn-1	[wincing] Cooked!
+q-burn-2	[wincing] Crispy!
+q-burn-3	[dry] Medium-well.
+q-bass-1	[deadpan] Lunch.
+q-bass-2	[deadpan] Fish food.
+q-bass-3	[dry] Gulp. [beat] Wrong gulp.
+q-hawk-1	[excited] Airlifted!
+q-hawk-2	[cheerful] Bon voyage!
+q-hawk-3	[dry] Takeaway.
+q-stomp-1	[excited] Flattened!
+q-stomp-2	[excited] Brutal!
+q-stomp-3	[impressed] Rude. Effective.
+q-stunned-1	[wincing] Ow!
+q-stunned-2	[wincing] Squashed!
+q-stunned-3	[amused] Seeing stars.
+q-puff-1	[excited] Puffed! Saved!
+q-puff-2	[excited] Inflated! Undefeated!
+q-haul-1	[amused] Greedy!
+q-haul-2	[impressed] Five!
+q-haul-3	[amused] Still hungry!
+q-fling-1	[impressed] Ambitious!
+q-fling-2	[delighted] Wheee!
+q-fling-3	[excited] Committed!
+q-closecall-1	[relieved] Close!
+q-closecall-2	[relieved] Phew!
+q-lead-1	[excited] He leads!
+q-lead-2	[excited] Top frog!
+q-lostlead-1	[disappointed] Overtaken!
+q-lostlead-2	[dry] Demoted.
+q-sparkle-1	[ecstatic] Magnificent!
+q-sparkle-2	[ecstatic] Sparkle-fed!
+q-boil-1	[concerned] It's getting warm...
+q-boil-2	[amused] Bath time!
+q-eruption-1	[alarmed] Oh dear. Lava!
+q-eruption-2	[alarmed] That's... not water!
+q-idle-1	[incredulous] Napping? Now?
+q-idle-2	[dry] Fish bait.
+q-streak-1	[exasperated] Again?
+q-streak-2	[dry] A pattern emerges.
+q-skip-1	[delighted] Skipping! A frog, skipping!
+q-last10-1	[tense, excited] Hold on... hold on...
+q-photo-1	[excited] It's neck and neck! Well. Neck and... frog.
+q-comeback-1	[thrilled] What a comeback!
+q-doublestomp-1	[excited] Two at once!
+q-hattrick-1	[thrilled] Three stomps! A hat trick!
+q-laststand-1	[dramatic] Last place. Thirty seconds. Now or never!
+respawn-any-1	[dry] And he's back. Nature abhors a vacuum.
+respawn-any-2	[dry] Reincarnation. Common, in frogs. Apparently.
+respawn-any-3	[dry] Another life. He'll waste this one too.
+respawn-drown-1	[dry] Fished out, and none the wiser.
+respawn-burn-1	[dry] Slightly singed. Spiritually unchanged.
+respawn-bass-1	[dry] Spat out. Even the bass has standards.
+respawn-hawk-1	[dry] Dropped back in. Return to sender.
+pause-1	[whispering] We've paused filming. The frogs don't know.
+pause-2	[whispering] A rare moment of stillness. Treasure it.
+pause-3	[whispering] Take your time. The bass will wait. It's very patient.
+result-roundwin-1	[proud] Victory. Small, damp... but victory.
+result-roundwin-2	[amused] The round goes to our frog. He'll be unbearable now.
+result-roundlose-1	[gentle] Not this time. The marsh is a harsh teacher.
+result-roundlose-2	[dry] Defeated. He'll blame the pads.
+result-tie-1	[amused] A shared victory. How... cooperative.
+result-nobody-1	[dry] Not a single bug. Remarkable restraint. Or incompetence.
+result-matchwin-1	[grand, triumphant] Champion of the marsh! Generations of frogs will tell of this. [beat] Briefly.
+result-matchwin-2	[grand] And so, a legend is born. [amused] A small, slimy legend.
+result-matchlose-brutus-1	[sighs] Brutus reigns. The marsh sighs.
+result-matchlose-sly-1	[dry] Sly takes it. Of course he does.
+result-matchlose-gulp-1	[amused] Gulp wins. Nobody saw that coming. Least of all Gulp.
+result-bighaul-1	[impressed] Thirty bugs. That frog will not fly again for a week.
+result-blowout-1	[impressed] A massacre. Of bugs, mainly.
+result-squeaker-1	[dramatic] By a single bug. The narrowest of margins.
+result-deaths-1	[dry] He died five times. Persistence... is also a strategy.
+result-nodeaths-1	[suspicious] Not a single death. Unheard of. Possibly cheating.

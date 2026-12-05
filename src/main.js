@@ -372,7 +372,7 @@ whirlpool.onSwallow = (i, x, z) => {
 function whirlSwallowPlayer() {
   if (!frogState.coughed) coughUpBugs(0.25);
   abortSlingshotPull();
-  voices.narrate('drown');
+  playerDied('drown');
   frogState.eaten = frogState.whirled = true;
   frogState.respawnT = Infinity; // dropped back in once the whirlpool lets go
   frogState.vel.set(0, 0, 0);
@@ -709,7 +709,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     if (!onIt && !inMouth) return; // escaped at the last second
     coughUpBugs(0.25); // eaten: ceil(25%) bursts out, like a stomp
     abortSlingshotPull();
-    voices.narrate('bass');
+    playerDied('bass');
     frogState.eaten = true;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
@@ -774,7 +774,7 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
     // Snatched: ceil(25%) of the bugs burst out; the frog rides in the talons until the hawk is off-screen.
     coughUpBugs(0.25);
     abortSlingshotPull();
-    voices.narrate('hawk');
+    playerDied('hawk');
     frogState.eaten = true;
     frogState.carried = true;
     frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
@@ -966,8 +966,8 @@ function releaseSlingshotPull() {
   if (pullDistance > 0.18) {
     const power = Math.min(pullDistance / MAX_PULL, 1);
     const fromPad = lilyPads.pads[frogState.padIndex];
-    if (fromPad?.sinking && fromPad.sink / lilyPads.opts.sinkDepth > 0.6 && !frogState.isAirborne) voices.narrate('closecall');
-    else if (power > 0.9 && Math.random() < 0.35) voices.narrate('fling');
+    if (fromPad?.sinking && fromPad.sink / lilyPads.opts.sinkDepth > 0.6 && !frogState.isAirborne) voices.quip('q-closecall');
+    else if (power > 0.9 && Math.random() < 0.35) voices.quip('q-fling');
     launchFrog(computeLaunchVelocity(pullVec, power));
     launchSwish(power);
     // Keep the tongue pinned while it reels the frog back toward the anchor; it lets go once the
@@ -1145,14 +1145,13 @@ function sparkleCaught(f) {
     bot.gulpPulse = 1;
     rivals?.onBark?.(bot, 'haul');
     announce(`${bot.def.name.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true });
-    voices.announce('sparkle-eaten');
+    voices.call('call-sparkleeaten', { stale: 1.5 });
   } else {
     for (const p of SPARKLE.powerUps) powerUps.grant(p, { frogController, frogState });
     gulpPulse = 1;
     updateBugCounter();
     announce('SPARKLEBUG!', `+${SPARKLE.reward} bugs · magnet · skip · long tongue`, { rainbow: true });
-    voices.announce('sparkle-eaten');
-    voices.narrate('sparkle');
+    voices.call('q-sparkle', { cut: true });
   }
 }
 
@@ -1208,7 +1207,7 @@ function swallow(bug) {
   if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
   bugs.eat(bug, frogState.pos);
   eatenKinds.push(bug.kind);
-  if (frogController.bugsEaten > 0 && frogController.bugsEaten % 5 === 0 && Math.random() < 0.5) voices.narrate('haul');
+  if (frogController.bugsEaten > 0 && frogController.bugsEaten % 5 === 0 && Math.random() < 0.5) voices.quip('q-haul');
 }
 function drainSnatch(eat) {
   for (const b of snatchQueue) { if (eat && b.alive) swallow(b); else b.targeted = false; }
@@ -1591,7 +1590,7 @@ function animate(now) {
     // Bass: a frog that lingers on one pad becomes a target.
     if (frogState.padIndex >= 0 && frogState.padIndex === frogState.idlePad && !frogState.isAirborne) frogState.idleT += dt;
     else { frogState.idlePad = frogState.padIndex; frogState.idleT = 0; }
-    if (frogState.idleT > 8 && frogState.idleT - dt <= 8 && !roundFrozen) voices.narrate('idle');
+    if (frogState.idleT > 8 && frogState.idleT - dt <= 8 && !roundFrozen) voices.quip('q-idle');
     if (frogState.eaten) {
       // Game-time timer (so slow-mo slows it too).
       frogState.respawnT -= dt;
@@ -1923,7 +1922,10 @@ function speedSkip(st = frogState) {
   const k = Math.min(1, h / FLING.maxSpeed);
   splash.emit(p.x, p.z, 0.35 + 0.4 * k);
   pond.addRipple(p.x, p.z, 0.03 + 0.04 * k);
-  if (st === frogState) waterSplash();
+  if (st === frogState) {
+    waterSplash();
+    if (!skippedThisRound && !roundFrozen) { skippedThisRound = true; voices.quip('q-skip', { force: true }); }
+  }
   return true;
 }
 
@@ -1962,7 +1964,7 @@ function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
-  if (!roundFrozen) voices.narrate(frogBurn.lavaAt(frogState.pos.x, frogState.pos.z) ? 'burn' : 'drown');
+  if (!roundFrozen) playerDied(frogBurn.lavaAt(frogState.pos.x, frogState.pos.z) ? 'burn' : 'drown');
   if (frogBurn.lavaAt(frogState.pos.x, frogState.pos.z)) { frogBurn.start(frogState); frogState.isAirborne = false; frogState.waterT = 0; frogState.coughed = false; frogState.vel.set(frogState.vel.x * 0.2, 0, frogState.vel.z * 0.2); return; }
   waterSplash();
   frogState.isAirborne = false;
@@ -2028,7 +2030,7 @@ function puffPlayer() {
   if (!combat || !frogController) return;
   const pad = lilyPads.pads[frogState.padIndex];
   combat.puff(combatFrogs[0], !!pad && pad.sinking && !frogState.isAirborne);
-  if (frogState.puffSaved && pad?.sinking) voices.narrate('puff');
+  if (frogState.puffSaved && pad?.sinking) voices.quip('q-puff', { force: true });
 }
 
 // Stomp combat: one view per frog (player first), shared by Combat and the rivals' hook.
@@ -2052,15 +2054,14 @@ function initCombat() {
     onRepel: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
-      if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.narrate('puff');
+      if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.quip('q-puff', { force: true });
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
-      voices.announce('stomp');
-      if (a.isPlayer) voices.narrate('stomp'); else if (b.isPlayer) voices.narrate('stunned');
+      if (a.isPlayer) playerStomped(); else if (b.isPlayer) voices.quip('q-stunned', { force: true });
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       window.__lastStomp = { stomper: a.name, victim: b.name, coughed: n, at: performance.now() };
@@ -2104,13 +2105,16 @@ function updateScoreBoard(realDt) {
     f.gone = src.eaten || src.inWater;
     if (!lead || f.count > lead.count) lead = f;
   }
+  const meRow = scoreFrogs.find(f => !f.self);
+  if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
   // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
   if (lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
     const prev = leadHolder;
     leadHolder = lead;
     if (prev && !roundFrozen) {
-      voices.announce('new-leader');
-      if (!lead.self) voices.narrate('lead'); else if (!prev.self) voices.narrate('lostlead');
+      if (!lead.self) { voices.quip(trailedBy >= 5 ? 'q-comeback' : 'q-lead', { force: true }); trailedBy = 0; }
+      else if (!prev.self) voices.quip('q-lostlead', { force: true });
+      else voices.quip('call-newleader');
       const bragged = lead.self && barkFor(lead.self, 'lead');
       if (!bragged && prev.self) barkFor(prev.self, 'lostlead');
     }
@@ -2138,6 +2142,7 @@ function nearestRespawnPad(x, z) {
 }
 
 function respawnFrog() {
+  voiceRespawn();
   // Back in near where you died, so you can go after the bugs you coughed up.
   const spawn = (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
   frogState.deathX = frogState.deathZ = null;
@@ -2372,6 +2377,13 @@ const roundOverEl = document.getElementById('roundOver');
 const powerRows = new Map(); // id -> { row, bar, max }
 const roundClockEl = document.getElementById('roundClock');
 const CLOCK_CALLS = { 120: '2min', 60: '1min', 30: '30s', 10: '10s', 5: '5', 4: '4', 3: '3', 2: '2', 1: '1' };
+/** Player's place by bugs this round (0 = leading), and the gap to the frog just ahead/behind. */
+function playerStanding() {
+  const me = scoreFrogs.find(f => !f.self); if (!me) return null;
+  const others = scoreFrogs.filter(f => f !== me && !f.gone).map(f => f.count);
+  const best = others.length ? Math.max(...others) : 0, worst = others.length ? Math.min(...others) : 0;
+  return { lead: me.count > best, margin: me.count - best, last: me.count < worst };
+}
 let roundLeft = ROUND_SECONDS, roundOver = false, roundFrozen = false, shownSecond = -1;
 
 function updateRoundAndPowerHud(realDt) {
@@ -2385,7 +2397,13 @@ function updateRoundAndPowerHud(realDt) {
       roundClockEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       roundTimerEl.classList.toggle('low', s <= 10);
       const call = CLOCK_CALLS[s];
-      if (call && roundLeft < ROUND_SECONDS - 1) voices.announce(call, { cut: s <= 5 });
+      if (call && roundLeft < ROUND_SECONDS - 1) {
+        const st = playerStanding();
+        if (s === 30 && st?.last) voices.call('q-laststand', { cut: true });
+        else if (s === 10 && st && Math.abs(st.margin) <= 1 && st.margin !== 0) voices.call('q-photo', { cut: true });
+        else if (s === 10 && st?.lead) voices.call('q-last10', { cut: true });
+        else voices.call(`call-${call}`, { cut: s <= 10 });
+      }
     }
     if (roundLeft <= 0) endRound();
   }
@@ -2449,15 +2467,50 @@ function firePhaseEvents(elapsed) {
 }
 const roundEndListeners = [];
 phaseListeners.push((phase) => {
-  if (phase.id === 'boil') voices.announce('boil');
-  if (phase.id === 'lava') { voices.announce('eruption'); voices.later(2.5, () => voices.narrate('eruption')); }
+  if (phase.id === 'boil') voices.call('q-boil');
+  if (phase.id === 'lava') voices.call('q-eruption', { cut: true });
 });
 /** Round-start callouts: "ROUND TWO!" / "FINAL ROUND!" / "EXHIBITION ROUND!", "FLING!", then the Documentarian. */
+// --- Player bookkeeping for the narrator ---
+let roundDeaths = 0, roundStomps = 0, lastStompAt = -99, skippedThisRound = false, lastDeathCause = null, trailedBy = 0;
+const deathTimes = [];
+/** Player died (drown / burn / bass / hawk): a quick aside, and the cause for the respawn line. */
+function playerDied(cause) {
+  if (roundFrozen) return;
+  const t = performance.now() / 1000;
+  roundDeaths++; lastDeathCause = cause;
+  deathTimes.push(t); while (deathTimes.length && t - deathTimes[0] > 30) deathTimes.shift();
+  if (deathTimes.length >= 3 && voices.quip('q-streak', { force: true })) { deathTimes.length = 0; return; }
+  voices.quip(`q-${cause}`, { force: cause === 'bass' || cause === 'hawk' });
+}
+function playerStomped() {
+  const t = performance.now() / 1000;
+  roundStomps++;
+  const dbl = t - lastStompAt < 5; lastStompAt = t;
+  if (roundStomps === 3) voices.call('q-hattrick', { cut: true });
+  else if (dbl) voices.call('q-doublestomp', { cut: true });
+  else voices.quip('q-stomp', { force: true });
+}
+/** Back in after a death: his longer line, when the death aside didn't play or a while has passed. */
+function voiceRespawn() {
+  if (roundFrozen || !lastDeathCause) return;
+  const cause = lastDeathCause; lastDeathCause = null;
+  if (voices.talking() || Math.random() < 0.45) return;
+  voices.quip(Math.random() < 0.5 ? `respawn-${cause}` : 'respawn-any');
+}
+
 function voiceRoundStart() {
-  voices.clear();
-  voices.announce(exhibition ? 'exhibition' : roundNumber >= MATCH_ROUNDS ? 'final-round' : `round-${roundNumber}`);
-  voices.announce('fling');
-  voices.later(4.2, () => voices.narrate('round'));
+  voices.clear(); stopTitleVoice();
+  roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
+  voices.call(exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call('call-go', { stale: 9 });
+  // Between rounds he sets the scene (once play is going, a short intro line).
+  const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
+  const intro = exhibition ? 'intro-exhib' : roundNumber === 1 ? 'intro-match'
+    : me && me.points > best && Math.random() < 0.5 ? 'intro-leading'
+    : me && me.points < best && Math.random() < 0.5 ? 'intro-trailing'
+    : roundNumber >= MATCH_ROUNDS ? 'intro-r3' : 'intro-r2';
+  voices.later(3.2, () => voices.quip(intro, { force: true }));
 }
 
 function playBuzzer() { roundChime(); }
@@ -2518,11 +2571,26 @@ function endRound() {
 
   playBuzzer();
   voices.clear();
-  voices.announce('round-over');
   const decided = matchDone && !matchShown;
-  if (decided) { voices.later(1.8, () => { voices.announce('match-over'); voices.announce('champion'); }); }
-  const youWon = (decided ? matchChamps : winners).some(f => !f.self);
-  voices.later(decided ? 6.6 : 2.4, () => voices.narrate(youWon ? 'win' : 'lose', { force: true }));
+  voices.call(decided ? 'call-matchover' : 'call-roundover', { stale: 9 });
+  const me = scoreFrogs.find(f => !f.self);
+  const champs = decided ? matchChamps : winners;
+  const youWon = champs.some(f => !f.self);
+  const solo = champs.length === 1 ? champs[0] : null;
+  if (!decided && solo) voices.call(`call-roundwin-${solo.self ? solo.name.toLowerCase() : 'player'}`, { stale: 9 });
+  const margin = (me?.count ?? 0) - Math.max(0, ...standings.filter(f => f !== me).map(f => f.count));
+  let res;
+  if (winners.length === 0) res = 'result-nobody';
+  else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${solo.name.toLowerCase()}` : 'result-roundlose';
+  else if (youWon && champs.length > 1) res = 'result-tie';
+  else if (youWon && me.count >= 30 && Math.random() < 0.5) res = 'result-bighaul';
+  else if (youWon && margin >= 10 && Math.random() < 0.5) res = 'result-blowout';
+  else if (Math.abs(margin) === 1 && Math.random() < 0.6) res = 'result-squeaker';
+  else if (roundDeaths === 0 && Math.random() < 0.4) res = 'result-nodeaths';
+  else if (roundDeaths >= 5 && Math.random() < 0.4) res = 'result-deaths';
+  else res = youWon ? 'result-roundwin' : 'result-roundlose';
+  if (!voices.has(res)) res = youWon ? 'result-roundwin' : 'result-roundlose';
+  voices.call(res, { stale: 12 });
   // A winning rival gloats once the buzzer settles (match win beats round win).
   const gloater = (matchDone && !matchShown ? matchChamps : winners).find(f => f.self);
   const gloat = matchDone && !matchShown && matchChamps.includes(gloater) ? 'match' : 'round';
@@ -2599,9 +2667,9 @@ function sparkleClock(elapsed) {
   if (sparkleFired || !sparkle || elapsed < sparkleAt) return;
   sparkleFired = true;
   announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6 });
-  voices.announce('sparkle');
+  voices.call('call-sparkle', { cut: true });
   sparkle.schedule();
-  voices.later(2.2, () => rivalsShout('sparkle', true)); // after the announcer's line
+  voices.later(2.2, () => rivalsShout('sparkle', true)); // after his line
 
 }
 
@@ -2779,6 +2847,21 @@ window.__barks = barks;
 const titleEl = document.getElementById('title');
 if (new URLSearchParams(location.search).has('skipTitle')) titleEl.hidden = true;
 else { roundOver = true; roundFrozen = true; }
+// Title screen: the Documentarian muses every ~22 s while it's up (audio starts on the first click/key).
+let titleVoiceT = null, titleShownAt = performance.now();
+function titleVoiceTick() {
+  titleVoiceT = setTimeout(titleVoiceTick, 20000 + Math.random() * 8000);
+  if (titleEl.hidden) return;
+  const waited = (performance.now() - titleShownAt) / 1000;
+  voices.quip(waited > 60 && Math.random() < 0.35 ? 'titlewait' : 'title', { force: true });
+}
+function startTitleVoice() {
+  if (titleVoiceT || titleEl.hidden) return;
+  unlockAudio();
+  titleVoiceT = setTimeout(titleVoiceTick, 1500);
+}
+function stopTitleVoice() { clearTimeout(titleVoiceT); titleVoiceT = null; }
+if (!titleEl.hidden) for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, startTitleVoice, { once: true });
 const settingsEl = document.getElementById('settings');
 const openSettings = (open) => { settingsEl.hidden = !open; };
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
@@ -2786,7 +2869,10 @@ document.getElementById('btnSettingsClose').addEventListener('click', () => open
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
 // --- Pause menu (Esc) ---
 const pauseEl = document.getElementById('pause');
-const setPaused = (p) => { gamePaused = p; pauseEl.hidden = !p; };
+const setPaused = (p) => {
+  gamePaused = p; pauseEl.hidden = !p;
+  if (p) { voices.clear(); voices.later(0.6, () => { if (gamePaused) voices.quip('pause', { force: true }); }); }
+};
 document.getElementById('btnResume').addEventListener('click', () => setPaused(false));
 document.getElementById('btnPauseSettings').addEventListener('click', () => openSettings(true));
 document.getElementById('btnQuit').addEventListener('click', () => location.reload());

@@ -1,120 +1,103 @@
-// VOICE DIRECTOR — who gets to talk.
-//  1. Documentarian (player-only play-by-play): top priority. Cuts rival barks. If the Announcer is
-//     talking it waits up to 1 s for it to finish, otherwise the cue is skipped. One line at a time.
-//  2. Arena Announcer (clock, rounds, events): over everything else; ducks to 50% under the Documentarian.
-//  3. Rival barks: only while neither voice is talking (Barks asks `voices.busy()`).
+// VOICE DIRECTOR (v3): one voice, the Documentarian, does everything. One line at a time.
+//  - call(key):  information the player needs (round, clock, round over). Queues behind the current
+//                line (dropped if it waited too long); `cut` interrupts (countdown).
+//  - quip(key):  colour about the player. Dropped if he's talking; spaced out by QUIP_GAP / QUIP_KEY_GAP
+//                unless `force`.
+//  - Rival barks only while he's quiet (Barks asks `voices.busy()`).
 import { playVoice, stopBark } from './Heartbeat.js';
-import { DOC_TAKES, docFile, annFile } from './voiceLines.js';
+import { LINES, lineFile } from './voiceLines.js';
 
-const DOC_VOL = 1.0, ANN_VOL = 0.85, DUCK = 0.5;
-const DOC_WAIT = 1.0;     // s the Documentarian waits for the Announcer before dropping a cue
-const DOC_GAP = 12;       // s between ordinary Documentarian lines
-const DOC_EVENT_GAP = 30; // s before the same ordinary event is narrated again
-const AFTER = 0.4;        // s of quiet after a voice before rival barks resume
-// Big moments: skip DOC_GAP / DOC_EVENT_GAP (still never talk over the Documentarian himself).
-const MAJOR = new Set(['round', 'drown', 'burn', 'bass', 'hawk', 'sparkle', 'win', 'lose', 'eruption']);
-const ANN_STALE = 3;      // s a queued announcer line may wait before it's pointless
+const VOL = 1.0;
+const QUIP_GAP = 6;      // s between ordinary quips
+const QUIP_KEY_GAP = 20; // s before the same quip key again
+const AFTER = 0.4;       // s of quiet after a line before rival barks resume
+const STALE = 3;         // s a queued call may wait
 
 const now = () => performance.now() / 1000;
 
 export class Voices {
   constructor() {
-    this.doc = null; this.ann = null;  // { source, gain, dur, end }
-    this.quietAt = 0;                  // rival barks wait until this time
-    this.docNext = 0;
-    this.eventNext = new Map();
+    this.cur = null;      // { source, gain, dur, end, key }
+    this.quietAt = 0;
+    this.quipNext = 0;
+    this.keyNext = new Map();
     this.bags = new Map();
-    this.annQueue = [];                // [{ key, at }]
-    this.docPending = null;            // { event, until }
+    this.queue = [];      // [{ key, at, stale }]
     this.timers = [];
   }
 
-  /** True while either voice is talking (or just finished): rival barks stay quiet. */
+  /** True while he's talking (or just finished): rival barks stay quiet. */
   busy() { return now() < this.quietAt; }
+  talking() { return this._live(); }
+  has(key) { return !!LINES[key]; }
 
-  /** Arena Announcer line. `cut` interrupts the current callout (countdown); otherwise it queues. */
-  announce(key, { cut = false } = {}) {
-    const t = now();
-    if (this._live(this.ann)) {
-      if (!cut) { this.annQueue.push({ key, at: t }); return; }
-      try { this.ann.source.stop(); } catch { /* ended */ }
+  /** Information line. Queues behind the current line unless `cut`. */
+  call(key, { cut = false, stale = STALE } = {}) {
+    if (!LINES[key]) return false;
+    if (this._live()) {
+      if (!cut) { this.queue.push({ key, at: now(), stale }); return true; }
+      this._stop();
     }
-    const v = playVoice(annFile(key), ANN_VOL * (this._live(this.doc) ? DUCK : 1));
-    if (!v) return;
-    stopBark();
-    this.ann = { ...v, end: t + v.dur };
-    this.quietAt = Math.max(this.quietAt, this.ann.end + AFTER);
+    return this._play(key);
   }
 
-  /** Documentarian line about the player. Returns false if it was dropped. */
-  narrate(event, { force = false } = {}) {
+  /** Colour line. Returns false if dropped. */
+  quip(key, { force = false } = {}) {
+    if (!LINES[key]) return false;
     const t = now();
-    if (this._live(this.doc) || this.docPending) return false;
-    const major = MAJOR.has(event);
-    if (!force && !major && (t < this.docNext || t < (this.eventNext.get(event) ?? 0))) return false;
-    if (this._live(this.ann)) {
-      if (this.ann.end - t > DOC_WAIT) return false;
-      this.docPending = { event, until: this.ann.end };
-      return true;
-    }
-    return this._playDoc(event);
-  }
-
-  _playDoc(event) {
-    const t = now();
-    const v = playVoice(docFile(event, this._pick(event) + 1), DOC_VOL);
-    if (!v) return false;
-    stopBark();
-    this.doc = { ...v, end: t + v.dur };
-    this.docNext = this.doc.end + DOC_GAP;
-    this.eventNext.set(event, t + DOC_EVENT_GAP);
-    this.quietAt = Math.max(this.quietAt, this.doc.end + AFTER);
-    if (this._live(this.ann)) this._duck(true);
+    if (this._live() || this.queue.length) return false;
+    if (!force && (t < this.quipNext || t < (this.keyNext.get(key) ?? 0))) return false;
+    if (!this._play(key)) return false;
+    this.quipNext = this.cur.end + QUIP_GAP;
+    this.keyNext.set(key, t + QUIP_KEY_GAP);
     return true;
   }
 
-  /** Run `fn` after `secs` (cleared on round reset). */
+  /** Run `fn` after `secs` (cleared by clear()). */
   later(secs, fn) { this.timers.push(setTimeout(fn, secs * 1000)); }
 
-  /** Per frame: release a waiting Documentarian cue, play queued callouts, restore ducking. */
+  /** Per frame: play queued calls. */
   update() {
     const t = now();
-    if (this.docPending && !this._live(this.ann)) {
-      const { event } = this.docPending; this.docPending = null;
-      this._playDoc(event);
-    }
-    if (this.doc && t >= this.doc.end) { this.doc = null; this._duck(false); }
-    if (this.ann && t >= this.ann.end) this.ann = null;
-    if (!this.ann && this.annQueue.length && !this.docPending) {
-      const q = this.annQueue.shift();
-      if (t - q.at < ANN_STALE) this.announce(q.key);
+    if (this.cur && t >= this.cur.end) this.cur = null;
+    while (!this.cur && this.queue.length) {
+      const q = this.queue.shift();
+      if (t - q.at < q.stale) this._play(q.key);
     }
   }
 
   /** Stop everything (round reset / quit). */
   clear() {
-    for (const v of [this.doc, this.ann]) try { v?.source.stop(); } catch { /* ended */ }
+    this._stop();
     this.timers.forEach(clearTimeout); this.timers = [];
-    this.doc = this.ann = this.docPending = null; this.annQueue = [];
-    this.quietAt = this.docNext = 0; this.eventNext.clear();
+    this.queue = [];
+    this.quietAt = this.quipNext = 0; this.keyNext.clear();
   }
 
-  _live(v) { return !!v && now() < v.end; }
-
-  _duck(on) {
-    if (!this._live(this.ann)) return;
-    const g = this.ann.gain.gain, c = this.ann.ctx;
-    g.setTargetAtTime(ANN_VOL * (on ? DUCK : 1), c.currentTime, 0.08);
+  _play(key) {
+    const v = playVoice(lineFile(key, this._pick(key) + 1), VOL);
+    if (!v) return false;
+    stopBark();
+    const t = now();
+    this.cur = { ...v, end: t + v.dur, key };
+    this.quietAt = Math.max(this.quietAt, this.cur.end + AFTER);
+    return true;
   }
 
-  /** Shuffle bag per event: all takes once before repeats, never the same one twice running. */
-  _pick(event) {
-    let bag = this.bags.get(event);
+  _stop() { try { this.cur?.source.stop(); } catch { /* ended */ } this.cur = null; }
+
+  _live() { return !!this.cur && now() < this.cur.end; }
+
+  /** Shuffle bag per key: all takes once before repeats, never the same one twice running. */
+  _pick(key) {
+    const n = LINES[key];
+    if (n === 1) return 0;
+    let bag = this.bags.get(key);
     if (!bag?.length) {
       const last = bag?.last;
-      bag = [...Array(DOC_TAKES).keys()].sort(() => Math.random() - 0.5);
+      bag = [...Array(n).keys()].sort(() => Math.random() - 0.5);
       if (bag[bag.length - 1] === last) bag.reverse();
-      this.bags.set(event, bag);
+      this.bags.set(key, bag);
     }
     const i = bag.pop(); bag.last = i; return i;
   }
