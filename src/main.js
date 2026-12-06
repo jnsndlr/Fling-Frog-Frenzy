@@ -12,6 +12,7 @@ import { FrogController } from './FrogController.js';
 import { Pond, MAX_PAD_RING } from './Pond.js';
 import { THEMES, SCHEMA, applyTheme, lerpTheme } from './themes.js';
 import { SkyDome, Reeds, Motes } from './Atmosphere.js';
+import { FX } from './fxQuality.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
 import { FrogBurn } from './FrogBurn.js';
@@ -230,9 +231,9 @@ resolution.addEventListener('change', syncMotePx);
 // High is the original look; Medium/Low trade detail for frame rate on older laptops.
 const GFX_KEY = 'fff.graphics';
 const GFX = {
-  high:   { px: 1,    shadows: 'medium', motes: 1 },
-  medium: { px: 0.8,  shadows: 'low',    motes: 0.5 },
-  low:    { px: 0.65, shadows: 'off',    motes: 0 },
+  high:   { px: 1,    shadows: 'medium', motes: 1,   reeds: 1,    fx: 1,   glassBubble: true },
+  medium: { px: 0.8,  shadows: 'low',    motes: 0.5, reeds: 0.6,  fx: 0.5, glassBubble: false },
+  low:    { px: 0.65, shadows: 'off',    motes: 0,   reeds: 0.3,  fx: 0.3, glassBubble: false },
 };
 const moteCount = motes.points.geometry.attributes.position.count;
 function setPixelRatioValue(v) {
@@ -242,6 +243,8 @@ function setPixelRatioValue(v) {
   renderer.setSize(window.innerWidth, window.innerHeight);
   syncMotePx();
 }
+let gfxGlassBubble = true;
+let coughBubble = null; // built once bug models load (see below); declared here for applyGraphics
 function applyGraphics(level) {
   const g = GFX[level] ?? GFX.high;
   setPixelRatioValue(g.px);
@@ -249,6 +252,10 @@ function applyGraphics(level) {
   applyShadowQuality(g.shadows);
   motes.points.visible = g.motes > 0;
   motes.points.geometry.setDrawRange(0, Math.round(moteCount * g.motes));
+  reeds.setDensity(g.reeds);
+  FX.k = g.fx;
+  gfxGlassBubble = g.glassBubble;
+  if (coughBubble) coughBubble.cheap = !g.glassBubble;
   document.querySelectorAll('.gfx-opt').forEach((b) => b.classList.toggle('active', b.dataset.gfx === level));
   try { localStorage.setItem(GFX_KEY, level); } catch { /* storage blocked */ }
 }
@@ -1139,7 +1146,6 @@ function holdSlingshotPull(dist = 1.65) {
 
 // --- Bugs fly between lily pads and can be caught in flight or at rest. ---
 let bugs = null;
-let coughBubble = null;
 const eatenKinds = []; // kinds swallowed since the last drowning, coughed up on drown
 const powerUps = new PowerUps();
 window.__powerUps = powerUps;
@@ -1153,6 +1159,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
+  coughBubble.cheap = !gfxGlassBubble;
   coughBubble.onRelease = (pos, n, owner) => { bugs?.release(pos, n, true, owner); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
   scene.add(coughBubble.group);
   window.__bugs = bugs;

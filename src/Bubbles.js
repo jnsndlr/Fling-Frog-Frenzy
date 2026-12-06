@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fxSkip } from './fxQuality.js';
 
 // BUBBLES — the bass's warning: the water around a pad starts to boil. Bubbles well up
 // in a ring around the pad rim, swell at the surface and pop (with a tiny ripple).
@@ -92,6 +93,7 @@ export class Bubbles {
       if (onPad) continue;
       const n = 1 + Math.floor(Math.random() * Math.random() * 5);
       for (let j = 0; j < n; j++) {
+        if (fxSkip()) continue;
         const b = this.b[BOIL_COUNT + BREATH_COUNT + this._nextSimmer];
         this._nextSimmer = (this._nextSimmer + 1) % SIMMER_COUNT;
         const r = j ? 0.15 + Math.random() * 0.4 : 0, t = Math.random() * 6.283;
@@ -106,7 +108,7 @@ export class Bubbles {
       this._padAcc -= 1;
       for (let i = 0; i < pads.length; i++) {
         const p = pads[i];
-        if (!(p.load > 0) || p.swallowed || p.underTimer > 0 || skip(p.x, p.z)) continue;
+        if (!(p.load > 0) || p.swallowed || p.underTimer > 0 || skip(p.x, p.z) || fxSkip()) continue;
         const a = Math.random() * Math.PI * 2, r = p.r * (p.shrink ?? 1) * (0.95 + Math.random() * 0.4);
         const b = this.b[BOIL_COUNT + BREATH_COUNT + SIMMER_COUNT + this._nextPad];
         this._nextPad = (this._nextPad + 1) % PAD_COUNT;

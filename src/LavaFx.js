@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fxSkip } from './fxQuality.js';
 
 // LAVA FX — 3D effects for stone pads in the lava theme (both off in the marsh):
 //  * Bubbles: molten domes swell up out of the lava around a pad while it is hot
@@ -97,6 +98,7 @@ export class LavaFx {
   }
 
   _spawnBubble(i, pad, heat) {
+    if (fxSkip()) return;
     const bb = this.b[this.bNext]; this.bNext = (this.bNext + 1) % BUBBLES;
     const a = Math.random() * Math.PI * 2, d = pad.r * (1.02 + Math.random() * (0.25 + 0.25 * heat));
     bb.pad = i; bb.ox = Math.cos(a) * d; bb.oz = Math.sin(a) * d;

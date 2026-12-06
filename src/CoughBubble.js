@@ -19,6 +19,7 @@ export class CoughBubble {
     this.group.name = 'CoughBubble';
     this.bubbleGeo = new THREE.SphereGeometry(1, 24, 16);
     this.active = [];
+    this.cheap = false; // set by the graphics preset
   }
 
   /** Spawn a bubble at `pos` containing `kinds` (array of bug kind keys, most recent last). */
@@ -26,10 +27,17 @@ export class CoughBubble {
     if (!kinds.length && !count) return;
     const list = kinds.slice(-MAX_BUGS);
     const radius = 0.55 + 0.12 * Math.sqrt(list.length);
-    const bubble = new THREE.Mesh(this.bubbleGeo, new THREE.MeshPhysicalMaterial({
-      color: '#d8fff4', roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.38,
-      depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.15,
-    }));
+    // Glass (transmission) re-renders the whole scene each frame it is on screen, so the
+    // lighter graphics levels use a plain see-through shell instead (see main.js applyGraphics).
+    const bubble = new THREE.Mesh(this.bubbleGeo, this.cheap
+      ? new THREE.MeshStandardMaterial({
+        color: '#d8fff4', roughness: 0.1, transparent: true, opacity: 0.3,
+        depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.25,
+      })
+      : new THREE.MeshPhysicalMaterial({
+        color: '#d8fff4', roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.38,
+        depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.15,
+      }));
     bubble.scale.setScalar(radius);
     bubble.position.copy(pos);
     bubble.renderOrder = 5;

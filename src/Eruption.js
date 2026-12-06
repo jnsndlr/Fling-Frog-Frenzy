@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fxSkip } from './fxQuality.js';
 import { BILLBOARD_VS, FIRE_FS, BURN_NOISE } from './FrogBurn.js';
 
 // ERUPTION — the marsh boiling over into lava, one stage per round of the 3-round match:
@@ -111,6 +112,7 @@ void main() {
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 
 /** Camera-facing quad particles (same look as FrogBurn's), fixed pool. */
+const _scratch = { t: 1, life: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0, grow: 0, seed: 0, g: 0 };
 class Pool {
   constructor(group, count, fs, additive, time, order) {
     const geo = new THREE.PlaneGeometry(1, 1);
@@ -132,6 +134,7 @@ class Pool {
     this.live = 0;
   }
   spawn(x, y, z, size, life) {
+    if (fxSkip()) return _scratch; // over the graphics budget: callers still set fields on it
     const p = this.pool[this.next]; this.next = (this.next + 1) % this.pool.length;
     p.x = x; p.y = y; p.z = z; p.vx = p.vy = p.vz = 0; p.size = size; p.life = life; p.t = 0;
     p.grow = 0; p.seed = 0.01 + Math.random(); p.g = 0;

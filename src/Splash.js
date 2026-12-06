@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FX } from './fxQuality.js';
 
 // SPLASH — pooled water-entry FX: a burst of droplets thrown up and out, plus
 // expanding foam rings on the surface. `strength` ~1 is a baseline frog
@@ -50,7 +51,7 @@ export class Splash {
   /** Spawn a splash at world (x, z). */
   emit(x, z, strength = 1) {
     const s = THREE.MathUtils.clamp(strength, 0.2, 4);
-    const count = Math.round(14 + s * 22);
+    const count = Math.round((14 + s * 22) * FX.k);
     for (let n = 0; n < count; n++) {
       const d = this.dropState[this._next];
       this._next = (this._next + 1) % MAX_DROPS;

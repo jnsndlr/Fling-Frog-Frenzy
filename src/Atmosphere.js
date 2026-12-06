@@ -416,7 +416,16 @@ export class Reeds {
             pts.push(t, R);
           }
         }
+        // Shuffle (own RNG, so the layout stays the same) so any prefix of the instances is an
+        // even thinning of the whole sector: setDensity() just draws fewer of them.
+        const sh = mulberry32(seed + 101 + s + (shadows ? 0 : 50));
+        for (let i = pts.length / 2 - 1; i > 0; i--) {
+          const j = Math.floor(sh() * (i + 1));
+          [pts[i * 2], pts[j * 2]] = [pts[j * 2], pts[i * 2]];
+          [pts[i * 2 + 1], pts[j * 2 + 1]] = [pts[j * 2 + 1], pts[i * 2 + 1]];
+        }
         const im = new THREE.InstancedMesh(geo, mat, pts.length / 2);
+        im.userData.full = im.count;
         const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
         const sc = new THREE.Vector3(), p = new THREE.Vector3();
         for (let i = 0; i < pts.length / 2; i++) {
@@ -452,6 +461,7 @@ export class Reeds {
           px.boundingSphere = im.boundingSphere;
           px.castShadow = true;
           px.userData.casts = true;
+          px.userData.full = px.count;
           px.name = `Reeds_shadow_${s}`;
           this.group.add(px);
           this.shadowTriangles += (shadowGeo.index.count / 3) * px.count;
@@ -477,6 +487,10 @@ export class Reeds {
     });
 
     this.pond = pond;
+    /** Draw only a fraction (0..1) of every reed clump (graphics quality). */
+    this.setDensity = (k) => {
+      for (const o of this.group.children) if (o.userData.full) o.count = Math.max(1, Math.round(o.userData.full * k));
+    };
     this.reach = nearIn;           // reeds start this far out into the water (negative)
     this._rand = mulberry32(seed + 101);
     this._shoveI = 0;
