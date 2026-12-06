@@ -109,18 +109,49 @@
     .btn-settings { font: 800 17px/1 'Fredoka', system-ui, sans-serif; padding: 11px 34px; border-radius: 30px; cursor: pointer;
       background: rgba(255,255,255,0.08); color: #eef6e4; border: 2px solid rgba(238,246,228,0.35); }
     .btn-settings:hover { background: rgba(255,255,255,0.16); }
-    .shop-card { max-width: 720px; }
-    .shop-card h2 { font: 900 38px/1 'Super Frog', system-ui, sans-serif; color: #b7f24b; margin: 0 0 8px; }
-    .shop-wallet { font: 900 24px/1 'Super Frog', system-ui, sans-serif; color: #ffd23a; margin: 0 0 6px; }
-    .shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-top: 16px;
-      max-height: 52vh; overflow: auto; padding: 4px; }
-    .shop-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 14px; cursor: pointer;
-      background: rgba(20,22,26,0.85); color: #eef6e4; border: 2px solid transparent; font: 600 14px/1.1 'Fredoka', system-ui, sans-serif; }
-    .shop-item:hover { border-color: rgba(238,246,228,0.35); }
-    .shop-item small { color: #ffd23a; font-weight: 800; } .shop-item.owned small { color: #b7f24b; }
-    .shop-item.worn { border-color: #b7f24b; } .shop-item.poor { opacity: 0.5; }
-    .shop-ico { font-size: 28px; } .shop-swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); }
+    /* Shop: glowing card whose height is capped to the viewport; only the item grid scrolls inside it. */
+    .settings-card.shop-card { width: min(1000px, 100%); max-height: calc(100dvh - 32px - 44px); display: flex; flex-direction: column; overflow: visible; text-align: center;
+      margin-top: 44px; padding-top: 34px; }
+    .shop-card > * { flex: none; }
+    .shop-title { position: absolute; top: 0; left: 50%; transform: translate(-50%, -62%); margin: 0; padding: 0 22px;
+      font: 900 clamp(40px, 6vw, 66px)/1 'Super Frog', system-ui, sans-serif; color: #b7f24b; white-space: nowrap;
+      text-shadow: 0 4px 0 #3d6e10, 0 8px 16px rgba(0,0,0,0.5), 0 0 18px rgba(183,242,75,0.35); }
+    .shop-wallet { display: inline-flex; align-items: center; gap: 12px; align-self: center; margin: 0 0 10px; padding: 6px 26px 6px 8px;
+      font: 700 clamp(24px, 3.4vw, 36px)/1 'Fredoka', system-ui, sans-serif; color: #ffd23a; text-shadow: 0 3px 0 #8a5a00;
+      background: rgba(4,22,18,0.6); border: 2px solid #b7f24b; border-radius: 40px; box-shadow: 0 0 14px rgba(183,242,75,0.4); }
+    .coin { display: inline-block; width: 1em; height: 1em; border-radius: 50%; flex: none; vertical-align: -0.15em;
+      background: radial-gradient(circle at 35% 30%, #fff 0, #dfe4ea 25%, #9aa3ad 65%, #6c747d 100%);
+      box-shadow: inset 0 0 0 0.06em rgba(255,255,255,0.5), 0 1px 2px rgba(0,0,0,0.5); }
+    .shop-coin { width: 1.7em; height: 1.7em; margin: -0.2em -0.1em; display: block; }
+    .shop-card .setup-note { margin: 0 0 12px; font: 500 15px/1.3 'Fredoka', system-ui, sans-serif; opacity: 0.9; }
+    .shop-tabs { align-self: center; display: inline-flex; padding: 3px; border-radius: 30px; background: rgba(4,22,18,0.5);
+      border: 2px solid rgba(238,246,228,0.22); }
+    .shop-tabs button { font: 700 22px/1 'Fredoka', system-ui, sans-serif; width: clamp(110px, 16vw, 186px); padding: 12px 0; border: 0;
+      border-radius: 26px; background: none; color: #fff; cursor: pointer; }
+    .shop-tabs button.on { background: linear-gradient(180deg, #d6ff7a, #9bdc2c); color: #17300a; box-shadow: 0 0 14px rgba(183,242,75,0.55); }
+    .shop-grid { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 14px; margin: 18px 0 0; padding: 6px; }
+    .shop-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 12px 6px; min-height: 124px;
+      border-radius: 20px; cursor: pointer; color: #fff; background: linear-gradient(180deg, rgba(20,72,58,0.85), rgba(12,50,42,0.9));
+      border: 2px solid rgba(238,246,228,0.16); font: 900 clamp(17px, 2vw, 22px)/1.05 'Fredoka', system-ui, sans-serif;
+      text-shadow: 0 2px 2px rgba(0,0,0,0.5); transition: transform 0.12s, border-color 0.12s; }
+    .shop-item:hover { border-color: rgba(238,246,228,0.4); transform: translateY(-2px); }
+    .shop-item b { font-weight: 700; }
+    .shop-item small { display: inline-flex; align-items: center; gap: 6px; color: #ffd23a; font: 900 clamp(17px, 2vw, 22px)/1 'Super Frog', system-ui, sans-serif; }
+    .shop-item.owned { background: rgba(4,22,18,0.78); }
+    .shop-item.owned small { color: #b7f24b; }
+    .shop-item.worn { background: linear-gradient(180deg, #6cb52a, #3f7f17); border-color: #d6ff7a;
+      box-shadow: 0 0 16px rgba(183,242,75,0.6), inset 0 0 14px rgba(214,255,122,0.35); }
+    .shop-item.worn small { background: #b7f24b; color: #17300a; text-shadow: none; padding: 5px 16px; border-radius: 16px;
+      font: 800 17px/1 'Fredoka', system-ui, sans-serif; }
+    .shop-item.poor { opacity: 0.55; }
+    .shop-hat { display: block; width: min(100%, 88px); height: 56px; object-fit: contain; }
+    .shop-ico { font-size: 38px; line-height: 1; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.5)); }
+    .shop-swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); box-shadow: 0 3px 6px rgba(0,0,0,0.5); }
     .shop-item.shake { animation: shake 0.3s; }
+    .shop-card .settings-foot { margin-top: 18px; }
+    @media (max-width: 600px) { .shop-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+      .shop-item { min-height: 104px; } .shop-ico { font-size: 30px; } .shop-wallet { padding-right: 18px; } }
     @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
     .ro-coins { font: 800 18px/1.3 'Fredoka', system-ui, sans-serif; color: #ffd23a; margin: 10px 0 0; }
     .ro-coins small { display: block; font-weight: 600; font-size: 13px; color: #eef6e4; opacity: 0.75; }
@@ -418,13 +449,13 @@
     </div>
   </div>
   <div class="title" id="shop" hidden>
-    <div class="title-card shop-card">
-      <h2>Shop</h2>
-      <p class="shop-wallet">🪙 <span class="coin-count">0</span> coins</p>
+    <div class="settings-card shop-card">
+      <h2 class="shop-title">Shop</h2>
+      <p class="shop-wallet"><canvas class="shop-coin" id="shopCoin"></canvas><span><span class="coin-count">0</span> coins</span></p>
       <p class="setup-note">Earn 10 coins per bug each round, plus 100 / 50 / 25 for finishing 1st / 2nd / 3rd.</p>
-      <div class="seg"><button data-tab="hats">Hats</button><button data-tab="skins">Skins</button></div>
+      <div class="shop-tabs"><button data-tab="hats">Hats</button><button data-tab="skins">Skins</button></div>
       <div class="shop-grid" id="shopGrid"></div>
-      <div class="title-buttons"><button class="btn-settings" data-close>Back</button></div>
+      <div class="settings-foot"><button class="settings-back" data-close>Back</button></div>
     </div>
   </div>
   <div class="title" id="setup" hidden>

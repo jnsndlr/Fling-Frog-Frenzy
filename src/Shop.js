@@ -39,7 +39,9 @@ export const SKINS = [
     ['lily-vein', 'Lily Vein', 800], ['cobalt-dart', 'Cobalt Dart', 800], ['ember-band', 'Ember Band', 1000],
     ['calico-koi', 'Calico Koi', 900], ['honeycomb', 'Honeycomb', 1000], ['midnight-ripple', 'Midnight Ripple', 1200],
     ['crystal', 'Crystal', 1200], ['glitter', 'Glitter', 1100], ['giraffe', 'Giraffe', 800],
-    ['sequin', 'Sequin', 1300], ['purple-red-dart', 'Purple-Red Dart', 900], ['yellow-green-dart', 'Yellow-Green Dart', 900]]
+    ['sequin', 'Sequin', 1300], ['purple-red-dart', 'Purple-Red Dart', 900], ['yellow-green-dart', 'Yellow-Green Dart', 900],
+    ['fluffy-sheep', 'Fluffy Sheep', 900], ['bigfoot', 'Bigfoot', 1000], ['lava', 'Lava', 1200],
+    ['chameleon', 'Chameleon', 1100], ['crocodile', 'Crocodile', 1000], ['shark-skin', 'Shark Skin', 900]]
     .map(([id, name, price]) => ({ id, name, price, tint: null, tex: `./skins/${id}/`, swatch: `url(./skins/${id}/swatch.jpg) center/cover` })),
 ];
 
@@ -152,9 +154,9 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose }) {
       const worn = tab === 'hats' ? shop.hat === it.id : shop.skin === it.id;
       const b = document.createElement('button');
       b.className = 'shop-item' + (worn ? ' worn' : '') + (owned ? ' owned' : state.coins < it.price ? ' poor' : '');
-      const icon = tab === 'hats' ? `<span class="shop-ico">${it.id ? '🎩' : '🚫'}</span>`
+      const icon = tab === 'hats' ? (it.id ? `<img class="shop-hat" src="./hats/${it.id}.png" alt="">` : '<span class="shop-ico">🚫</span>')
         : `<span class="shop-swatch" style="background:${it.swatch ?? it.tint}"></span>`;
-      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Wearing' : owned ? 'Wear' : '🪙 ' + it.price}</small>`;
+      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : '<span class="coin"></span>' + it.price}</small>`;
       b.addEventListener('click', () => {
         if (!owned && !shop.buy(it)) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); return; }
         tab === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);

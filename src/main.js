@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { takeLoss } from './Fairness.js';
 import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
+import { initShopCoin } from './ShopCoin.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { encodeFields, applyFields } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -3000,6 +3001,7 @@ if (!titleEl.hidden) for (const ev of ['pointerdown', 'keydown']) window.addEven
 // --- Shop (title screen) ---
 let playerOutfit = null;
 const shopEl = document.getElementById('shop');
+initShopCoin(document.getElementById('shopCoin'));
 initShopUI({
   el: shopEl, grid: document.getElementById('shopGrid'),
   coinEls: document.querySelectorAll('.coin-count'), tabs: shopEl.querySelectorAll('[data-tab]'),
