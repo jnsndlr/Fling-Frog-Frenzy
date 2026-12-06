@@ -2554,7 +2554,6 @@ const roundLabelEl = document.getElementById('roundLabel');
 const buzzerEl = document.getElementById('buzzer');
 const roTable = document.getElementById('roTable');
 const btnNextRound = document.getElementById('btnNextRound');
-const btnRound3 = document.getElementById('btnRound3');
 const btnPlayAgain = document.getElementById('btnPlayAgain');
 
 // In-round escalation boundaries, as events only (boiling / lava are built later).
@@ -2684,8 +2683,6 @@ function endRound() {
   } else roCoins.textContent = '';
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
-  btnRound3.hidden = !(matchDone && roundNumber < MATCH_ROUNDS);
-  btnRound3.textContent = `Play round ${roundNumber + 1} anyway`;
   btnPlayAgain.hidden = !matchDone;
   btnRoMenu.hidden = !matchDone;
 
@@ -2719,7 +2716,7 @@ function endRound() {
   buzzerEl.hidden = false;
   setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
   if (net.role === 'client') { // only the host moves the match on
-    btnNextRound.hidden = btnRound3.hidden = btnPlayAgain.hidden = true;
+    btnNextRound.hidden = btnPlayAgain.hidden = true;
     document.getElementById('roSub').textContent += ' · waiting for the host…';
   }
 }
@@ -2756,7 +2753,6 @@ function newMatch() {
   startRound();
 }
 btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
-btnRound3.addEventListener('click', () => { roundNumber++; exhibition = true; startRound(); });
 btnPlayAgain.addEventListener('click', newMatch);
 const btnRoMenu = document.getElementById('btnRoMenu');
 btnRoMenu.addEventListener('click', () => location.assign(location.pathname)); // back to the title (drops debug ?skipTitle etc.)
