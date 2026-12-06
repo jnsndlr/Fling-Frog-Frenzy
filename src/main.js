@@ -3013,6 +3013,7 @@ const openSettings = (open, mode = 'settings') => {
   settingsEl.hidden = !open;
   if (open) {
     settingsEl.dataset.mode = mode;
+    document.getElementById('settingsTitle').textContent = mode === 'help' ? 'Help' : 'Settings';
     const first = settingsEl.querySelector(`.stab[data-mode="${mode}"]`);
     if (first) first.click();
   }
