@@ -22,7 +22,7 @@ export function initShopCoin(canvas) {
   new GLTFLoader().loadAsync('./frog-coin.glb').then(g => pivot.add(g.scene))
     .catch(err => console.warn('frog-coin.glb failed to load', err));
 
-  let face = 0, from = 0, to = 0, flipT = -1, wait = FLIP_EVERY, last = performance.now();
+  let spin = 0, face = 0, from = 0, to = 0, flipT = -1, wait = FLIP_EVERY, last = performance.now();
   const ease = t => 1 - Math.pow(1 - t, 3) * (1 - t * 0.4); // fast toss, soft landing
   const tick = (now) => {
     requestAnimationFrame(tick);
@@ -32,16 +32,19 @@ export function initShopCoin(canvas) {
     if (canvas.width !== Math.round(w * renderer.getPixelRatio())) renderer.setSize(w, h, false);
     if (flipT < 0 && (wait -= dt) <= 0) {
       face = Math.random() < 0.5 ? 0 : 1; // 0 = heads, 1 = tails
-      from = pivot.rotation.x % (Math.PI * 2);
+      from = spin % (Math.PI * 2);
       to = (2 + Math.floor(Math.random() * 2)) * Math.PI * 2 + face * Math.PI;
       flipT = 0;
     }
     if (flipT >= 0) {
       flipT = Math.min(1, flipT + dt / FLIP_TIME);
-      pivot.rotation.x = from + (to - from) * ease(flipT);
+      spin = from + (to - from) * ease(flipT);
       pivot.position.y = Math.sin(flipT * Math.PI) * 0.25;
-      if (flipT === 1) { flipT = -1; wait = FLIP_EVERY; pivot.rotation.x = face * Math.PI; }
+      if (flipT === 1) { flipT = -1; wait = FLIP_EVERY; spin = face * Math.PI; }
     }
+    // Flip about the vertical axis so tails lands upright; a slow wobble on top catches the light.
+    const t = now / 1000;
+    pivot.rotation.set(Math.sin(t * 0.8) * 0.22, spin + Math.sin(t * 0.55) * 0.35, Math.sin(t * 0.4) * 0.05);
     renderer.render(scene, camera);
   };
   requestAnimationFrame(tick);
