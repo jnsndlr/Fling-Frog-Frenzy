@@ -450,7 +450,7 @@ export class Rivals {
     if (!(Math.hypot(dx, dz) > 1e-4) || !(power > 0)) return false;
     this._launchVel(b, dx, dz, Math.min(power, 1), b.launchVel);
     b.yaw = Math.atan2(-dx, -dz);
-    b.windupT = WINDUP * 0.5; // short visible wind-up, the friend already aimed on their screen
+    b.windupT = WINDUP * 0.15; // near-instant: the friend already pulled back on their screen
     return true;
   }
 

@@ -720,10 +720,17 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
   scene.add(bass.root);
   bass.viewer = camera;
   bass.onWarn = (pad, x, z, secs) => {
-    bubbles.boil(x, z, lilyPads.pads[pad]?.r ?? 2, secs);
+    if (net.role === 'client') return; // friends get the host's warning (fx 'bw')
+    const r = lilyPads.pads[pad]?.r ?? 2;
+    if (net.role === 'host') net.send({ t: 'fx', k: 'bw', x: r2(x), z: r2(z), r: r2(r), s: r2(secs) });
+    bubbles.boil(x, z, r, secs);
     heartbeat(secs);
   };
-  bass.onWarnCancel = () => { bubbles.stop(); stopHeartbeat(); };
+  bass.onWarnCancel = () => {
+    if (net.role === 'client') return;
+    if (net.role === 'host') net.send({ t: 'fx', k: 'bc' });
+    bubbles.stop(); stopHeartbeat();
+  };
   bass.onBreach = (x, z) => {
     bubbles.stop();
     stopHeartbeat();
@@ -2161,6 +2168,7 @@ function updateScoreBoard(realDt) {
     if (!lead || f.count > lead.count) lead = f;
   }
   const meRow = scoreFrogs.find(f => !f.self);
+  if (meRow && bugCountEl && bugCountEl.textContent !== String(meRow.count)) bugCountEl.textContent = meRow.count;
   if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
   // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
   if (lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
@@ -3046,7 +3054,7 @@ const onlineLobbyEl = document.getElementById('onlineLobby');
 const onlineMsgEl = document.getElementById('onlineMsg');
 const onlineStartBtn = document.getElementById('btnOnlineStart');
 const joinCodeEl = document.getElementById('joinCode');
-const SNAP_INTERVAL = 1 / 15;
+const SNAP_INTERVAL = 1 / 20;
 let snapTimer = 0, netMatchStarted = false;
 
 const onlineMsg = (t) => { onlineMsgEl.textContent = t || ''; };
@@ -3157,7 +3165,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 function hostNetTick(dt) {
   if (!netMatchStarted || !rivals || !frogRoot) return;
   if ((snapTimer -= dt) > 0) return;
-  snapTimer = SNAP_INTERVAL;
+  snapTimer = Math.max(0, snapTimer + SNAP_INTERVAL); // keep the remainder so it really runs at 20 Hz
   const frogs = [frogState, ...rivals.bots];
   const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
   const fcs = [frogController, ...rivals.bots.map(b => b.fc)];
@@ -3177,7 +3185,7 @@ function hostNetTick(dt) {
       ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
       (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0)
-        | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0),
+        | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0) | (st.burning ? 128 : 0),
       fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10]),
     hz: hazardSnapshot(frogs, preys),
   });
@@ -3189,12 +3197,13 @@ const padSent = [];
 const padEntry = (pad) => [r2(pad.x), r2(pad.z), r2(pad.sink), r2(pad.shrink), r2(pad.fold), r2(pad.heat), r2(pad.stone)];
 
 // Friend: keep the last two snapshots and draw ~100 ms behind, blending between them.
-const INTERP_DELAY = 100;
+const INTERP_DELAY = 70;
 let snapPrev = null, snapNext = null;
 net.on('start', (m) => {
   if (net.role !== 'client' || netMatchStarted || !rivals) return;
   startMatch(m.count, m.levels);
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
+  frogBurn.start = () => {}; // fire follows the host's burning flag (see applyPuppet)
 });
 const padTarget = [];
 let bugTarget = [];
@@ -3206,6 +3215,11 @@ net.on('snap', (m) => {
   if (m.hz) applyHazards(m.hz);
   if (netMatchStarted && m.rn && (m.rn !== roundNumber || !!m.rx !== exhibition)) followRound(m.rn, m.rx, false); // missed a round message
   snapPrev = snapNext; snapNext = m;
+});
+net.on('fx', (m) => {
+  if (net.role !== 'client' || !netMatchStarted) return;
+  if (m.k === 'bw') { bubbles.boil(m.x, m.z, m.r, m.s); heartbeat(m.s); }
+  else if (m.k === 'bc') { bubbles.stop(); stopHeartbeat(); }
 });
 net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
 net.on('disconnect', () => { if (netMatchStarted) { alert('Lost connection to the room.'); location.assign(location.pathname); } });
@@ -3234,7 +3248,10 @@ function applyPuppet() {
     st.prevPos.copy(st.pos);
     st.pos.copy(_pv);
     st.yaw = p.yaw;
+    if (li === 0 && dragPose(st.pos, _pv)) st.yaw = Math.atan2(clientDrag.dx, clientDrag.dz);
     st.puffT = p.flags & 8 ? 0.5 : 0;
+    if (p.flags & 128) { if (!st.burning) FrogBurn.prototype.start.call(frogBurn, st); }
+    else if (st.burning) frogBurn.reset(st);
     const fc = li === 0 ? frogController : st.fc;
     if (fc) fc.bugsEaten = p.bugs;
   });
@@ -3250,10 +3267,23 @@ function poseFromPuppet() {
     roots[li].position.copy(_pv);
     roots[li].rotation.set(0, p.yaw, 0, 'YXZ');
   });
+  if (puppetFrog(0, _pv) && dragPose(frogRoot.position, _pv)) frogRoot.rotation.set(0, Math.atan2(clientDrag.dx, clientDrag.dz), 0, 'YXZ');
 }
+// Your own drag shows right away: body pulled back, tongue stuck where you grabbed.
+function dragPose(out, base) {
+  if (!clientDrag || Math.hypot(clientDrag.dx, clientDrag.dz) <= 0.08) return false;
+  const d = Math.hypot(clientDrag.dx, clientDrag.dz), c = Math.min(d, MAX_PULL) / d;
+  out.set(clientDrag.ox - clientDrag.dx * c, base.y + 0.04 + (Math.min(d, MAX_PULL) / MAX_PULL) * 0.14, clientDrag.oz - clientDrag.dz * c);
+  _cAnchor.set(clientDrag.ox, base.y, clientDrag.oz);
+  frogController?.pinTongueTo(_cAnchor);
+  frogController?.setPullStrength(Math.min(d / MAX_PULL, 1));
+  return true;
+}
+const _cAnchor = new THREE.Vector3();
 
 // Friend input: drag back from your frog and let go; the host does the fling.
 let clientDrag = null;
+Object.defineProperty(window, "__clientDrag", { get: () => clientDrag });
 const _cHit = new THREE.Vector3();
 function clientPointerDown(e) {
   if (e.button === 2) { net.send({ t: 'puff' }); return; }
@@ -3279,6 +3309,8 @@ function clientPointerUp(e) {
   const { dx, dz, p } = clientDrag;
   clientDrag = null;
   controls.enabled = true;
+  frogController?.releaseTongue();
+  frogController?.setPullStrength(0);
   powerArrows.visible = false;
   if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); }
 }
@@ -3362,7 +3394,18 @@ function mirrorPrey() {
 function applyHazards(hz) {
   lastHz = hz;
   if (!netMatchStarted) return;
-  if (hawk && hz.hk) applyFields(hawk, hz.hk);
+  if (hawk && hz.hk) {
+    const was = hawk.state;
+    applyFields(hawk, hz.hk);
+    // The dive telegraph (pad shadow + path) is drawn when the hawk enters 'mark'; copied state skips that.
+    if (hawk.state === 'mark' && was !== 'mark' && hawk.target) {
+      hawk.shadow.visible = true;
+      const t = hawk.target;
+      if (hawk.entryDir && hawk.pathW) hawk.path.place(t.x, t.z, hawk.entryDir.x, hawk.entryDir.z, hawk.pathW, pond.waterLevel + 0.2);
+      else hawk.entry = null; // its own update places the path next frame
+    }
+    else if (hawk.state === 'soar' && was !== 'soar') { hawk.shadow.visible = false; hawk.path.hide(); }
+  }
   if (bass && hz.bs) applyFields(bass, hz.bs);
   if (snake && hz.sn) {
     applyFields(snake, hz.sn);
