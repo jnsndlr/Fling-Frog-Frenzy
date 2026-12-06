@@ -1818,7 +1818,9 @@ function animate(now) {
 
   if (net.role === 'client') puppetPads(rawDt);
   lilyPads.update(elapsedTime, camera.position);
-  eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
+  { const wasBoiling = eruption.boil > 0;
+    eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
+    if (!wasBoiling && eruption.boil > 0 && roundNumber === 2) voices.call('q-boil'); } // only when the water really starts to boil
   driveEruptionTheme();
   frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
@@ -2530,7 +2532,6 @@ function firePhaseEvents(elapsed) {
 }
 const roundEndListeners = [];
 phaseListeners.push((phase) => {
-  if (phase.id === 'boil') voices.call('q-boil');
   if (phase.id === 'lava') voices.call('q-eruption', { cut: true });
 });
 /** Round-start callouts: "ROUND TWO!" / "FINAL ROUND!" / "EXHIBITION ROUND!", "FLING!", then the Documentarian. */
@@ -2563,13 +2564,14 @@ function voiceRespawn() {
 }
 
 function voiceRoundStart() {
-  voices.clear(); stopTitleVoice();
+  voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
   voices.call(exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   voices.call('call-go', { stale: 9 });
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
-  const intro = exhibition ? 'intro-exhib' : roundNumber === 1 ? 'intro-match'
+  const nFrogs = scoreFrogs.length;
+  const intro = exhibition ? 'intro-exhib' : roundNumber === 1 ? (nFrogs === 6 ? 'intro-match6' : nFrogs === 5 ? 'intro-match5' : 'intro-match')
     : me && me.points > best && Math.random() < 0.5 ? 'intro-leading'
     : me && me.points < best && Math.random() < 0.5 ? 'intro-trailing'
     : roundNumber >= MATCH_ROUNDS ? 'intro-r3' : 'intro-r2';
@@ -2932,11 +2934,22 @@ if (new URLSearchParams(location.search).has('skipTitle')) titleEl.hidden = true
 else { roundOver = true; roundFrozen = true; }
 // Title screen: the Documentarian muses every ~22 s while it's up (audio starts on the first click/key).
 let titleVoiceT = null, titleShownAt = performance.now();
+// It keeps running for the whole session and muses about whichever menu is up: settings,
+// the online lobby, the match-over screen, or the title (nothing during play).
+function menuVoiceKey() {
+  if (!settingsEl.hidden) return 'settings';
+  if (!onlineEl.hidden && !onlineLobbyEl.hidden) return 'lobby';
+  if (roundOver && !btnPlayAgain.hidden) return 'finish';
+  if (!titleEl.hidden) {
+    const waited = (performance.now() - titleShownAt) / 1000;
+    return waited > 60 && Math.random() < 0.5 ? 'titlewait' : 'title';
+  }
+  return null;
+}
 function titleVoiceTick() {
   titleVoiceT = setTimeout(titleVoiceTick, 20000 + Math.random() * 8000);
-  if (titleEl.hidden) return;
-  const waited = (performance.now() - titleShownAt) / 1000;
-  voices.quip(waited > 60 && Math.random() < 0.35 ? 'titlewait' : 'title', { force: true });
+  const key = menuVoiceKey();
+  if (key && !voices.talking()) voices.quip(key, { force: true });
 }
 function startTitleVoice() {
   if (titleVoiceT || titleEl.hidden) return;
@@ -2956,7 +2969,10 @@ initShopUI({
 document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
 window.__shop = shop;
 const settingsEl = document.getElementById('settings');
-const openSettings = (open) => { settingsEl.hidden = !open; };
+const openSettings = (open) => {
+  settingsEl.hidden = !open;
+  if (open && titleVoiceT && Math.random() < 0.6) voices.later(1.2, () => { if (!settingsEl.hidden) voices.quip('settings', { force: true }); });
+};
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
 document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
