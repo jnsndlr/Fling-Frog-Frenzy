@@ -8,9 +8,29 @@ function context() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     ctx = new AC(); // Starts suspended until a user gesture; decoding still works.
+    for (const k of Object.keys(buses)) {
+      buses[k] = ctx.createGain();
+      buses[k].gain.value = volumes[k];
+      buses[k].connect(ctx.destination);
+    }
   }
   return ctx;
 }
+
+// --- Volume buses (Settings > Audio): every sound routes through one of these.
+const VOL_KEY = 'fff-volumes';
+const volumes = { music: 1, announcer: 1, enemies: 1, sfx: 1 };
+try { Object.assign(volumes, JSON.parse(localStorage.getItem(VOL_KEY)) || {}); } catch { /* defaults */ }
+const buses = { announcer: null, enemies: null, sfx: null };
+const MUSIC_BASE = 0.55;
+export function getVolume(kind) { return volumes[kind]; }
+export function setVolume(kind, v) {
+  volumes[kind] = Math.max(0, Math.min(1, v));
+  try { localStorage.setItem(VOL_KEY, JSON.stringify(volumes)); } catch { /* private mode */ }
+  if (buses[kind]) buses[kind].gain.value = volumes[kind];
+  if (kind === 'music' && music) music.volume = MUSIC_BASE * volumes.music;
+}
+function bus(kind) { return buses[kind] || ctx.destination; }
 function audio() {
   const c = context();
   if (c && c.state === 'suspended') c.resume();
@@ -46,18 +66,18 @@ export async function unlockAudio() {
   if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
 }
 
-function playSample(file, offset = 0, playbackRate = 1, volume = 1) {
+function playSample(file, offset = 0, playbackRate = 1, volume = 1, kind = 'sfx') {
   const buffer = samples.get(file);
   if (!buffer) return;
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.value = playbackRate;
   if (volume === 1) {
-    source.connect(ctx.destination);
+    source.connect(bus(kind));
   } else {
     const gain = ctx.createGain();
     gain.gain.value = volume;
-    source.connect(gain).connect(ctx.destination);
+    source.connect(gain).connect(bus(kind));
   }
   source.start(0, offset);
   return source;
@@ -68,7 +88,7 @@ export function playBark(file, volume = 0.9) {
   if (!ctx || ctx.state !== 'running') return 0;
   const buffer = samples.get(file);
   if (!buffer) return 0;
-  barkSource = playSample(file, 0, 1, volume);
+  barkSource = playSample(file, 0, 1, volume, 'enemies');
   return buffer.duration;
 }
 let barkSource = null;
@@ -84,7 +104,7 @@ export function playVoice(file, volume = 1) {
   source.buffer = buffer;
   const gain = ctx.createGain();
   gain.gain.value = volume;
-  source.connect(gain).connect(ctx.destination);
+  source.connect(gain).connect(bus('announcer'));
   source.start();
   return { source, gain, dur: buffer.duration, ctx };
 }
@@ -106,7 +126,7 @@ function bubble(at, from, to, vol) {
   g.gain.setValueAtTime(0.0001, at);
   g.gain.exponentialRampToValueAtTime(vol, at + 0.018);
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  g.connect(c.destination);
+  g.connect(bus('sfx'));
   const o = c.createOscillator();
   o.type = 'sine';
   o.frequency.setValueAtTime(from, at);
@@ -160,7 +180,7 @@ export function startLavaMusic() {
   if (music && !music.paused) return;
   if (!music) {
     music = new Audio();
-    music.volume = 0.55;
+    music.volume = MUSIC_BASE * volumes.music;
     music.addEventListener('ended', nextLavaTrack);
   }
   nextLavaTrack();

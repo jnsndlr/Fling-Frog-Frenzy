@@ -1,3 +1,4 @@
+import { getVolume } from './Heartbeat.js';
 // ANNOUNCER — arena-style big-text calls with an optional spoken line.
 // Reusable: announce('SPARKLEBUG!', 'Land on its pad to eat it', { say: 'Sparkle bug!' }).
 let el = null, hideT = 0;
@@ -31,7 +32,7 @@ function speak(line) {
   try {
     synth.cancel();
     const u = new SpeechSynthesisUtterance(line);
-    u.rate = 0.95; u.pitch = 0.6; u.volume = 0.9; // big arena voice
+    u.rate = 0.95; u.pitch = 0.6; u.volume = 0.9 * getVolume('announcer'); // big arena voice
     synth.speak(u);
   } catch { /* speech is a nicety */ }
 }

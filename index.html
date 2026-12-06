@@ -146,6 +146,10 @@
     .online-msg { min-height: 1.3em; font-weight: 700; color: #ffd23a; margin: 10px 0 0; }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
+    .vols { display: grid; gap: 14px; max-width: 480px; }
+    .vols label { display: grid; grid-template-columns: 130px 1fr 44px; align-items: center; gap: 12px; font: 700 15px system-ui, sans-serif; }
+    .vols input { accent-color: #8fd36a; width: 100%; }
+    .vols output { text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
     .pause { z-index: 30; backdrop-filter: blur(3px); }
     .settings-card { position: relative; width: min(900px, 100%); max-height: calc(100vh - 32px); overflow: auto; color: #eef6e4;
       background: #16201a; border: 1px solid rgba(183,242,75,0.25); border-radius: 18px; padding: 20px 24px 24px;
@@ -410,7 +414,17 @@
         <button class="stab active" data-stab="objectives">Objectives</button>
         <button class="stab" data-stab="controls">Controls</button>
         <button class="stab" data-stab="graphics">Graphics</button>
+        <button class="stab" data-stab="audio">Audio</button>
       </div>
+      <section class="spanel" data-spanel="audio">
+        <h3 class="sh">Volume</h3>
+        <div class="vols" id="volSliders">
+          <label>Music<input type="range" min="0" max="100" data-vol="music"><output></output></label>
+          <label>Announcer<input type="range" min="0" max="100" data-vol="announcer"><output></output></label>
+          <label>Enemy frogs<input type="range" min="0" max="100" data-vol="enemies"><output></output></label>
+          <label>Sound effects<input type="range" min="0" max="100" data-vol="sfx"><output></output></label>
+        </div>
+      </section>
       <section class="spanel" data-spanel="graphics">
         <h3 class="sh">Graphics quality</h3>
         <div class="gfx" id="gfxLevels">

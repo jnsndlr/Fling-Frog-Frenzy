@@ -36,7 +36,7 @@ import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic } from './Heartbeat.js';
+import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -2984,6 +2984,12 @@ const openSettings = (open) => {
   settingsEl.hidden = !open;
   if (open && titleVoiceT && Math.random() < 0.6) voices.later(1.2, () => { if (!settingsEl.hidden) voices.quip('settings', { force: true }); });
 };
+for (const input of document.querySelectorAll('#volSliders input')) {
+  const kind = input.dataset.vol, out = input.nextElementSibling;
+  const show = () => { out.textContent = input.value + '%'; };
+  input.value = Math.round(getVolume(kind) * 100); show();
+  input.addEventListener('input', () => { setVolume(kind, input.value / 100); show(); });
+}
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
 document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
