@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { takeLoss } from './Fairness.js';
+import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { encodeFields, applyFields } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -849,7 +850,7 @@ loader.load(
       onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
     loader.loadAsync('./frog-hat-kit.glb')
-      .then(({ scene: kit }) => rivals.equipHats(kit))
+      .then(({ scene: kit }) => { rivals.equipHats(kit); playerOutfit?.setKit(kit); })
       .catch(err => console.error('Failed to equip rival hats', err));
     rivals.spawnAll(frogState);
     initCombat();
@@ -861,6 +862,7 @@ loader.load(
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
+    playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
     frogBurn.attach(frogState, frogRoot);
     for (const b of rivals.bots) frogBurn.attach(b, b.root);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
@@ -2616,6 +2618,17 @@ function endRound() {
     html += `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${gained.get(f) ? '+' + gained.get(f) : '–'}</td><td class="n">${f.points}</td></tr>`;
   }
   roTable.innerHTML = html;
+  // Coins: 10 per bug, plus a bonus for 1st / 2nd / 3rd (ties share the higher place).
+  const meRow = standings.find(f => !f.self);
+  const roCoins = document.getElementById('roCoins');
+  if (meRow) {
+    const place = standings.findIndex(o => o.count === meRow.count);
+    const pay = roundPayout(meRow.count, place);
+    shop.earn(pay.total);
+    const placeName = ['1st', '2nd', '3rd'][place];
+    roCoins.innerHTML = `+${pay.total} 🪙<small>${meRow.count} bug${meRow.count === 1 ? '' : 's'} × 10 = ${pay.bugCoins}`
+      + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
+  } else roCoins.textContent = '';
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnRound3.hidden = !(matchDone && roundNumber < MATCH_ROUNDS);
@@ -2924,6 +2937,16 @@ function startTitleVoice() {
 }
 function stopTitleVoice() { clearTimeout(titleVoiceT); titleVoiceT = null; }
 if (!titleEl.hidden) for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, startTitleVoice, { once: true });
+// --- Shop (title screen) ---
+let playerOutfit = null;
+const shopEl = document.getElementById('shop');
+initShopUI({
+  el: shopEl, grid: document.getElementById('shopGrid'),
+  coinEls: document.querySelectorAll('.coin-count'), tabs: shopEl.querySelectorAll('[data-tab]'),
+  onClose: () => { shopEl.hidden = true; titleEl.hidden = false; },
+});
+document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
+window.__shop = shop;
 const settingsEl = document.getElementById('settings');
 const openSettings = (open) => { settingsEl.hidden = !open; };
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));

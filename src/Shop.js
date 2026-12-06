@@ -1,0 +1,128 @@
+import * as THREE from 'three';
+
+// SHOP — coins earned per round (10 per bug, +100/50/25 for 1st/2nd/3rd) buy hats and skins
+// for the player's frog. Wallet, owned items and what's equipped are saved per browser.
+
+export const COINS_PER_BUG = 10;
+export const PLACE_COINS = [100, 50, 25];
+
+const H = (id, name, price) => ({ id, name, price });
+export const HATS = [
+  H('cap', 'Cap', 150), H('beanie', 'Beanie', 150), H('bucket', 'Bucket Hat', 150), H('trucker', 'Trucker', 150),
+  H('newsboy', 'Newsboy', 200), H('beret', 'Beret', 200), H('boater', 'Boater', 250), H('bowler', 'Bowler', 250),
+  H('sailor', 'Sailor', 250), H('panama', 'Panama', 300), H('fedora', 'Fedora', 300), H('floppy', 'Floppy Hat', 300),
+  H('chef', 'Chef', 350), H('helmet', 'Helmet', 350), H('deerstalker', 'Deerstalker', 350), H('trapper', 'Trapper', 350),
+  H('adventurer', 'Adventurer', 400), H('pith', 'Pith Helmet', 400), H('cowboy', 'Cowboy', 400), H('captain', 'Captain', 450),
+  H('tricorn', 'Tricorn', 450), H('santa', 'Santa', 450), H('toadstool', 'Toadstool', 500), H('propeller', 'Propeller', 500),
+  H('sombrero', 'Sombrero', 500), H('jester', 'Jester', 600), H('witch', 'Witch', 600), H('horned', 'Horned', 650),
+  H('stovepipe', 'Stovepipe', 700), H('wizard', 'Wizard', 800), H('crown', 'Crown', 1000),
+];
+export const SKINS = [
+  { id: 'classic', name: 'Classic', price: 0, tint: null, swatch: '#6fae3a' },
+  { id: 'lime', name: 'Lime', price: 200, tint: '#b7f24b' },
+  { id: 'sky', name: 'Sky', price: 250, tint: '#4fa8e8' },
+  { id: 'tangerine', name: 'Tangerine', price: 250, tint: '#f28a2e' },
+  { id: 'rose', name: 'Rose', price: 300, tint: '#f06292' },
+  { id: 'grape', name: 'Grape', price: 300, tint: '#7e57c2' },
+  { id: 'teal', name: 'Teal', price: 300, tint: '#26a69a' },
+  { id: 'ember', name: 'Ember', price: 400, tint: '#d63a2a' },
+  { id: 'snow', name: 'Snow', price: 450, tint: '#f4f6f8' },
+  { id: 'midnight', name: 'Midnight', price: 500, tint: '#28304a' },
+  { id: 'gold', name: 'Gold', price: 750, tint: '#e6b422' },
+];
+
+const KEY = 'fff-shop';
+const state = { coins: 0, owned: ['classic'], hat: null, skin: 'classic' };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* storage blocked */ }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage blocked */ } };
+const listeners = [];
+const changed = () => { save(); for (const fn of listeners) fn(state); };
+
+export const shop = {
+  get coins() { return state.coins; },
+  get hat() { return state.hat; },
+  get skin() { return state.skin; },
+  owns: (id) => state.owned.includes(id),
+  onChange: (fn) => listeners.push(fn),
+  earn(n) { if (n > 0) { state.coins += n; changed(); } },
+  buy(item) {
+    if (shop.owns(item.id) || state.coins < item.price) return false;
+    state.coins -= item.price; state.owned.push(item.id); changed(); return true;
+  },
+  equipHat(id) { if (id && !shop.owns(id)) return; state.hat = id; changed(); },
+  equipSkin(id) { if (!shop.owns(id)) return; state.skin = id; changed(); },
+};
+
+/** Round payout for the player: bugs eaten and finishing place (0-based; ties share; null = unplaced). */
+export function roundPayout(bugs, place) {
+  const bugCoins = bugs * COINS_PER_BUG;
+  const placeCoins = bugs > 0 && place != null ? (PLACE_COINS[place] ?? 0) : 0;
+  return { bugCoins, placeCoins, total: bugCoins + placeCoins };
+}
+
+/** Dresses the player's frog in the equipped hat and skin, and keeps it in step with the shop. */
+export class FrogOutfit {
+  constructor(root, headBone, pond) {
+    this.head = headBone; this.pond = pond; this.kit = null; this.hatObj = null;
+    this.mats = [];
+    const seen = new Map();
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const own = (m) => {
+        if (!seen.has(m)) { const c = m.clone(); seen.set(m, c); if (c.color) this.mats.push({ m: c, base: c.color.clone() }); }
+        return seen.get(m);
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
+    });
+    shop.onChange(() => this.apply());
+    this.apply();
+  }
+  setKit(kit) { this.kit = kit; this.apply(); }
+  apply() {
+    const skin = SKINS.find(s => s.id === shop.skin) ?? SKINS[0];
+    const tint = skin.tint ? new THREE.Color(skin.tint) : null;
+    for (const { m, base } of this.mats) { m.color.copy(base); if (tint) m.color.lerp(tint, 0.6); }
+    const want = shop.hat;
+    if (this.hatObj?.userData.hatId === want) return;
+    if (this.hatObj) { this.hatObj.removeFromParent(); this.hatObj = null; }
+    const src = want && this.kit?.getObjectByName(want);
+    if (!src) return;
+    const hat = src.clone();
+    hat.position.set(0, 0, 0); hat.quaternion.identity(); hat.scale.setScalar(1);
+    hat.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    hat.userData.hatId = want;
+    this.head.add(hat);
+    this.pond?.addSubmersible?.(hat);
+    this.hatObj = hat;
+  }
+}
+
+/** Shop screen: tabs for hats and skins, buy with coins, tap an owned item to wear it. */
+export function initShopUI({ el, grid, coinEls, tabs, onClose }) {
+  let tab = 'hats';
+  const render = () => {
+    for (const c of coinEls) c.textContent = state.coins.toLocaleString();
+    for (const t of tabs) t.classList.toggle('on', t.dataset.tab === tab);
+    const items = tab === 'hats' ? [{ id: null, name: 'No hat', price: 0 }, ...HATS] : SKINS;
+    grid.innerHTML = '';
+    for (const it of items) {
+      const owned = it.id === null || shop.owns(it.id);
+      const worn = tab === 'hats' ? shop.hat === it.id : shop.skin === it.id;
+      const b = document.createElement('button');
+      b.className = 'shop-item' + (worn ? ' worn' : '') + (owned ? ' owned' : state.coins < it.price ? ' poor' : '');
+      const icon = tab === 'hats' ? `<span class="shop-ico">${it.id ? '🎩' : '🚫'}</span>`
+        : `<span class="shop-swatch" style="background:${it.swatch ?? it.tint}"></span>`;
+      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Wearing' : owned ? 'Wear' : '🪙 ' + it.price}</small>`;
+      b.addEventListener('click', () => {
+        if (!owned && !shop.buy(it)) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); return; }
+        tab === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);
+      });
+      grid.appendChild(b);
+    }
+  };
+  for (const t of tabs) t.addEventListener('click', () => { tab = t.dataset.tab; render(); });
+  el.querySelector('[data-close]').addEventListener('click', onClose);
+  shop.onChange(render);
+  render();
+  return { render };
+}

@@ -108,6 +108,21 @@
       background: rgba(255,255,255,0.08); color: #eef6e4; border: 2px solid rgba(238,246,228,0.35); }
     .btn-settings:hover { background: rgba(255,255,255,0.16); }
     .setup-card { max-width: 640px; }
+    .shop-card { max-width: 720px; }
+    .shop-card h2 { font: 900 38px/1 system-ui, sans-serif; color: #b7f24b; margin: 0 0 8px; }
+    .shop-wallet { font: 900 24px/1 system-ui, sans-serif; color: #ffd23a; margin: 0 0 6px; }
+    .shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-top: 16px;
+      max-height: 52vh; overflow: auto; padding: 4px; }
+    .shop-item { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 14px; cursor: pointer;
+      background: rgba(20,22,26,0.85); color: #eef6e4; border: 2px solid transparent; font: 600 14px/1.1 system-ui, sans-serif; }
+    .shop-item:hover { border-color: rgba(238,246,228,0.35); }
+    .shop-item small { color: #ffd23a; font-weight: 800; } .shop-item.owned small { color: #b7f24b; }
+    .shop-item.worn { border-color: #b7f24b; } .shop-item.poor { opacity: 0.5; }
+    .shop-ico { font-size: 28px; } .shop-swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); }
+    .shop-item.shake { animation: shake 0.3s; }
+    @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+    .ro-coins { font: 800 18px/1.3 system-ui, sans-serif; color: #ffd23a; margin: 10px 0 0; }
+    .ro-coins small { display: block; font-weight: 600; font-size: 13px; color: #eef6e4; opacity: 0.75; }
     .setup-card h2 { font: 900 38px/1 system-ui, sans-serif; color: #b7f24b; margin: 0 0 18px; }
     .setup-label { font-weight: 800; opacity: 0.85; margin: 0 0 8px; }
     .seg { display: inline-flex; gap: 6px; background: rgba(255,255,255,0.06); padding: 5px; border-radius: 30px; }
@@ -326,8 +341,19 @@
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
         <button class="btn-settings" id="btnOnline">Play with friends</button>
+        <button class="btn-settings" id="btnShop">Shop · 🪙 <span class="coin-count">0</span></button>
         <button class="btn-settings" id="btnSettings">Settings</button>
       </div>
+    </div>
+  </div>
+  <div class="title" id="shop" hidden>
+    <div class="title-card shop-card">
+      <h2>Shop</h2>
+      <p class="shop-wallet">🪙 <span class="coin-count">0</span> coins</p>
+      <p class="setup-note">Earn 10 coins per bug each round, plus 100 / 50 / 25 for finishing 1st / 2nd / 3rd.</p>
+      <div class="seg"><button data-tab="hats">Hats</button><button data-tab="skins">Skins</button></div>
+      <div class="shop-grid" id="shopGrid"></div>
+      <div class="title-buttons"><button class="btn-settings" data-close>Back</button></div>
     </div>
   </div>
   <div class="title" id="setup" hidden>
@@ -451,6 +477,7 @@
       <h2 id="roTitle">Time's up!</h2>
       <p id="roSub"></p>
       <table class="ro-table" id="roTable"></table>
+      <p class="ro-coins" id="roCoins"></p>
       <div class="ro-buttons">
         <button id="btnRoMenu" class="btn-play" hidden>Main menu</button>
         <button id="btnNextRound" class="btn-play">Next round</button>
