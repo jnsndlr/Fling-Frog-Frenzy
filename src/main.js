@@ -3186,9 +3186,18 @@ function hostNetTick(dt) {
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
       (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0)
         | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0) | (st.burning ? 128 : 0),
-      fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10]),
+      fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10,
+      ...tongueEntry(fcs[i])]),
     hz: hazardSnapshot(frogs, preys),
   });
+}
+
+// Tongue: 0 in, 1 stuck (slingshot / pad catch), 2 darting at a bug; plus where it's stuck.
+function tongueEntry(fc) {
+  if (!fc) return [0, 0, 0, 0];
+  const pin = fc.tonguePin.active, dart = !pin && fc.tongueAnim.active;
+  const v = pin ? fc.tonguePin.worldAnchor : dart ? fc.tongueAnim.worldTarget : null;
+  return v ? [pin ? 1 : 2, r2(v.x), r2(v.y), r2(v.z)] : [0, 0, 0, 0];
 }
 
 // Pads: x, z, sink, shrink, fold, heat, stone. Only changed pads go out (a full set every 2 s).
@@ -3230,15 +3239,22 @@ const _pv = new THREE.Vector3();
 function puppetFrog(li, out) {
   const a = snapPrev?.f[hostIndex(li)], b = snapNext?.f[hostIndex(li)];
   if (!b) return null;
-  const k = a ? THREE.MathUtils.clamp((performance.now() - INTERP_DELAY - snapPrev.at) / Math.max(1, snapNext.at - snapPrev.at), 0, 1.5) : 1;
+  const delay = li === 0 ? 0 : INTERP_DELAY; // your own frog: newest snapshot, extrapolated
+  const k = a ? THREE.MathUtils.clamp((performance.now() - delay - snapPrev.at) / Math.max(1, snapNext.at - snapPrev.at), 0, 1.5) : 1;
   const A = a ?? b;
   out.set(A[0] + (b[0] - A[0]) * k, A[1] + (b[1] - A[1]) * k, A[2] + (b[2] - A[2]) * k);
   let dy = b[3] - A[3]; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-  return { yaw: A[3] + dy * Math.min(k, 1), flags: b[4], bugs: b[5] };
+  let yaw = A[3] + dy * Math.min(k, 1);
+  if (li === 0 && pred) {
+    if (pred.flying) { out.copy(pred.pos); yaw = Math.atan2(pred.vel.x, pred.vel.z); }
+    else out.add(pred.off);
+  }
+  return { yaw, flags: b[4], bugs: b[5] };
 }
-function applyPuppet() {
+function applyPuppet(dt = 0) {
   if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
   roundLeft = snapNext.clock;
+  stepPrediction(dt);
   const frogs = [frogState, ...rivals.bots];
   frogs.forEach((st, li) => {
     // Parked as "eaten" so local physics, hazards and bugs leave it alone.
@@ -3254,8 +3270,59 @@ function applyPuppet() {
     else if (st.burning) frogBurn.reset(st);
     const fc = li === 0 ? frogController : st.fc;
     if (fc) fc.bugsEaten = p.bugs;
+    if (fc && !(li === 0 && clientDrag)) puppetTongue(fc, li, snapNext.f[hostIndex(li)]);
   });
 }
+// Tongues follow the host: stuck to a pad / slingshot anchor, or a dart at a bug.
+const tongueWas = [];
+const _tng = new THREE.Vector3();
+function puppetTongue(fc, li, e) {
+  const mode = e?.[8] ?? 0, was = tongueWas[li] ?? 0;
+  tongueWas[li] = mode;
+  if (mode === 1) fc.pinTongueTo(_tng.set(e[9], e[10], e[11]));
+  else if (mode === 2 && was !== 2) fc.dartTongue(_tng.set(e[9], e[10], e[11]));
+  else if (mode !== 1 && fc.tonguePin.active) fc.releaseTongue();
+}
+
+// Your own fling flies right away on your screen (same launch maths as the host), then
+// hands over to the host's frog once its snapshots show it in the air.
+let pred = null;
+const PRED_MAX = 0.45; // s to wait for the host before giving up on the guess
+function startPrediction(dx, dz, p) {
+  const e = snapNext?.f[net.seat];
+  if (!e || (e[4] & (2 | 4 | 64)) || !rivals) return;
+  const vel = rivals._launchVel(null, dx, dz, Math.min(p, 1), new THREE.Vector3());
+  pred = { pos: new THREE.Vector3(e[0], e[1], e[2]), vel, floorY: e[1], t: 0, flying: true, off: new THREE.Vector3() };
+}
+function stepPrediction(dt) {
+  if (!pred) return;
+  pred.t += dt;
+  if (pred.flying) {
+    const host = snapNext.f[net.seat];
+    const confirmed = host && (host[4] & 2) && snapNext.at > performance.now() - 200;
+    if (confirmed || pred.t > PRED_MAX) {
+      const guess = pred;
+      pred = null;
+      const h = puppetFrog(0, _predH); // the host's frog, without the guess
+      if (!h) return;
+      guess.off.copy(guess.pos).sub(_predH);
+      guess.flying = false;
+      pred = guess;
+      return;
+    }
+    const P = rivals.ctx.physics;
+    pred.vel.y -= P.GRAVITY * dt;
+    pred.pos.y = Math.max(pred.floorY, pred.pos.y + pred.vel.y * dt);
+    const travel = P.dragDistanceFactor(dt);
+    pred.pos.x += pred.vel.x * travel; pred.pos.z += pred.vel.z * travel;
+    const drag = Math.exp(-P.FLING.drag * dt);
+    pred.vel.x *= drag; pred.vel.z *= drag;
+    return;
+  }
+  pred.off.multiplyScalar(Math.exp(-10 * dt)); // ease the guess into the host's frog
+  if (pred.off.lengthSq() < 1e-4) pred = null;
+}
+const _predH = new THREE.Vector3();
 function poseFromPuppet() {
   if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
   const frogs = [frogState, ...rivals.bots];
@@ -3301,8 +3368,13 @@ function clientPointerMove(e) {
   clientDrag.dx = px; clientDrag.dz = pz; clientDrag.p = Math.min(d / MAX_PULL, 1);
   if (d > 0.18) {
     powerArrows.visible = true;
-    updatePowerArrows(frogState.pos, _pv.set(px / d, 0, pz / d), clientDrag.p, frogState.pos.y);
-  } else powerArrows.visible = false;
+    const pad = snapNext?.f[net.seat]?.[6] ?? -1;
+    const baseY = pad >= 0 && lilyPads.pads[pad] ? lilyPads.surfaceY(pad) : frogState.pos.y - 0.04;
+    _cAnchor.set(clientDrag.ox, baseY, clientDrag.oz);
+    _pv.set(px / d, 0, pz / d);
+    updatePowerArrows(_cAnchor, _pv, clientDrag.p, baseY);
+    updateFireArrows(_cAnchor, _pv, clientDrag.p, baseY);
+  } else { powerArrows.visible = false; updateFireArrows(null, null, null, 0); }
 }
 function clientPointerUp(e) {
   if (!clientDrag || e.pointerId !== clientDrag.id) return;
@@ -3312,7 +3384,8 @@ function clientPointerUp(e) {
   frogController?.releaseTongue();
   frogController?.setPullStrength(0);
   powerArrows.visible = false;
-  if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); }
+  updateFireArrows(null, null, null, 0);
+  if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); startPrediction(dx, dz, p); }
 }
 
 // Friend: pads and bugs ease toward the host's latest values (no local pad or bug simulation).
