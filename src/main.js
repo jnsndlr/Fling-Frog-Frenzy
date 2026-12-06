@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { takeLoss } from './Fairness.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
+import { encodeFields, applyFields } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -1612,10 +1613,13 @@ function animate(now) {
     const safe = frogState.graceT > 0 || powerUps.active.has('camo');
     // Hazards hunt any frog: refresh each frog's prey view, pick a target while idle.
     frogState.pullT = frogState.isPulling ? (frogState.pullT ?? 0) + dt : 0;
-    preyView(playerPrey, frogState, safe);
-    for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
-    if (bass && (bass.state === 'lurk' || !bassPrey)) bassPrey = pickBassPrey();
-    if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
+    if (net.role === 'client') mirrorPrey();
+    else {
+      preyView(playerPrey, frogState, safe);
+      for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
+      if (bass && (bass.state === 'lurk' || !bassPrey)) bassPrey = pickBassPrey();
+      if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
+    }
     // Never bite a frog that's still dazed: call off a strike already lined up on it.
     if (bassPrey?.stunned && !bassPrey.bassReady && (bass.state === 'stalk' || bass.state === 'warn')) { bass.onWarnCancel?.(); bass._go('lurk'); }
     if (bass) bass.setLava(theme.lavaMix > 0.5);
@@ -3089,6 +3093,7 @@ function hostNetTick(dt) {
   const frogs = [frogState, ...rivals.bots];
   const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
   const fcs = [frogController, ...rivals.bots.map(b => b.fc)];
+  const preys = [playerPrey, ...rivals.bots.map(b => b.prey)];
   const pads = lilyPads.pads, full = (padKeyT -= SNAP_INTERVAL) <= 0;
   if (full) padKeyT = 2;
   const p = [];
@@ -3103,8 +3108,10 @@ function hostNetTick(dt) {
     b: bugs ? bugs.bugs.map(g => g.alive && g.mesh.visible
       ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
-      (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0),
-      fcs[i]?.bugsEaten ?? 0]),
+      (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0)
+        | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0),
+      fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10]),
+    hz: hazardSnapshot(frogs, preys),
   });
 }
 
@@ -3128,6 +3135,7 @@ net.on('snap', (m) => {
   m.at = performance.now();
   if (m.pn === lilyPads.pads.length) for (const e of m.p) padTarget[e[0]] = e;
   if (m.b) bugTarget = m.b;
+  if (m.hz) applyHazards(m.hz);
   snapPrev = snapNext; snapNext = m;
 });
 net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
@@ -3239,4 +3247,64 @@ function puppetBugs(dt) {
     g.mixer?.update(dt * (g.flying ? 1 : 0.5));
     g.trail?.update(dt, g);
   });
+}
+
+// --- Hazards: hawk, bass, snake, whirlpool and eruption follow the host ---
+// The host sends each hazard's plain state fields plus which frog it's after; the friend copies
+// them in and keeps running the hazard, chasing stand-in "prey" that mirror the host's frogs.
+const preyIndex = (prey, preys) => { const i = preys.indexOf(prey); return i; };
+function hazardSnapshot(frogs, preys) {
+  const hz = {};
+  if (hawk) { hz.hk = encodeFields(hawk); hz.hp = preyIndex(hawkPrey, preys); }
+  if (bass) { hz.bs = encodeFields(bass); hz.bp = preyIndex(bassPrey, preys); }
+  if (snake) { hz.sn = encodeFields(snake); hz.sv = snake.root.visible; hz.sp = snake.prey ? frogs.indexOf(snake.prey) : -1; }
+  hz.wp = encodeFields(whirlpool);
+  hz.er = encodeFields(eruption);
+  hz.ev = eruption.vents.map(v => [r2(v.x), r2(v.z), r2(v.r), r2(v.at), v.open ? 1 : 0, r2(v.spout)]);
+  hz.eb = eruption.burning.map(b => [b.i, r2(b.t)]);
+  return hz;
+}
+
+// Friend: stand-in prey, one per local frog, refreshed from the host's frog entries.
+const proxyPrey = [];
+function proxyFor(li) {
+  const frogs = [frogState, ...(rivals?.bots ?? [])];
+  const st = frogs[li];
+  if (!st) return null;
+  const p = proxyPrey[li] ??= { pos: st.pos, bot: li === 0 ? null : st };
+  p.pos = st.pos;
+  const e = snapNext?.f[hostIndex(li)];
+  if (e) {
+    const fl = e[4];
+    p.inWater = !!(fl & 4); p.available = !!(fl & 16); p.onShore = !!(fl & 32); p.eaten = !!(fl & 64);
+    p.grounded = !(fl & 2) && !(fl & 4);
+    p.padIndex = e[6] ?? -1; p.idleT = e[7] ?? 0; p.count = e[5] ?? 0;
+    p.stunned = false; p.bassReady = false; p.pullHunt = false;
+  }
+  return p;
+}
+let lastHz = null;
+function mirrorPrey() {
+  if (!lastHz) { bassPrey = hawkPrey = null; return; }
+  bassPrey = lastHz.bp >= 0 ? proxyFor(hostIndex(lastHz.bp)) : null;
+  hawkPrey = lastHz.hp >= 0 ? proxyFor(hostIndex(lastHz.hp)) : null;
+  if (snake && lastHz.sp >= 0) snake.prey = proxyFor(hostIndex(lastHz.sp));
+}
+function applyHazards(hz) {
+  lastHz = hz;
+  if (!netMatchStarted) return;
+  if (hawk && hz.hk) applyFields(hawk, hz.hk);
+  if (bass && hz.bs) applyFields(bass, hz.bs);
+  if (snake && hz.sn) {
+    applyFields(snake, hz.sn);
+    snake.root.visible = !!hz.sv;
+    snake.prey = hz.sp >= 0 ? proxyFor(hostIndex(hz.sp)) : null;
+  }
+  if (hz.wp) applyFields(whirlpool, hz.wp);
+  if (hz.er) applyFields(eruption, hz.er);
+  hz.ev?.forEach((e, i) => {
+    const v = eruption.vents[i];
+    if (v) { v.x = e[0]; v.z = e[1]; v.r = e[2]; v.at = e[3]; v.open = !!e[4]; v.spout = e[5]; }
+  });
+  hz.eb?.forEach((e, i) => { const b = eruption.burning[i]; if (b) { b.i = e[0]; b.t = e[1]; } });
 }
