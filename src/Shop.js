@@ -30,10 +30,16 @@ export const SKINS = [
   { id: 'midnight', name: 'Midnight', price: 500, tint: '#28304a' },
   { id: 'gold', name: 'Gold', price: 750, tint: '#e6b422' },
   // Painted skins: full texture sets in public/skins/<id>/ that replace the frog's skin and eyelid maps.
-  ...[['cow', 'Cow', 600], ['tortoise', 'Tortoise', 700], ['macaw', 'Macaw', 800], ['ice', 'Ice', 900],
+  ...[['cow', 'Cow', 600], ['tortoise', 'Tortoise', 700], ['macaw', 'Macaw', 800], ['maccaw-2', 'Maccaw 2', 800], ['ice', 'Ice', 900],
     ['flame', 'Flame', 1000], ['atlantean', 'Atlantean', 1200],
     ['leopard', 'Leopard', 800], ['tiger', 'Tiger', 900], ['rainbow', 'Rainbow', 1000],
-    ['mermaid', 'Mermaid', 1100], ['iridescent', 'Iridescent', 1200], ['techno', 'Techno', 1400]]
+    ['mermaid', 'Mermaid', 1100], ['iridescent', 'Iridescent', 1200], ['techno', 'Techno', 1400],
+    ['emperor-penguin', 'Emperor Penguin', 800], ['roman', 'Roman', 1200], ['horned-frog', 'Horned Frog', 800],
+    ['acid-trip', 'Acid Trip', 1000], ['groovy', 'Groovy', 1000], ['hypno', 'Hypno', 1000],
+    ['lily-vein', 'Lily Vein', 800], ['cobalt-dart', 'Cobalt Dart', 800], ['ember-band', 'Ember Band', 1000],
+    ['calico-koi', 'Calico Koi', 900], ['honeycomb', 'Honeycomb', 1000], ['midnight-ripple', 'Midnight Ripple', 1200],
+    ['crystal', 'Crystal', 1200], ['glitter', 'Glitter', 1100], ['giraffe', 'Giraffe', 800],
+    ['sequin', 'Sequin', 1300], ['purple-red-dart', 'Purple-Red Dart', 900], ['yellow-green-dart', 'Yellow-Green Dart', 900]]
     .map(([id, name, price]) => ({ id, name, price, tint: null, tex: `./skins/${id}/`, swatch: `url(./skins/${id}/swatch.jpg) center/cover` })),
 ];
 

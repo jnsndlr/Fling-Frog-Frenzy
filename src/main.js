@@ -2979,6 +2979,7 @@ initShopUI({
 });
 document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
 window.__shop = shop;
+document.getElementById('btnCoins1000').addEventListener('click', () => shop.earn(1000)); // debug
 const settingsEl = document.getElementById('settings');
 const openSettings = (open) => {
   settingsEl.hidden = !open;
