@@ -147,20 +147,40 @@
     .online-msg { min-height: 1.3em; font-weight: 700; color: #ffd23a; margin: 10px 0 0; }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
-    .vols { display: grid; gap: 14px; max-width: 480px; }
-    .vols label { display: grid; grid-template-columns: 130px 1fr 44px; align-items: center; gap: 12px; font: 700 15px system-ui, sans-serif; }
-    .vols input { accent-color: #8fd36a; width: 100%; }
-    .vols output { text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
+    .vols { display: grid; gap: 10px; }
+    .vols label { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr 76px; align-items: center; gap: 20px;
+      padding: 14px 26px; border-radius: 18px; background: rgba(4,22,18,0.45); border: 1px solid rgba(183,242,75,0.12);
+      font: 900 22px/1 'Super Frog', system-ui, sans-serif; color: #fff; }
+    .vols output { text-align: right; font: 900 24px/1 'Super Frog', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    .vols input { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; border-radius: 8px; margin: 0; cursor: pointer;
+      background: linear-gradient(#b7f24b, #b7f24b) 0 / var(--pct, 100%) 100% no-repeat, rgba(0,0,0,0.35);
+      box-shadow: 0 0 10px rgba(183,242,75,0.35); }
+    .vols input::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; border-radius: 50%; background: #c5f75e;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45), inset 0 -3px 0 rgba(60,110,10,0.35); }
+    .vols input::-moz-range-thumb { width: 30px; height: 30px; border: 0; border-radius: 50%; background: #c5f75e; box-shadow: 0 2px 6px rgba(0,0,0,0.45); }
+    @media (max-width: 600px) { .vols label { grid-template-columns: 1fr 60px; padding: 12px 16px; font-size: 18px; }
+      .vols input { grid-column: 1 / -1; grid-row: 2; } }
     .pause { z-index: 30; backdrop-filter: blur(3px); }
     .settings-card { position: relative; width: min(900px, 100%); max-height: calc(100vh - 32px); overflow: auto; color: #eef6e4;
-      background: #16201a; border: 1px solid rgba(183,242,75,0.25); border-radius: 18px; padding: 20px 24px 24px;
-      box-shadow: 0 24px 60px rgba(0,0,0,0.6); animation: cardIn 0.3s cubic-bezier(.3,1.4,.5,1); }
-    .settings-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0;
-      background: rgba(255,255,255,0.08); color: #eef6e4; font-size: 16px; cursor: pointer; }
-    .settings-tabs { display: flex; gap: 6px; margin-bottom: 18px; }
-    .stab { font: 800 15px/1 system-ui, sans-serif; padding: 10px 18px; border-radius: 10px; border: 0; cursor: pointer;
-      background: transparent; color: rgba(238,246,228,0.6); }
-    .stab.active { background: #b7f24b; color: #17300a; }
+      background: linear-gradient(180deg, rgba(22,64,56,0.94), rgba(12,44,40,0.96)); border: 2px solid #b7f24b; border-radius: 40px;
+      padding: 26px clamp(16px, 4vw, 48px) 30px;
+      box-shadow: 0 0 22px rgba(183,242,75,0.45), inset 0 0 24px rgba(183,242,75,0.12), 0 24px 60px rgba(0,0,0,0.6);
+      animation: cardIn 0.3s cubic-bezier(.3,1.4,.5,1); }
+    .settings-title { font: 900 clamp(34px, 6vw, 64px)/1 'Super Frog', system-ui, sans-serif; color: #b7f24b; text-align: center;
+      margin: 4px 50px 22px; text-shadow: 0 4px 0 #3d6e10, 0 8px 16px rgba(0,0,0,0.5); }
+    .settings-close { position: absolute; top: 20px; right: 20px; width: 50px; height: 50px; border-radius: 50%; cursor: pointer;
+      background: rgba(4,22,18,0.55); border: 1px solid rgba(238,246,228,0.2); color: #fff; font: 900 22px/1 system-ui, sans-serif; }
+    .settings-close:hover { background: rgba(255,255,255,0.12); }
+    .settings-tabs { display: flex; gap: 12px; justify-content: center; margin-bottom: 26px; flex-wrap: wrap; }
+    .stab { font: 900 20px/1 'Super Frog', system-ui, sans-serif; padding: 14px 0; flex: 0 1 220px; border-radius: 30px; cursor: pointer;
+      background: rgba(4,22,18,0.45); border: 2px solid rgba(238,246,228,0.18); color: #fff; }
+    .stab:hover { background: rgba(255,255,255,0.1); }
+    .stab.active { background: #b7f24b; border-color: #d6ff7a; color: #17300a; box-shadow: 0 0 14px rgba(183,242,75,0.5); }
+    .settings[data-mode="help"] .stab[data-mode="settings"], .settings[data-mode="settings"] .stab[data-mode="help"] { display: none; }
+    .settings-foot { text-align: center; margin-top: 30px; }
+    .settings-back { font: 900 24px/1 'Super Frog', system-ui, sans-serif; padding: 16px 0; width: min(300px, 100%); border-radius: 40px;
+      cursor: pointer; background: rgba(4,22,18,0.45); border: 2px solid rgba(238,246,228,0.35); color: #fff; }
+    .settings-back:hover { background: rgba(255,255,255,0.1); }
     .gfx { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
     .gfx-opt { text-align: left; font: 500 14px/1.4 system-ui, sans-serif; color: #eef6e4; padding: 14px; border-radius: 12px; cursor: pointer;
       background: rgba(255,255,255,0.06); border: 2px solid transparent; }
@@ -170,7 +190,7 @@
     .goal { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 18px; }
     .goal div { background: rgba(255,255,255,0.06); border-radius: 12px; padding: 12px; font-size: 14px; line-height: 1.4; }
     .goal b { display: block; font-size: 16px; margin-bottom: 4px; }
-    .sh { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.6; }
+    .sh { margin: 0 0 12px 6px; font: 800 16px/1 system-ui, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.65; }
     .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
     .shot { margin: 0; }
     .shot .frame { position: relative; border-radius: 12px; overflow: hidden; border: 3px solid #f4efd9;
@@ -360,6 +380,7 @@
         <button class="btn-settings" id="btnOnline">Play with friends</button>
         <button class="btn-settings" id="btnShop">Shop · 🪙 <span class="coin-count">0</span></button>
         <button class="btn-settings" id="btnSettings">Settings</button>
+        <button class="btn-settings" id="btnHelp">Help</button>
       </div>
     </div>
   </div>
@@ -414,6 +435,7 @@
       <div class="title-buttons">
         <button class="btn-play" id="btnResume">Resume</button>
         <button class="btn-settings" id="btnPauseSettings">Settings</button>
+        <button class="btn-settings" id="btnPauseHelp">Help</button>
         <button class="btn-settings" id="btnQuit">Quit to title</button>
       </div>
     </div>
@@ -421,12 +443,18 @@
   <div class="settings" id="settings" hidden>
     <div class="settings-card">
       <button class="settings-close" id="btnSettingsClose" title="Close (Esc)">✕</button>
+      <h2 class="settings-title">Fling Frog Frenzy</h2>
       <div class="settings-tabs">
-        <button class="stab active" data-stab="objectives">Objectives</button>
-        <button class="stab" data-stab="controls">Controls</button>
-        <button class="stab" data-stab="graphics">Graphics</button>
-        <button class="stab" data-stab="audio">Audio</button>
+        <button class="stab" data-stab="objectives" data-mode="help">Objectives</button>
+        <button class="stab" data-stab="controls" data-mode="help">Controls</button>
+        <button class="stab" data-stab="game" data-mode="settings">Game</button>
+        <button class="stab" data-stab="graphics" data-mode="settings">Graphics</button>
+        <button class="stab" data-stab="audio" data-mode="settings">Audio</button>
       </div>
+      <section class="spanel" data-spanel="game">
+        <h3 class="sh">Game</h3>
+        <p class="keys-extra">More game options are coming soon.</p>
+      </section>
       <section class="spanel" data-spanel="audio">
         <h3 class="sh">Volume</h3>
         <div class="vols" id="volSliders">
@@ -445,7 +473,7 @@
         </div>
         <p class="keys-extra">If the game stutters when the hawk, bass, whirlpool or eruption show up, try Medium or Low.</p>
       </section>
-      <section class="spanel active" data-spanel="objectives">
+      <section class="spanel" data-spanel="objectives">
         <div class="goal">
           <div><b>🪰 Eat the most bugs</b>Each round lasts 3 minutes. Whoever has eaten the most bugs when the buzzer sounds wins the round.</div>
           <div><b>🏆 3 rounds, points</b>1st place scores 3 points, 2nd scores 2, 3rd scores 1. Most points after 3 rounds wins the match.</div>
@@ -495,6 +523,7 @@
         </div>
         <p class="keys-extra">Touch: drag from your frog to fling, tap the <b>Tongue</b> and <b>Puff</b> buttons · <kbd>F</kbd> demo fling · drag the empty pond to orbit the camera · <kbd>`</kbd> tuning panel</p>
       </section>
+      <div class="settings-foot"><button class="settings-back" id="btnSettingsBack">Back</button></div>
     </div>
   </div>
   <div class="buzzer" id="buzzer" hidden>BZZZT!</div>

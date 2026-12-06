@@ -3013,18 +3013,25 @@ document.getElementById('btnShop').addEventListener('click', () => { titleEl.hid
 window.__shop = shop;
 document.getElementById('btnCoins1000').addEventListener('click', () => { shop.earn(1000); showerCoins(1000); }); // debug
 const settingsEl = document.getElementById('settings');
-const openSettings = (open) => {
+const openSettings = (open, mode = 'settings') => {
   settingsEl.hidden = !open;
+  if (open) {
+    settingsEl.dataset.mode = mode;
+    const first = settingsEl.querySelector(`.stab[data-mode="${mode}"]`);
+    if (first) first.click();
+  }
   if (open && titleVoiceT && Math.random() < 0.6) voices.later(1.2, () => { if (!settingsEl.hidden) voices.quip('settings', { force: true }); });
 };
 for (const input of document.querySelectorAll('#volSliders input')) {
   const kind = input.dataset.vol, out = input.nextElementSibling;
-  const show = () => { out.textContent = input.value + '%'; };
+  const show = () => { out.textContent = input.value + '%'; input.style.setProperty('--pct', input.value + '%'); };
   input.value = Math.round(getVolume(kind) * 100); show();
   input.addEventListener('input', () => { setVolume(kind, input.value / 100); show(); });
 }
 document.getElementById('btnSettings').addEventListener('click', () => openSettings(true));
+document.getElementById('btnHelp').addEventListener('click', () => openSettings(true, 'help'));
 document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
+document.getElementById('btnSettingsBack').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
 // --- Pause menu (Esc) ---
 const pauseEl = document.getElementById('pause');
@@ -3034,6 +3041,7 @@ const setPaused = (p) => {
 };
 document.getElementById('btnResume').addEventListener('click', () => setPaused(false));
 document.getElementById('btnPauseSettings').addEventListener('click', () => openSettings(true));
+document.getElementById('btnPauseHelp').addEventListener('click', () => openSettings(true, 'help'));
 document.getElementById('btnQuit').addEventListener('click', () => location.reload());
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
