@@ -2645,6 +2645,10 @@ function endRound() {
   if (gloater) voices.later(decided ? 12 : 8, () => barkFor(gloater.self, gloat, true)); // after the narrator
   buzzerEl.hidden = false;
   setTimeout(() => { buzzerEl.hidden = true; roundOverEl.hidden = false; }, BUZZER_FREEZE * 1000);
+  if (net.role === 'client') { // only the host moves the match on
+    btnNextRound.hidden = btnRound3.hidden = btnPlayAgain.hidden = true;
+    document.getElementById('roSub').textContent += ' · waiting for the host…';
+  }
 }
 
 /** Reset bugs, positions and pads for a fresh round (bug counts reset; match points kept). */
@@ -2669,6 +2673,8 @@ function startRound() {
   respawnFrog();
   rivals?.reset(frogState);
   updateScoreBoard(1);
+  // Online: friends start the same round (fresh = match points were just reset).
+  if (net.role === 'host') net.send({ t: 'round', n: roundNumber, ex: exhibition, fresh: scoreFrogs.every(f => f.points === 0) });
 }
 function newMatch() {
   roundNumber = 1; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
@@ -2689,7 +2695,7 @@ function startAtRound(n) {
   setPips();
   startRound();
 }
-for (const n of [1, 2, 3]) document.getElementById('btnStartR' + n)?.addEventListener('click', () => startAtRound(n));
+for (const n of [1, 2, 3]) document.getElementById('btnStartR' + n)?.addEventListener('click', () => { if (net.role !== 'client') startAtRound(n); });
 {
   const q = parseInt(new URLSearchParams(location.search).get('round'), 10);
   if (q >= 2 && q <= MATCH_ROUNDS) { roundNumber = q; roundLabelEl.textContent = `R${q}`; resetEruption(q); }
@@ -3136,7 +3142,7 @@ function hostNetTick(dt) {
     p.push([i, ...e]);
   }
   net.send({
-    t: 'snap', clock: r2(roundLeft), pn: pads.length, p,
+    t: 'snap', clock: r2(roundLeft), rn: roundNumber, rx: exhibition, pn: pads.length, p,
     b: bugs ? bugs.bugs.map(g => g.alive && g.mesh.visible
       ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
@@ -3168,6 +3174,7 @@ net.on('snap', (m) => {
   if (m.pn === lilyPads.pads.length) for (const e of m.p) padTarget[e[0]] = e;
   if (m.b) bugTarget = m.b;
   if (m.hz) applyHazards(m.hz);
+  if (netMatchStarted && m.rn && (m.rn !== roundNumber || !!m.rx !== exhibition)) followRound(m.rn, m.rx, false); // missed a round message
   snapPrev = snapNext; snapNext = m;
 });
 net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
@@ -3340,3 +3347,12 @@ function applyHazards(hz) {
   });
   hz.eb?.forEach((e, i) => { const b = eruption.burning[i]; if (b) { b.i = e[0]; b.t = e[1]; } });
 }
+
+// Friend: the host decides when rounds start (Next round, Play again, debug jumps).
+function followRound(n, ex, fresh) {
+  if (net.role !== 'client' || !netMatchStarted) return;
+  roundNumber = n; exhibition = !!ex;
+  if (fresh) { matchDone = false; matchChamps = []; matchShown = false; for (const f of scoreFrogs) f.points = 0; setPips(); }
+  startRound();
+}
+net.on('round', (m) => followRound(m.n, m.ex, m.fresh));
