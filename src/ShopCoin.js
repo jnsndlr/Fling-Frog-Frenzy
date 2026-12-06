@@ -49,3 +49,31 @@ export function initShopCoin(canvas) {
   };
   requestAnimationFrame(tick);
 }
+
+// Price-tag coins: bake one full spin of the frog coin into a sprite strip once, so every Shop tile can show the
+// real coin without its own WebGL context. CSS steps through the strip on hover (see .shop-item .coin).
+const SPRITE_FRAMES = 24, SPRITE_PX = 96;
+export function bakeCoinSprite() {
+  new GLTFLoader().loadAsync('./frog-coin.glb').then(g => {
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(SPRITE_PX * SPRITE_FRAMES, SPRITE_PX, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.setScissorTest(true);
+    const scene = new THREE.Scene();
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 1.2;
+    scene.add(new THREE.HemisphereLight(0xfff6d8, 0x553311, 1.0));
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+    camera.position.z = 4.2;
+    scene.add(g.scene);
+    for (let i = 0; i < SPRITE_FRAMES; i++) {
+      renderer.setViewport(i * SPRITE_PX, 0, SPRITE_PX, SPRITE_PX);
+      renderer.setScissor(i * SPRITE_PX, 0, SPRITE_PX, SPRITE_PX);
+      g.scene.rotation.set(0.12, (i / SPRITE_FRAMES) * Math.PI * 2, 0);
+      renderer.render(scene, camera);
+    }
+    document.documentElement.style.setProperty('--coin-sprite', `url(${renderer.domElement.toDataURL('image/png')})`);
+    renderer.dispose(); renderer.forceContextLoss();
+  }).catch(err => console.warn('coin sprite bake failed', err));
+}

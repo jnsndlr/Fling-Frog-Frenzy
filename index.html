@@ -114,8 +114,8 @@
       margin-top: 44px; padding-top: 34px; }
     .shop-card > * { flex: none; }
     .shop-title { position: absolute; top: 0; left: 50%; transform: translate(-50%, -62%); margin: 0; padding: 0 22px;
-      font: 900 clamp(40px, 6vw, 66px)/1 'Super Frog', system-ui, sans-serif; color: #b7f24b; white-space: nowrap;
-      text-shadow: 0 4px 0 #3d6e10, 0 8px 16px rgba(0,0,0,0.5), 0 0 18px rgba(183,242,75,0.35); }
+      font: 900 clamp(40px, 6vw, 66px)/1 'Super Frog', system-ui, sans-serif; color: #fff; white-space: nowrap;
+      text-shadow: 0 4px 0 #24362c, 0 8px 16px rgba(0,0,0,0.55); }
     .shop-wallet { display: inline-flex; align-items: center; gap: 12px; align-self: center; margin: 0 0 10px; padding: 6px 26px 6px 8px;
       font: 700 clamp(24px, 3.4vw, 36px)/1 'Fredoka', system-ui, sans-serif; color: #ffd23a; text-shadow: 0 3px 0 #8a5a00;
       background: rgba(4,22,18,0.6); border: 2px solid #b7f24b; border-radius: 40px; box-shadow: 0 0 14px rgba(183,242,75,0.4); }
@@ -137,7 +137,10 @@
       text-shadow: 0 2px 2px rgba(0,0,0,0.5); transition: transform 0.12s, border-color 0.12s; }
     .shop-item:hover { border-color: rgba(238,246,228,0.4); transform: translateY(-2px); }
     .shop-item b { font-weight: 700; }
-    .shop-item small { display: inline-flex; align-items: center; gap: 6px; color: #ffd23a; font: 900 clamp(17px, 2vw, 22px)/1 'Super Frog', system-ui, sans-serif; }
+    .shop-item small { display: inline-flex; align-items: center; gap: 6px; color: #b7f24b; font: 700 clamp(17px, 2vw, 22px)/1 'Fredoka', system-ui, sans-serif; }
+    .price-coin { width: 1.3em; height: 1.3em; border-radius: 0; box-shadow: none; background: var(--coin-sprite, radial-gradient(circle, #ffd23a 60%, transparent 62%)) 0 0 / 2400% 100% no-repeat; }
+    .shop-item:hover .price-coin, .shop-item:focus-visible .price-coin { animation: coinSpin 2s steps(24, jump-none) infinite; }
+    @keyframes coinSpin { to { background-position: 100% 0; } }
     .shop-item.owned { background: rgba(4,22,18,0.78); }
     .shop-item.owned small { color: #b7f24b; }
     .shop-item.worn { background: linear-gradient(180deg, #6cb52a, #3f7f17); border-color: #d6ff7a;
@@ -145,9 +148,32 @@
     .shop-item.worn small { background: #b7f24b; color: #17300a; text-shadow: none; padding: 5px 16px; border-radius: 16px;
       font: 800 17px/1 'Fredoka', system-ui, sans-serif; }
     .shop-item.poor { opacity: 0.55; }
-    .shop-hat { display: block; width: min(100%, 88px); height: 56px; object-fit: contain; }
+    .shop-hat { flex: none; display: block; width: min(100%, 88px); height: 56px; object-fit: contain; }
     .shop-ico { font-size: 38px; line-height: 1; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.5)); }
-    .shop-swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); box-shadow: 0 3px 6px rgba(0,0,0,0.5); }
+    .shop-swatch { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); box-shadow: 0 3px 6px rgba(0,0,0,0.5); }
+    /* Buy preview: tapping an unowned item opens this over the grid; nothing is bought until Buy. */
+    .shop-buy { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; border-radius: 40px;
+      background: rgba(4,18,14,0.7); backdrop-filter: blur(3px); }
+    .shop-buy[hidden] { display: none; }
+    .shop-buy-card { width: min(420px, 100%); padding: 18px 18px 22px; border-radius: 30px; text-align: center;
+      background: linear-gradient(180deg, rgba(22,64,56,0.98), rgba(12,44,40,0.98)); border: 2px solid #b7f24b;
+      box-shadow: 0 0 22px rgba(183,242,75,0.45), 0 20px 50px rgba(0,0,0,0.6); animation: cardIn 0.25s cubic-bezier(.3,1.4,.5,1); }
+    .shop-buy-art { aspect-ratio: 4 / 3; border-radius: 20px; overflow: hidden; display: grid; place-items: center;
+      background: radial-gradient(ellipse at 50% 70%, #3f8a5a, #1d4f3c 60%, #0f3229); }
+    .shop-buy-art canvas { display: block; width: 100%; height: 100%; }
+    .shop-buy-name { margin: 14px 0 4px; font: 700 30px/1.1 'Fredoka', system-ui, sans-serif; color: #fff; text-shadow: 0 3px 0 #24362c; }
+    .shop-buy-price { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: #b7f24b; font: 700 26px/1 'Fredoka', system-ui, sans-serif; }
+    .shop-buy-price .price-coin { animation: coinFlipPause 4.5s infinite; }
+    /* One quick turn, then rest on heads for the rest of the cycle. */
+    @keyframes coinFlipPause { 0% { background-position: 0 0; animation-timing-function: steps(24, jump-none); }
+      35% { background-position: 100% 0; animation-timing-function: step-end; } 35.01%, 100% { background-position: 0 0; } }
+    .shop-buy-short { margin: 8px 0 0; font: 600 16px/1.2 'Fredoka', system-ui, sans-serif; color: #ffb3a0; }
+    .shop-buy:not(.poor) .shop-buy-short { display: none; }
+    .shop-buy-btns { display: flex; gap: 12px; margin-top: 18px; }
+    .shop-buy-btns > * { flex: 1; width: auto; font-size: 22px; padding: 14px 0; }
+    .shop-buy-go { font: 700 22px/1 'Fredoka', system-ui, sans-serif; border-radius: 40px; border: 0; cursor: pointer; color: #17300a;
+      background: linear-gradient(180deg, #d6ff7a, #9bdc2c); box-shadow: 0 0 14px rgba(183,242,75,0.55); }
+    .shop-buy-go:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
     .shop-item.shake { animation: shake 0.3s; }
     .shop-card .settings-foot { margin-top: 18px; }
     @media (max-width: 600px) { .shop-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
@@ -213,8 +239,10 @@
       padding: 26px clamp(16px, 4vw, 48px) 30px;
       box-shadow: 0 0 22px rgba(183,242,75,0.45), inset 0 0 24px rgba(183,242,75,0.12), 0 24px 60px rgba(0,0,0,0.6);
       animation: cardIn 0.3s cubic-bezier(.3,1.4,.5,1); }
-    .settings-title { font: 900 clamp(34px, 6vw, 64px)/1 'Super Frog', system-ui, sans-serif; color: #b7f24b; text-align: center;
-      margin: 4px 50px 22px; text-shadow: 0 4px 0 #3d6e10, 0 8px 16px rgba(0,0,0,0.5); }
+    .settings-title { font: 900 clamp(34px, 6vw, 64px)/1 'Super Frog', system-ui, sans-serif; color: #fff; text-align: center; white-space: nowrap;
+      position: absolute; top: 0; left: 50%; transform: translate(-50%, -62%); margin: 0; padding: 0 22px;
+      text-shadow: 0 4px 0 #24362c, 0 8px 16px rgba(0,0,0,0.55); }
+    .settings-card:has(> .settings-title) { margin-top: 44px; padding-top: 44px; overflow: visible; }
     .settings-close { position: absolute; top: 20px; right: 20px; width: 50px; height: 50px; border-radius: 50%; cursor: pointer;
       background: rgba(4,22,18,0.55); border: 1px solid rgba(238,246,228,0.2); color: #fff; font: 900 22px/1 'Fredoka', system-ui, sans-serif; }
     .settings-close:hover { background: rgba(255,255,255,0.12); }
@@ -456,6 +484,15 @@
       <div class="shop-tabs"><button data-tab="hats">Hats</button><button data-tab="skins">Skins</button></div>
       <div class="shop-grid" id="shopGrid"></div>
       <div class="settings-foot"><button class="settings-back" data-close>Back</button></div>
+      <div class="shop-buy" id="shopBuy" hidden>
+        <div class="shop-buy-card">
+          <div class="shop-buy-art"><canvas></canvas></div>
+          <h3 class="shop-buy-name"></h3>
+          <p class="shop-buy-price"><span class="coin price-coin"></span><span></span></p>
+          <p class="shop-buy-short">Not enough coins yet</p>
+          <div class="shop-buy-btns"><button class="settings-back" data-cancel>Cancel</button><button class="shop-buy-go" data-buy>Buy</button></div>
+        </div>
+      </div>
     </div>
   </div>
   <div class="title" id="setup" hidden>

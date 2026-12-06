@@ -3,7 +3,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { takeLoss } from './Fairness.js';
 import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
-import { initShopCoin } from './ShopCoin.js';
+import { initShopCoin, bakeCoinSprite } from './ShopCoin.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { encodeFields, applyFields } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -1446,6 +1446,42 @@ document.addEventListener('visibilitychange', () => {
   nextFrameAt = 0;
 });
 
+// Shop buy preview: a second camera circles the player's frog in the real pond. It draws into a corner of the game
+// canvas, which is copied to the popup's canvas and then painted over by the normal frame straight after.
+const shopPreview = { canvas: null, ctx: null, t0: 0, bones: {}, cam: new THREE.PerspectiveCamera(30, 4 / 3, 0.05, 400) };
+const SHOP_ORBIT_SECONDS = 12, _pvBox = new THREE.Box3(), _pvC = new THREE.Vector3(), _pvSize = new THREE.Vector2(), _pvTip = new THREE.Vector3();
+function renderShopPreview() {
+  const { canvas: out, ctx, cam } = shopPreview;
+  if (!out || !frogRoot || !out.clientWidth) return;
+  const dpr = renderer.getPixelRatio(), w = out.clientWidth, h = out.clientHeight;
+  if (out.width !== Math.round(w * dpr)) { out.width = Math.round(w * dpr); out.height = Math.round(h * dpr); }
+  _pvBox.setFromObject(frogRoot).getCenter(_pvC);
+  const r = Math.max(0.15, _pvBox.max.distanceTo(_pvBox.min) / 2);
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(cam.fov / 2)) * 0.9;
+  const a = (performance.now() - shopPreview.t0) / 1000 / SHOP_ORBIT_SECONDS * Math.PI * 2 + frogRoot.rotation.y;
+  cam.aspect = w / h; cam.updateProjectionMatrix();
+  cam.position.set(_pvC.x + Math.sin(a) * dist, _pvC.y + dist * 0.35, _pvC.z + Math.cos(a) * dist);
+  cam.lookAt(_pvC);
+  // The idle pose lets the fingertips dip below the pad; for the close-up, lift the frog until they rest on it.
+  let lift = 0;
+  const pad = frogState.padIndex;
+  if (pad >= 0) {
+    const surf = lilyPads.surfaceAt(pad, frogRoot.position.x, frogRoot.position.z);
+    for (const n of ['Hand_End_L', 'Hand_End_R', 'Foot_End_L', 'Foot_End_R']) {
+      const b = shopPreview.bones[n] ??= frogRoot.getObjectByName(n);
+      if (b) lift = Math.max(lift, surf + r * 0.04 - b.getWorldPosition(_pvTip).y);
+    }
+  }
+  if (lift > 0) { frogRoot.position.y += lift; frogRoot.updateMatrixWorld(true); }
+  renderer.getDrawingBufferSize(_pvSize);
+  renderer.setScissorTest(true);
+  renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h);
+  renderer.render(scene, cam);
+  if (lift > 0) { frogRoot.position.y -= lift; frogRoot.updateMatrixWorld(true); }
+  ctx.drawImage(renderer.domElement, 0, _pvSize.y - out.height, out.width, out.height, 0, 0, out.width, out.height);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, _pvSize.x / dpr, _pvSize.y / dpr);
+}
 function animate(now) {
   requestAnimationFrame(animate);
   // Keep a fractional deadline so 120/144 Hz displays average 60 updates/s.
@@ -1907,6 +1943,7 @@ function animate(now) {
     camera.position.y -= 1.2 * whirlTug;
   }
   hawk?.renderShadow(renderer);
+  renderShopPreview();
   if (net.role === 'host') hostNetTick(rawDt);
   else if (net.role === 'client') poseFromPuppet();
   renderer.render(scene, camera);
@@ -3001,11 +3038,15 @@ if (!titleEl.hidden) for (const ev of ['pointerdown', 'keydown']) window.addEven
 // --- Shop (title screen) ---
 let playerOutfit = null;
 const shopEl = document.getElementById('shop');
-initShopCoin(document.getElementById('shopCoin'));
+initShopCoin(document.getElementById('shopCoin')); bakeCoinSprite();
 initShopUI({
   el: shopEl, grid: document.getElementById('shopGrid'),
   coinEls: document.querySelectorAll('.coin-count'), tabs: shopEl.querySelectorAll('[data-tab]'),
   onClose: () => { shopEl.hidden = true; titleEl.hidden = false; },
+  preview: {
+    open(canvas, outfit) { shopPreview.canvas = canvas; shopPreview.ctx ??= canvas.getContext('2d'); shopPreview.t0 = performance.now(); playerOutfit?.preview(outfit); },
+    close() { shopPreview.canvas = null; playerOutfit?.preview(null); },
+  },
 });
 document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
 window.__shop = shop;

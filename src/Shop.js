@@ -19,15 +19,6 @@ export const HATS = [
 ];
 export const SKINS = [
   { id: 'classic', name: 'Classic', price: 0, tint: null, swatch: '#6fae3a' },
-  { id: 'lime', name: 'Lime', price: 200, tint: '#b7f24b' },
-  { id: 'sky', name: 'Sky', price: 250, tint: '#4fa8e8' },
-  { id: 'tangerine', name: 'Tangerine', price: 250, tint: '#f28a2e' },
-  { id: 'rose', name: 'Rose', price: 300, tint: '#f06292' },
-  { id: 'grape', name: 'Grape', price: 300, tint: '#7e57c2' },
-  { id: 'teal', name: 'Teal', price: 300, tint: '#26a69a' },
-  { id: 'ember', name: 'Ember', price: 400, tint: '#d63a2a' },
-  { id: 'snow', name: 'Snow', price: 450, tint: '#f4f6f8' },
-  { id: 'midnight', name: 'Midnight', price: 500, tint: '#28304a' },
   { id: 'gold', name: 'Gold', price: 750, tint: '#e6b422' },
   // Painted skins: full texture sets in public/skins/<id>/ that replace the frog's skin and eyelid maps.
   ...[['cow', 'Cow', 600], ['tortoise', 'Tortoise', 700], ['macaw', 'Macaw', 800], ['maccaw-2', 'Maccaw 2', 800], ['ice', 'Ice', 900],
@@ -47,7 +38,7 @@ export const SKINS = [
 
 const texLoader = new THREE.TextureLoader();
 const texSets = new Map();
-function loadSkinTextures(dir) {
+export function loadSkinTextures(dir) {
   if (!texSets.has(dir)) {
     const load = (f, srgb) => texLoader.loadAsync(dir + f).then(t => {
       t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
@@ -61,6 +52,7 @@ function loadSkinTextures(dir) {
 const KEY = 'fff-shop';
 const state = { coins: 1000, owned: ['classic'], hat: null, skin: 'classic' };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* storage blocked */ }
+if (!SKINS.some(s => s.id === state.skin)) state.skin = 'classic'; // a retired skin falls back to Classic
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage blocked */ } };
 const listeners = [];
 const changed = () => { save(); for (const fn of listeners) fn(state); };
@@ -118,15 +110,18 @@ export class FrogOutfit {
     }
   }
   setKit(kit) { this.kit = kit; this.apply(); }
+  // Shop buy preview: wear { hat, skin } for now without owning them; null goes back to what the shop says.
+  preview(outfit) { this.override = outfit; this.apply(); }
   apply() {
-    const skin = SKINS.find(s => s.id === shop.skin) ?? SKINS[0];
+    const o = this.override;
+    const skin = SKINS.find(s => s.id === (o ? o.skin : shop.skin)) ?? SKINS[0];
     const tint = skin.tint ? new THREE.Color(skin.tint) : null;
     const tex = skin.tex ? loadSkinTextures(skin.tex) : null;
     this.skinId = skin.id;
     if (!tex) this._setMaps(null);
     else tex.then(set => { if (this.skinId === skin.id) this._setMaps(set); }).catch(err => console.error('Skin textures failed', err));
     for (const { m, base } of this.mats) { m.color.copy(base); if (tint) m.color.lerp(tint, 0.6); }
-    const want = shop.hat;
+    const want = o ? o.hat : shop.hat;
     if (this.hatObj?.userData.hatId === want) return;
     if (this.hatObj) { this.hatObj.removeFromParent(); this.hatObj = null; }
     const src = want && this.kit?.getObjectByName(want);
@@ -142,12 +137,12 @@ export class FrogOutfit {
 }
 
 /** Shop screen: tabs for hats and skins, buy with coins, tap an owned item to wear it. */
-export function initShopUI({ el, grid, coinEls, tabs, onClose }) {
+export function initShopUI({ el, grid, coinEls, tabs, onClose, preview }) {
   let tab = 'hats';
   const render = () => {
     for (const c of coinEls) c.textContent = state.coins.toLocaleString();
     for (const t of tabs) t.classList.toggle('on', t.dataset.tab === tab);
-    const items = tab === 'hats' ? [{ id: null, name: 'No hat', price: 0 }, ...HATS] : SKINS;
+    const items = (tab === 'hats' ? [{ id: null, name: 'No hat', price: 0 }, ...HATS] : [...SKINS]).sort((a, b) => a.price - b.price);
     grid.innerHTML = '';
     for (const it of items) {
       const owned = it.id === null || shop.owns(it.id);
@@ -156,14 +151,37 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose }) {
       b.className = 'shop-item' + (worn ? ' worn' : '') + (owned ? ' owned' : state.coins < it.price ? ' poor' : '');
       const icon = tab === 'hats' ? (it.id ? `<img class="shop-hat" src="./hats/${it.id}.png" alt="">` : '<span class="shop-ico">🚫</span>')
         : `<span class="shop-swatch" style="background:${it.swatch ?? it.tint}"></span>`;
-      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : '<span class="coin"></span>' + it.price}</small>`;
+      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : '<span class="coin price-coin"></span>' + it.price}</small>`;
       b.addEventListener('click', () => {
-        if (!owned && !shop.buy(it)) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); return; }
+        if (!owned) { openBuy(it); return; }
         tab === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);
       });
       grid.appendChild(b);
     }
   };
+  // Buy preview: the player's own frog, on its pad in the real pond, wears the item while a camera circles it (main.js).
+  const buyEl = el.querySelector('#shopBuy');
+  let pending = null;
+  const closeBuy = () => { buyEl.hidden = true; pending = null; preview?.close(); };
+  const openBuy = (it) => {
+    pending = { it, tab };
+    preview?.open(buyEl.querySelector('.shop-buy-art canvas'), tab === 'hats' ? { hat: it.id, skin: state.skin } : { hat: state.hat, skin: it.id });
+    buyEl.querySelector('.shop-buy-name').textContent = it.name;
+    buyEl.querySelector('.shop-buy-price span:last-child').textContent = it.price.toLocaleString();
+    const poor = state.coins < it.price;
+    buyEl.classList.toggle('poor', poor);
+    buyEl.querySelector('[data-buy]').disabled = poor;
+    buyEl.hidden = false;
+  };
+  buyEl.querySelector('[data-cancel]').addEventListener('click', closeBuy);
+  buyEl.addEventListener('click', e => { if (e.target === buyEl) closeBuy(); });
+  buyEl.querySelector('[data-buy]').addEventListener('click', () => {
+    if (!pending || !shop.buy(pending.it)) return;
+    const { it, tab: t } = pending;
+    closeBuy();
+    t === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !buyEl.hidden) { e.stopImmediatePropagation(); closeBuy(); } }, true);
   for (const t of tabs) t.addEventListener('click', () => { tab = t.dataset.tab; render(); });
   el.querySelector('[data-close]').addEventListener('click', onClose);
   shop.onChange(render);
