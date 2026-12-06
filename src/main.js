@@ -212,7 +212,8 @@ function applyShadowQuality(q) {
     keyLight.shadow.map?.dispose();
     keyLight.shadow.map = null;
   }
-  for (const m of reeds.group.children) m.castShadow = q !== 'low' && m.userData.casts;
+  for (const m of reeds.group.children) m.castShadow = q !== 'low' && q !== 'off' && m.userData.casts;
+  renderer.shadowMap.enabled = q !== 'off';
   renderer.shadowMap.needsUpdate = true;
   scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((mm) => { mm.needsUpdate = true; }); });
 }
@@ -224,6 +225,37 @@ const syncMotePx = () => motes.setPixelRatio(renderer.getPixelRatio() * window.i
 syncMotePx();
 window.addEventListener('resize', syncMotePx);
 resolution.addEventListener('change', syncMotePx);
+
+// --- Graphics preset (player Settings > Graphics): bundles resolution, shadows and motes.
+// High is the original look; Medium/Low trade detail for frame rate on older laptops.
+const GFX_KEY = 'fff.graphics';
+const GFX = {
+  high:   { px: 1,    shadows: 'medium', motes: 1 },
+  medium: { px: 0.8,  shadows: 'low',    motes: 0.5 },
+  low:    { px: 0.65, shadows: 'off',    motes: 0 },
+};
+const moteCount = motes.points.geometry.attributes.position.count;
+function setPixelRatioValue(v) {
+  if (![...resolution.options].some((o) => o.value === String(v))) resolution.add(new Option(`${v}×`, String(v)));
+  resolution.value = String(v);
+  renderer.setPixelRatio(v);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  syncMotePx();
+}
+function applyGraphics(level) {
+  const g = GFX[level] ?? GFX.high;
+  setPixelRatioValue(g.px);
+  shadowQuality.value = g.shadows;
+  applyShadowQuality(g.shadows);
+  motes.points.visible = g.motes > 0;
+  motes.points.geometry.setDrawRange(0, Math.round(moteCount * g.motes));
+  document.querySelectorAll('.gfx-opt').forEach((b) => b.classList.toggle('active', b.dataset.gfx === level));
+  try { localStorage.setItem(GFX_KEY, level); } catch { /* storage blocked */ }
+}
+document.querySelectorAll('.gfx-opt').forEach((b) => b.addEventListener('click', () => applyGraphics(b.dataset.gfx)));
+let savedGfx = 'high';
+try { savedGfx = localStorage.getItem(GFX_KEY) || 'high'; } catch { /* storage blocked */ }
+applyGraphics(savedGfx);
 const themeTargets = {
   renderer, scene, hemi, key: keyLight, keyOffset: KEY_OFFSET, rim: rimLight, under: pond.causticLight,
   basinMat: pond.basinMat, bankMat: pond.bankMat,
