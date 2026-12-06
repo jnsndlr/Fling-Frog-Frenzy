@@ -31,7 +31,9 @@ export const SKINS = [
   { id: 'gold', name: 'Gold', price: 750, tint: '#e6b422' },
   // Painted skins: full texture sets in public/skins/<id>/ that replace the frog's skin and eyelid maps.
   ...[['cow', 'Cow', 600], ['tortoise', 'Tortoise', 700], ['macaw', 'Macaw', 800], ['ice', 'Ice', 900],
-    ['flame', 'Flame', 1000], ['atlantean', 'Atlantean', 1200]]
+    ['flame', 'Flame', 1000], ['atlantean', 'Atlantean', 1200],
+    ['leopard', 'Leopard', 800], ['tiger', 'Tiger', 900], ['rainbow', 'Rainbow', 1000],
+    ['mermaid', 'Mermaid', 1100], ['iridescent', 'Iridescent', 1200], ['techno', 'Techno', 1400]]
     .map(([id, name, price]) => ({ id, name, price, tint: null, tex: `./skins/${id}/`, swatch: `url(./skins/${id}/swatch.jpg) center/cover` })),
 ];
 
