@@ -32,7 +32,7 @@ export const SKINS = [
 ];
 
 const KEY = 'fff-shop';
-const state = { coins: 0, owned: ['classic'], hat: null, skin: 'classic' };
+const state = { coins: 1000, owned: ['classic'], hat: null, skin: 'classic' };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* storage blocked */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage blocked */ } };
 const listeners = [];
