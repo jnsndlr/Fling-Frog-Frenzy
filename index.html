@@ -121,6 +121,14 @@
     .setup-bot .seg button { padding: 7px 12px; font-size: 13px; }
     .setup-bot .seg button.on { background: var(--tint); color: #fff; }
     .setup-note { font-size: 13px; opacity: 0.55; margin: 16px 0 0; }
+    .online-code { font: 900 64px/1 ui-monospace, monospace; letter-spacing: 0.18em; color: #b7f24b; margin: 4px 0 14px; }
+    .online-row { display: flex; gap: 10px; justify-content: center; align-items: center; margin: 10px 0; }
+    .online-row input { font: 800 26px/1 ui-monospace, monospace; letter-spacing: 0.2em; text-transform: uppercase; width: 7.5em;
+      text-align: center; padding: 10px 12px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.3); color: #fff; }
+    .online-players { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+    .online-players li { padding: 8px 14px; border-radius: 20px; background: rgba(255,255,255,0.08); font-weight: 800; }
+    .online-players li i { font-style: normal; opacity: 0.6; font-weight: 600; margin-left: 8px; }
+    .online-msg { min-height: 1.3em; font-weight: 700; color: #ffd23a; margin: 10px 0 0; }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
     .pause { z-index: 30; backdrop-filter: blur(3px); }
@@ -312,6 +320,7 @@
       <p class="tag">A frog flinging, bug eating, arena combat, arcade frenzy.</p>
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
+        <button class="btn-settings" id="btnOnline">Play with friends</button>
         <button class="btn-settings" id="btnSettings">Settings</button>
       </div>
     </div>
@@ -327,6 +336,28 @@
         <button class="btn-play" id="btnSetupStart">Start</button>
         <button class="btn-settings" id="btnSetupBack">Back</button>
       </div>
+    </div>
+  </div>
+  <div class="title" id="online" hidden>
+    <div class="title-card setup-card">
+      <h2>Play with friends</h2>
+      <div id="onlinePick">
+        <div class="title-buttons"><button class="btn-play" id="btnHost">Host a game</button></div>
+        <p class="setup-label" style="margin-top:18px">or join with a room code</p>
+        <div class="online-row">
+          <input id="joinCode" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false">
+          <button class="btn-settings" id="btnJoin">Join</button>
+        </div>
+      </div>
+      <div id="onlineLobby" hidden>
+        <p class="setup-label">Room code</p>
+        <div class="online-code" id="onlineCode">----</div>
+        <ul class="online-players" id="onlinePlayers"></ul>
+        <p class="setup-note" id="onlineHint"></p>
+        <div class="title-buttons"><button class="btn-play" id="btnOnlineStart" hidden>Start</button></div>
+      </div>
+      <p class="online-msg" id="onlineMsg"></p>
+      <div class="title-buttons"><button class="btn-settings" id="btnOnlineBack">Back</button></div>
     </div>
   </div>
   <div class="settings pause" id="pause" hidden>

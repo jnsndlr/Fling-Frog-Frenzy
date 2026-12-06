@@ -1,0 +1,15 @@
+{
+  // Room server for online play. Local: npm run server:dev   Deploy: npm run server:deploy
+  "name": "fling-frog-rooms",
+  "main": "index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "Room", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "vars": {
+    // Comma-separated page origins allowed to join rooms. Empty = allow any (local dev).
+    // Before release: "https://<your-game>.opengame.gg"
+    "ALLOWED_ORIGINS": ""
+  }
+}

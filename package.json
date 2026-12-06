@@ -8,9 +8,13 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "compress": "node scripts/compress-models.mjs"
+    "compress": "node scripts/compress-models.mjs",
+    "server:dev": "wrangler dev --config server/wrangler.jsonc --port 1999",
+    "server:deploy": "wrangler deploy --config server/wrangler.jsonc"
   },
   "dependencies": {
+    "partyserver": "^0.5.10",
+    "partysocket": "^1.3.0",
     "three": "^0.170.0"
   },
   "devDependencies": {
@@ -22,6 +26,7 @@
     "meshoptimizer": "^1.3.0",
     "sharp": "^0.35.6",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "wrangler": "^4.171.0"
   }
 }

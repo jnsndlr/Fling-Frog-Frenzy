@@ -399,7 +399,7 @@ export class Rivals {
 
       // Decide and fling.
       if (b.onShore && !grounded) b.onShore = false;
-      if (grounded && b.padIndex >= 0 && !(b.stunT > 0)) this._maybePuff(b, dt, frogs);
+      if (grounded && b.padIndex >= 0 && !(b.stunT > 0) && !b.human) this._maybePuff(b, dt, frogs);
       if (b.stunT > 0 || b.puffT > 0) b.windupT = 0, b.fc.setPullStrength(0);
       else if (grounded && (b.padIndex >= 0 || b.onShore)) {
         const here = lilyPads.pads[b.padIndex];
@@ -411,6 +411,8 @@ export class Rivals {
           b.stretchZ = THREE.MathUtils.lerp(1, 1.15, t);
           b.fc.setPullStrength(t);
           if (b.windupT <= 0) this._launch(b);
+        } else if (b.human) {
+          // Online friend steers this frog: the host flings it when their input arrives.
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
           b.thinkT = (lo + Math.random() * (hi - lo)) * dk(b,'thinkMul');
@@ -440,6 +442,23 @@ export class Rivals {
       if (b.padIndex >= 0 && b.padIndex === b.idlePad && !b.isAirborne) b.idleT += dt;
       else { b.idlePad = b.padIndex; b.idleT = 0; }
     }
+  }
+
+  /** An online friend's fling (direction dx,dz and power 0..1, as the player's drag gives). */
+  humanFling(b, dx, dz, power) {
+    if (!b || b.eaten || b.isAirborne || b.inWater || b.stunT > 0 || b.puffT > 0 || b.windupT > 0) return false;
+    if (!(Math.hypot(dx, dz) > 1e-4) || !(power > 0)) return false;
+    this._launchVel(b, dx, dz, Math.min(power, 1), b.launchVel);
+    b.yaw = Math.atan2(-dx, -dz);
+    b.windupT = WINDUP * 0.5; // short visible wind-up, the friend already aimed on their screen
+    return true;
+  }
+
+  /** An online friend's puff (same cooldown rules as the bots). */
+  humanPuff(b) {
+    if (!b || !this.onPuff || b.eaten || b.puffT > 0 || b.puffCd > 0 || b.puffSaved) return false;
+    const here = this.ctx.lilyPads.pads[b.padIndex];
+    return this.onPuff(b, !!(here?.sinking && here.loadRatio > 0.95));
   }
 
   /** Occasionally puff when a frog is dropping onto us, or our pad is going under. */

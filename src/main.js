@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { takeLoss } from './Fairness.js';
+import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -994,6 +995,7 @@ for (const [id, fn] of [['touchTongue', () => dartAtFly()], ['touchPuff', () => 
 const GRAB_RADIUS = 2.8;
 
 canvas.addEventListener('pointerdown', (e) => {
+  if (net.role === 'client') { clientPointerDown(e); return; }
   if (e.button === 2) { puffPlayer(); return; }
   if (isDragging || e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
@@ -1021,6 +1023,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (net.role === 'client') { clientPointerMove(e); return; }
   if (!isDragging || e.pointerId !== dragPointerId) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
@@ -1038,6 +1041,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function endDrag(e) {
+  if (net.role === 'client') { clientPointerUp(e); return; }
   if (!isDragging || e.pointerId !== dragPointerId) return;
   isDragging = false;
   useAimCamera = false;
@@ -1367,6 +1371,7 @@ function animate(now) {
   const rawDt = Math.min(seconds, 0.05);
   const timeScale = roundFrozen ? 0 : frogState.timeScale * powerUps.mods.timeScale; // buzzer freezes play
   const dt = rawDt * timeScale;
+  if (net.role === 'client') applyPuppet(rawDt);
   pond.update(elapsedTime);
 
   if (bugs) {
@@ -1803,6 +1808,8 @@ function animate(now) {
     camera.position.y -= 1.2 * whirlTug;
   }
   hawk?.renderShadow(renderer);
+  if (net.role === 'host') hostNetTick(rawDt);
+  else if (net.role === 'client') poseFromPuppet();
   renderer.render(scene, camera);
   if (shook) camera.position.copy(shook);
 }
@@ -2027,6 +2034,7 @@ function pickHawkPrey() {
 const frogBusy = () => frogState.stunT > 0 || frogState.puffT > 0;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 function puffPlayer() {
+  if (net.role === 'client') { net.send({ t: 'puff' }); return; }
   if (!combat || !frogController) return;
   const pad = lilyPads.pads[frogState.padIndex];
   combat.puff(combatFrogs[0], !!pad && pad.sinking && !frogState.isAirborne);
@@ -2951,3 +2959,227 @@ document.getElementById('btnSetupStart').addEventListener('click', () => {
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
   voiceRoundStart();
 });
+
+// --- Online play (Play with friends) ---
+// The host runs the whole game. Each friend takes a rival's seat (seat 1 = first rival...):
+// they send flings/puffs, the host sends frog snapshots ~15x a second, and friends draw them.
+// Not synced yet: pads sinking, bugs, hazards and effects (friends see their own local copies).
+const net = new Net();
+window.__net = net;
+const onlineEl = document.getElementById('online');
+const onlinePickEl = document.getElementById('onlinePick');
+const onlineLobbyEl = document.getElementById('onlineLobby');
+const onlineMsgEl = document.getElementById('onlineMsg');
+const onlineStartBtn = document.getElementById('btnOnlineStart');
+const joinCodeEl = document.getElementById('joinCode');
+const SNAP_INTERVAL = 1 / 15;
+let snapTimer = 0, netMatchStarted = false;
+
+const onlineMsg = (t) => { onlineMsgEl.textContent = t || ''; };
+function showLobby() {
+  onlinePickEl.hidden = true;
+  onlineLobbyEl.hidden = false;
+  document.getElementById('onlineCode').textContent = net.code;
+  onlineStartBtn.hidden = net.role !== 'host';
+  document.getElementById('onlineHint').textContent = net.role === 'host'
+    ? 'Share the code. Empty seats are filled by rival bots.' : 'Waiting for the host to start…';
+  renderLobbyPlayers();
+}
+function renderLobbyPlayers() {
+  const ul = document.getElementById('onlinePlayers');
+  ul.innerHTML = '';
+  for (const p of net.players) {
+    const li = document.createElement('li');
+    const frog = p.seat === 0 ? 'host' : `plays ${RIVAL_DEFS[p.seat - 1]?.name ?? '?'}`;
+    li.textContent = p.name + (p.seat === net.seat ? ' (you)' : '');
+    const i = document.createElement('i'); i.textContent = frog; li.appendChild(i);
+    ul.appendChild(li);
+  }
+}
+async function goOnline(code) {
+  onlineMsg('Connecting…');
+  try {
+    await net.connect(code, 'Frog');
+  } catch (err) {
+    onlineMsg(err.message || "Can't connect");
+    return;
+  }
+  onlineMsg('');
+  showLobby();
+}
+document.getElementById('btnOnline').addEventListener('click', () => {
+  unlockAudio();
+  titleEl.hidden = true;
+  onlineEl.hidden = false;
+  onlinePickEl.hidden = false;
+  onlineLobbyEl.hidden = true;
+  onlineMsg('');
+});
+document.getElementById('btnOnlineBack').addEventListener('click', () => {
+  net.leave();
+  onlineEl.hidden = true;
+  titleEl.hidden = false;
+});
+document.getElementById('btnHost').addEventListener('click', () => goOnline(makeRoomCode()));
+document.getElementById('btnJoin').addEventListener('click', () => {
+  const code = cleanRoomCode(joinCodeEl.value);
+  if (code.length < 4) { onlineMsg('Type the 4-letter room code'); return; }
+  goOnline(code);
+});
+joinCodeEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnJoin').click(); });
+// ?join=CODE opens straight into that room (for invite links).
+{
+  const j = cleanRoomCode(new URLSearchParams(location.search).get('join'));
+  if (j) { document.getElementById('btnOnline').click(); joinCodeEl.value = j; goOnline(j); }
+}
+
+function startMatch(count, levels) {
+  setup.count = count;
+  if (levels) setup.levels = levels;
+  onlineEl.hidden = true;
+  setupEl.hidden = true;
+  titleEl.hidden = true;
+  applyRoster();
+  rivals.reset(frogState);
+  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+  voiceRoundStart();
+  netMatchStarted = true;
+}
+
+// Host: which bot each friend steers. Friends who leave hand their frog back to the AI.
+function syncHumanSeats() {
+  if (!rivals) return;
+  const seats = new Set(net.players.map(p => p.seat));
+  rivals.bots.forEach((b, i) => { b.human = seats.has(i + 1); });
+}
+onlineStartBtn.addEventListener('click', () => {
+  if (!rivals) { onlineMsg('Frogs still loading…'); return; }
+  const maxSeat = Math.max(0, ...net.players.map(p => p.seat));
+  const count = Math.min(RIVAL_DEFS.length, Math.max(setup.count, maxSeat));
+  startMatch(count);
+  syncHumanSeats();
+  net.send({ t: 'start', count, levels: setup.levels });
+});
+net.on('roster', () => {
+  renderLobbyPlayers();
+  if (net.role === 'host' && netMatchStarted) {
+    syncHumanSeats();
+    net.send({ t: 'start', count: setup.count, levels: setup.levels }); // late joiners hop in
+  }
+});
+net.on('fling', (m, seat) => {
+  if (net.role !== 'host' || !rivals) return;
+  const b = rivals.bots[seat - 1];
+  if (b?.human && Number.isFinite(m.dx) && Number.isFinite(m.dz) && Number.isFinite(m.p)) rivals.humanFling(b, m.dx, m.dz, m.p);
+});
+net.on('puff', (m, seat) => {
+  if (net.role !== 'host' || !rivals) return;
+  const b = rivals.bots[seat - 1];
+  if (b?.human) rivals.humanPuff(b);
+});
+
+// Host: frogs in host order (host's frog, then each rival), ~15 snapshots a second.
+const r2 = (v) => Math.round(v * 100) / 100;
+function hostNetTick(dt) {
+  if (!netMatchStarted || !rivals || !frogRoot) return;
+  if ((snapTimer -= dt) > 0) return;
+  snapTimer = SNAP_INTERVAL;
+  const frogs = [frogState, ...rivals.bots];
+  const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
+  const fcs = [frogController, ...rivals.bots.map(b => b.fc)];
+  net.send({
+    t: 'snap', clock: r2(roundLeft),
+    f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
+      (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0),
+      fcs[i]?.bugsEaten ?? 0]),
+  });
+}
+
+// Friend: keep the last two snapshots and draw ~100 ms behind, blending between them.
+const INTERP_DELAY = 100;
+let snapPrev = null, snapNext = null;
+net.on('start', (m) => {
+  if (net.role !== 'client' || netMatchStarted || !rivals) return;
+  startMatch(m.count, m.levels);
+  for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
+});
+net.on('snap', (m) => {
+  if (net.role !== 'client') return;
+  m.at = performance.now();
+  snapPrev = snapNext; snapNext = m;
+});
+net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
+net.on('disconnect', () => { if (netMatchStarted) { alert('Lost connection to the room.'); location.assign(location.pathname); } });
+
+// Friend view slot li shows host frog hostIndex(li): you see yourself as "the player".
+const hostIndex = (li) => li === 0 ? net.seat : li === net.seat ? 0 : li;
+const _pv = new THREE.Vector3();
+function puppetFrog(li, out) {
+  const a = snapPrev?.f[hostIndex(li)], b = snapNext?.f[hostIndex(li)];
+  if (!b) return null;
+  const k = a ? THREE.MathUtils.clamp((performance.now() - INTERP_DELAY - snapPrev.at) / Math.max(1, snapNext.at - snapPrev.at), 0, 1.5) : 1;
+  const A = a ?? b;
+  out.set(A[0] + (b[0] - A[0]) * k, A[1] + (b[1] - A[1]) * k, A[2] + (b[2] - A[2]) * k);
+  let dy = b[3] - A[3]; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  return { yaw: A[3] + dy * Math.min(k, 1), flags: b[4], bugs: b[5] };
+}
+function applyPuppet() {
+  if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
+  roundLeft = snapNext.clock;
+  const frogs = [frogState, ...rivals.bots];
+  frogs.forEach((st, li) => {
+    // Parked as "eaten" so local physics, hazards and bugs leave it alone.
+    st.eaten = true; st.respawnT = Infinity; st.isAirborne = false; st.inWater = false;
+    const p = puppetFrog(li, _pv);
+    if (!p) return;
+    st.prevPos.copy(st.pos);
+    st.pos.copy(_pv);
+    st.yaw = p.yaw;
+    st.puffT = p.flags & 8 ? 0.5 : 0;
+    const fc = li === 0 ? frogController : st.fc;
+    if (fc) fc.bugsEaten = p.bugs;
+  });
+}
+function poseFromPuppet() {
+  if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
+  const frogs = [frogState, ...rivals.bots];
+  const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
+  frogs.forEach((st, li) => {
+    const p = puppetFrog(li, _pv);
+    if (!p) return;
+    roots[li].visible = !!(p.flags & 1);
+    roots[li].position.copy(_pv);
+    roots[li].rotation.set(0, p.yaw, 0, 'YXZ');
+  });
+}
+
+// Friend input: drag back from your frog and let go; the host does the fling.
+let clientDrag = null;
+const _cHit = new THREE.Vector3();
+function clientPointerDown(e) {
+  if (e.button === 2) { net.send({ t: 'puff' }); return; }
+  if (clientDrag || e.button !== 0 || !netMatchStarted || !screenToGround(e.clientX, e.clientY, _cHit)) return;
+  if (Math.hypot(_cHit.x - frogState.pos.x, _cHit.z - frogState.pos.z) > GRAB_RADIUS) return;
+  clientDrag = { id: e.pointerId, ox: _cHit.x, oz: _cHit.z, dx: 0, dz: 0, p: 0 };
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+  controls.enabled = false;
+  userOrbiting = false;
+}
+function clientPointerMove(e) {
+  if (!clientDrag || e.pointerId !== clientDrag.id || !screenToGround(e.clientX, e.clientY, _cHit)) return;
+  const px = clientDrag.ox - _cHit.x, pz = clientDrag.oz - _cHit.z; // pull back = fling forward
+  const d = Math.hypot(px, pz);
+  clientDrag.dx = px; clientDrag.dz = pz; clientDrag.p = Math.min(d / MAX_PULL, 1);
+  if (d > 0.18) {
+    powerArrows.visible = true;
+    updatePowerArrows(frogState.pos, _pv.set(px / d, 0, pz / d), clientDrag.p, frogState.pos.y);
+  } else powerArrows.visible = false;
+}
+function clientPointerUp(e) {
+  if (!clientDrag || e.pointerId !== clientDrag.id) return;
+  const { dx, dz, p } = clientDrag;
+  clientDrag = null;
+  controls.enabled = true;
+  powerArrows.visible = false;
+  if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); }
+}
