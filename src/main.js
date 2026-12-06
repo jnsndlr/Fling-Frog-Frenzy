@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { takeLoss } from './Fairness.js';
+import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { encodeFields, applyFields } from './NetSync.js';
@@ -2646,6 +2647,7 @@ function endRound() {
     const place = standings.findIndex(o => o.count === meRow.count);
     const pay = roundPayout(meRow.count, place);
     shop.earn(pay.total);
+    showerCoins(pay.total);
     const placeName = ['1st', '2nd', '3rd'][place];
     roCoins.innerHTML = `+${pay.total} 🪙<small>${meRow.count} bug${meRow.count === 1 ? '' : 's'} × 10 = ${pay.bugCoins}`
       + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
@@ -2979,7 +2981,7 @@ initShopUI({
 });
 document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
 window.__shop = shop;
-document.getElementById('btnCoins1000').addEventListener('click', () => shop.earn(1000)); // debug
+document.getElementById('btnCoins1000').addEventListener('click', () => { shop.earn(1000); showerCoins(1000); }); // debug
 const settingsEl = document.getElementById('settings');
 const openSettings = (open) => {
   settingsEl.hidden = !open;
