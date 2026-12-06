@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { takeLoss } from './Fairness.js';
 import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
@@ -37,7 +38,7 @@ import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic, getVolume, setVolume } from './Heartbeat.js';
+import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -1275,13 +1276,42 @@ function eatBugTarget(bug) {
     frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
   }
   frogController.dartTongue(bug.mesh.position, () => {
+    // Juice: the caught bug rides the tongue back into the mouth.
+    const carried = cloneSkinned(bug.mesh);
+    bug.mesh.getWorldPosition(carried.position);
+    bug.mesh.getWorldQuaternion(carried.quaternion);
+    bug.mesh.getWorldScale(carried.scale);
+    scene.add(carried);
+    frogController.carryOnTongue(carried);
+    const n = 1 + snatchQueue.filter((b) => b.alive).length;
     swallow(bug);
     drainSnatch(true);
     gulpPulse = 1;
     updateBugCounter();
+    eatJuice(n);
   }, () => { bug.targeted = false; drainSnatch(false); }); // interrupted dart: let the bugs fly on
 
   return true;
+}
+
+// Eat juice: a "+N" pops up over the frog's head with a gulp + blip that climbs on quick streaks.
+let eatStreak = 0, lastEatAt = -1e9;
+const _popV = new THREE.Vector3();
+function eatJuice(n) {
+  const now = performance.now();
+  eatStreak = now - lastEatAt < 1600 ? eatStreak + 1 : 0;
+  lastEatAt = now;
+  eatGulp(eatStreak);
+  _popV.copy(frogState.pos); _popV.y += 0.9 * shownSize;
+  _popV.project(camera);
+  if (_popV.z > 1) return;
+  const el = document.createElement('div');
+  el.className = 'eat-pop' + (n > 1 || eatStreak >= 2 ? ' big' : '');
+  el.textContent = `+${n}`;
+  el.style.left = `${(_popV.x + 1) * 0.5 * window.innerWidth + (Math.random() - 0.5) * 24}px`;
+  el.style.top = `${(1 - _popV.y) * 0.5 * window.innerHeight}px`;
+  document.body.appendChild(el);
+  el.addEventListener('animationend', () => el.remove());
 }
 
 // Visible growth: displayed size eases toward the mass-derived size, with a quick gulp swell.

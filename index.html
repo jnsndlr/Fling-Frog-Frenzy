@@ -248,6 +248,16 @@
     .bug-mouth { font-size: 15px; font-weight: 700; color: #ffb35c; opacity: 0.9; }
     .bug-mouth[hidden] { display: none; }
     .bug-counter.bump { animation: bugBump 0.3s ease-out; }
+    .eat-pop { position: fixed; z-index: 30; pointer-events: none; transform: translate(-50%, -50%);
+      font: 900 30px/1 system-ui, sans-serif; color: #b8ff5a; -webkit-text-stroke: 2px #1c3b0e;
+      text-shadow: 0 3px 0 #1c3b0e, 0 0 14px rgba(184,255,90,.6); animation: eatPop .9s cubic-bezier(.2,1.4,.4,1) forwards; }
+    .eat-pop.big { font-size: 40px; color: #ffe34a; text-shadow: 0 3px 0 #3b2a0e, 0 0 18px rgba(255,227,74,.7); }
+    @keyframes eatPop {
+      0% { transform: translate(-50%, -20%) scale(.3); opacity: 0; }
+      18% { transform: translate(-50%, -80%) scale(1.35); opacity: 1; }
+      35% { transform: translate(-50%, -95%) scale(1); }
+      75% { opacity: 1; }
+      100% { transform: translate(-50%, -190%) scale(.9); opacity: 0; } }
     @keyframes bugBump { 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
     .hud {
       position: fixed;

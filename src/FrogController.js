@@ -473,6 +473,7 @@ export class FrogController {
    */
   pinTongueTo(worldAnchor) {
     this._cancelDart();
+    this._dropCarry();
     this.tongueAnim.active = false;
     this.tonguePin.active = true;
     this.tonguePin.retracting = false;
@@ -507,6 +508,7 @@ export class FrogController {
     this.tongueAnim.worldTarget.copy(worldTarget);
     this.tongueAnim.onHit = onHit;
     this.tongueAnim.hitFired = false;
+    this._dropCarry();
   }
 
   snapLimbsToRest() {
@@ -616,6 +618,35 @@ export class FrogController {
         this.flailPhase
       );
     }
+    this._updateCarry();
+  }
+
+  /**
+   * Stick a caught bug's mesh to the tongue tip for the rest of the current dart: it rides the
+   * tongue back in and shrinks into the mouth, then is removed from the scene.
+   */
+  carryOnTongue(obj) {
+    this._dropCarry();
+    this.tongueCarry = obj;
+    this.tongueCarryScale = obj.scale.x;
+  }
+
+  _dropCarry() {
+    if (this.tongueCarry) this.tongueCarry.removeFromParent();
+    this.tongueCarry = null;
+  }
+
+  _updateCarry() {
+    const c = this.tongueCarry;
+    if (!c) return;
+    const a = this.tongueAnim;
+    if (!a.active || !a.hitFired) { this._dropCarry(); return; }
+    const u = a.t / a.duration;
+    if (u > 0.84) { this._dropCarry(); return; }
+    this.tongueTip.bone.getWorldPosition(c.position);
+    // Shrink as it nears the mouth (retract runs u 0.58 -> 0.86).
+    const k = u < 0.6 ? 1 : Math.max(0.15, 1 - (u - 0.6) / 0.26);
+    c.scale.setScalar(this.tongueCarryScale * k);
   }
 
   _updateTongueAndJaw(dt, isAirborne, velocity) {

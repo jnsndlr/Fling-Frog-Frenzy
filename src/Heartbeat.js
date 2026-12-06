@@ -191,3 +191,29 @@ export function stopLavaMusic() {
   music.removeAttribute('src');
   music.load();
 }
+
+// Eating a bug: a wet "gulp" (pitch-dropping sine) plus a bright pickup blip that climbs
+// with quick back-to-back catches (`streak` 0, 1, 2...).
+export function eatGulp(streak = 0) {
+  const c = ctx;
+  if (!c || c.state !== 'running') return;
+  const t = c.currentTime;
+  const tone = (type, f0, f1, at, dur, vol) => {
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(vol, at + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    g.connect(bus('sfx'));
+    const o = c.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, at);
+    o.frequency.exponentialRampToValueAtTime(f1, at + dur * 0.8);
+    o.connect(g);
+    o.start(at);
+    o.stop(at + dur + 0.02);
+  };
+  tone('sine', 320, 120, t, 0.13, 0.32);           // gulp
+  const p = Math.pow(2, Math.min(streak, 8) / 12);   // climb a semitone per streak step
+  tone('triangle', 880 * p, 1320 * p, t + 0.05, 0.11, 0.16); // blip
+  tone('sine', 1760 * p, 1760 * p, t + 0.09, 0.09, 0.07);    // sparkle
+}
