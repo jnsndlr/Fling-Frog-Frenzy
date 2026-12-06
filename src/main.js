@@ -1286,6 +1286,16 @@ function eatBugTarget(bug) {
 // Visible growth: displayed size eases toward the mass-derived size, with a quick gulp swell.
 let shownSize = 1, gulpPulse = 0;
 const bugCountEl = document.getElementById('bugCount');
+const bugMouthEl = document.getElementById('bugMouth');
+let shownMouth = -1;
+/** Per frame: how many of the haul are still undigested (in the mouth, can be knocked loose). */
+function updateMouthCounter() {
+  const n = frogController?.mouth.length ?? 0;
+  if (!bugMouthEl || n === shownMouth) return;
+  shownMouth = n;
+  bugMouthEl.hidden = n === 0;
+  bugMouthEl.textContent = `👅 ${n}`;
+}
 function updateBugCounter() {
   if (!bugCountEl || !frogController) return;
   bugCountEl.textContent = frogController.bugsEaten;
@@ -1755,6 +1765,7 @@ function animate(now) {
       armFlailSpeed = 1.0;
     }
 
+    updateMouthCounter();
     frogController.update(dt, {
       velocity: limbVel,
       isAirborne: frogState.isAirborne,
@@ -1938,7 +1949,7 @@ function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
   frogState.deathX = frogState.pos.x; frogState.deathZ = frogState.pos.z; // respawn near here
   if (!frogController || !coughBubble) return;
-  const n = takeLoss(frogState, frogController.bugsEaten);
+  const n = takeLoss(frogState, frogController);
   if (n <= 0) return;
   coughBubble.cough(frogState.pos, eatenKinds.splice(Math.max(0, eatenKinds.length - n)), n, 'player');
   rivals?.noteCough(frogState.pos.x, frogState.pos.z);
@@ -2696,7 +2707,7 @@ function startRound() {
   whirlpool.reset();
   frogState.whirled = false;
   for (const b of rivals?.bots ?? []) b.whirled = false;
-  if (frogController) { frogController.bugsEaten = 0; frogController.setMass(frogController.baseMass); }
+  if (frogController) { frogController.resetBugs(); frogController.setMass(frogController.baseMass); }
   bugCountEl.textContent = 0;
   frogState.padIndex = -1;
   frogState.deathX = null; // round start: back on the spawn pad
@@ -3285,7 +3296,7 @@ function applyPuppet(dt = 0) {
     if (p.flags & 128) { if (!st.burning) FrogBurn.prototype.start.call(frogBurn, st); }
     else if (st.burning) frogBurn.reset(st);
     const fc = li === 0 ? frogController : st.fc;
-    if (fc) fc.bugsEaten = p.bugs;
+    if (fc) { fc.bugsEaten = p.bugs; if (fc.mouth.length > p.bugs) fc.mouth.splice(0, fc.mouth.length - p.bugs); }
     if (fc && !(li === 0 && clientDrag)) puppetTongue(fc, li, snapNext.f[hostIndex(li)]);
   });
 }

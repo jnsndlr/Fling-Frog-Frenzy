@@ -241,6 +241,8 @@
     .score-board div { display: flex; justify-content: space-between; gap: 12px; }
     .score-board .lead { color: #ffd23a; font-weight: 700; }
     .score-board i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+    .bug-mouth { font-size: 15px; font-weight: 700; color: #ffb35c; opacity: 0.9; }
+    .bug-mouth[hidden] { display: none; }
     .bug-counter.bump { animation: bugBump 0.3s ease-out; }
     @keyframes bugBump { 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
     .hud {
@@ -326,7 +328,7 @@
   </div>
   <div class="top-right">
     <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">3:00</span></div>
-    <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span></div>
+    <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span><span id="bugMouth" class="bug-mouth" title="In the mouth: digests in 10 s, until then a hit can knock it loose" hidden></span></div>
     <div class="score-board" id="scoreBoard"></div>
     <div class="power-ups" id="powerUps"></div>
   </div>

@@ -1,3 +1,4 @@
+import { FAIRNESS } from './Fairness.js';
 import * as THREE from 'three';
 
 const _v1 = new THREE.Vector3();
@@ -430,7 +431,14 @@ export class FrogController {
     this.bugMass = options.bugMass ?? 0.2; // mass gained per bug eaten (fallback; bugs set their own in BugTypes.js)
     this.mass = this.baseMass;
     this.bugsEaten = 0;
+    this.mouth = []; // seconds left to digest, one per undigested bug (oldest first)
   }
+
+  /** Bugs digested — locked in, safe from hits. */
+  get bugsDigested() { return this.bugsEaten - this.mouth.length; }
+
+  /** Empty the haul (match reset). */
+  resetBugs() { this.bugsEaten = 0; this.mouth.length = 0; }
 
   /** Relative body size (1 = baseline), derived from mass. */
   get size() {
@@ -440,6 +448,7 @@ export class FrogController {
   /** Eat a bug: gain mass. Returns the new mass. */
   eatBug(bugMass = this.bugMass) {
     this.bugsEaten++;
+    this.mouth.push(FAIRNESS.digestTime);
     this.mass += bugMass;
     return this.mass;
   }
@@ -514,6 +523,9 @@ export class FrogController {
    */
   update(dt, state = {}) {
     const safeDt = Math.min(dt, 0.05);
+    // Digestion: bugs move mouth → stomach after FAIRNESS.digestTime.
+    for (let i = 0; i < this.mouth.length; i++) this.mouth[i] -= dt;
+    while (this.mouth.length && this.mouth[0] <= 0) this.mouth.shift();
     const velocity = state.velocity || _v1.set(0, 0, 0);
     const isAirborne = !!state.isAirborne;
     this.breatheTime += safeDt;

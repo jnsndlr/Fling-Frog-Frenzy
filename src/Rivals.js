@@ -626,7 +626,7 @@ export class Rivals {
   coughUp(b, share = HAZARD_SHARE) {
     b.coughed = true;
     b.deathX = b.pos.x; b.deathZ = b.pos.z; // respawn near here
-    const n = takeLoss(b, b.fc.bugsEaten);
+    const n = takeLoss(b, b.fc);
     if (n <= 0) return;
     const kinds = b.eatenKinds.splice(Math.max(0, b.eatenKinds.length - n));
     this.ctx.coughBubble()?.cough(b.pos, kinds, n);
@@ -718,7 +718,7 @@ export class Rivals {
   reset(player) {
     for (const b of this.bots) {
       b.eatenKinds.length = 0;
-      b.fc.bugsEaten = 0;
+      b.fc.resetBugs();
       b.fc.setMass(b.fc.baseMass);
       b.deathX = null; // round start: usual spread-out spawn
       this._respawn(b, player);

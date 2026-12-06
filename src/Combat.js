@@ -163,7 +163,7 @@ export class Combat {
 
   /** Lose ceil(share) of a frog's bugs as loose, catchable bugs. Returns the count. */
   _lose(f, share) {
-    const n = takeLoss(f.state, f.fc.bugsEaten);
+    const n = takeLoss(f.state, f.fc);
     if (n <= 0) return 0;
     const take = Math.min(n, f.kinds.length);
     f.kinds.splice(f.kinds.length - take, take);
