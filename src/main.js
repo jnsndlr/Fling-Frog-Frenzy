@@ -869,8 +869,8 @@ loader.load(
     scene.add(frogRoot);
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
-    playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
     frogBurn.attach(frogState, frogRoot);
+    playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
     for (const b of rivals.bots) frogBurn.attach(b, b.root);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';

@@ -29,7 +29,24 @@ export const SKINS = [
   { id: 'snow', name: 'Snow', price: 450, tint: '#f4f6f8' },
   { id: 'midnight', name: 'Midnight', price: 500, tint: '#28304a' },
   { id: 'gold', name: 'Gold', price: 750, tint: '#e6b422' },
+  // Painted skins: full texture sets in public/skins/<id>/ that replace the frog's skin and eyelid maps.
+  ...[['cow', 'Cow', 600], ['tortoise', 'Tortoise', 700], ['macaw', 'Macaw', 800], ['ice', 'Ice', 900],
+    ['flame', 'Flame', 1000], ['atlantean', 'Atlantean', 1200]]
+    .map(([id, name, price]) => ({ id, name, price, tint: null, tex: `./skins/${id}/`, swatch: `url(./skins/${id}/swatch.jpg) center/cover` })),
 ];
+
+const texLoader = new THREE.TextureLoader();
+const texSets = new Map();
+function loadSkinTextures(dir) {
+  if (!texSets.has(dir)) {
+    const load = (f, srgb) => texLoader.loadAsync(dir + f).then(t => {
+      t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+    });
+    texSets.set(dir, Promise.all([load('skin.jpg', true), load('normal.jpg'), load('rough.jpg'), load('eyelid.jpg', true)])
+      .then(([map, normalMap, roughnessMap, eyelid]) => ({ map, normalMap, roughnessMap, eyelid })));
+  }
+  return texSets.get(dir);
+}
 
 const KEY = 'fff-shop';
 const state = { coins: 1000, owned: ['classic'], hat: null, skin: 'classic' };
@@ -64,23 +81,40 @@ export function roundPayout(bugs, place) {
 export class FrogOutfit {
   constructor(root, headBone, pond) {
     this.head = headBone; this.pond = pond; this.kit = null; this.hatObj = null;
+    // Construct after FrogBurn.attach: it gives each frog its own materials, which are edited here in place.
     this.mats = [];
-    const seen = new Map();
+    const seen = new Set();
     root.traverse(o => {
       if (!o.isMesh) return;
-      const own = (m) => {
-        if (!seen.has(m)) { const c = m.clone(); seen.set(m, c); if (c.color) this.mats.push({ m: c, base: c.color.clone() }); }
-        return seen.get(m);
-      };
-      o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (seen.has(m) || !m.color) continue;
+        seen.add(m);
+        this.mats.push({ m, base: m.color.clone(), maps: { map: m.map, normalMap: m.normalMap, roughnessMap: m.roughnessMap } });
+      }
     });
     shop.onChange(() => this.apply());
     this.apply();
+  }
+  // Texture skins swap the skin + eyelid maps; null restores the frog's own. Keeps the lava self-light map in step.
+  _setMaps(set) {
+    for (const { m, maps } of this.mats) {
+      const want = !set ? maps
+        : m.name === 'Mat_Frog_Skin' ? set
+        : m.name === 'Mat_Frog_Eyelid' ? { ...maps, map: set.eyelid } : maps;
+      if (m.map === want.map && m.normalMap === want.normalMap && m.roughnessMap === want.roughnessMap) continue;
+      if (m.emissiveMap && m.emissiveMap === m.map) m.emissiveMap = want.map;
+      m.map = want.map; m.normalMap = want.normalMap; m.roughnessMap = want.roughnessMap;
+      m.needsUpdate = true;
+    }
   }
   setKit(kit) { this.kit = kit; this.apply(); }
   apply() {
     const skin = SKINS.find(s => s.id === shop.skin) ?? SKINS[0];
     const tint = skin.tint ? new THREE.Color(skin.tint) : null;
+    const tex = skin.tex ? loadSkinTextures(skin.tex) : null;
+    this.skinId = skin.id;
+    if (!tex) this._setMaps(null);
+    else tex.then(set => { if (this.skinId === skin.id) this._setMaps(set); }).catch(err => console.error('Skin textures failed', err));
     for (const { m, base } of this.mats) { m.color.copy(base); if (tint) m.color.lerp(tint, 0.6); }
     const want = shop.hat;
     if (this.hatObj?.userData.hatId === want) return;
