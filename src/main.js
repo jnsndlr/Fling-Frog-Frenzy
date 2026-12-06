@@ -1382,7 +1382,8 @@ function animate(now) {
     const magnetR = powerUps.mods.magnetRadius;
     sparkle?.update(dt, scoreFrogs, performance.now() / 1000);
     if (sparkleArrow?.tri && sparkle.alive) sparkleArrow.tri.style.background = sparkle.cssColor();
-    bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
+    if (net.role === 'client') puppetBugs(dt);
+    else bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
@@ -1763,6 +1764,7 @@ function animate(now) {
     fitShadowToView();
   }
 
+  if (net.role === 'client') puppetPads(rawDt);
   lilyPads.update(elapsedTime, camera.position);
   eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
   driveEruptionTheme();
@@ -3087,13 +3089,29 @@ function hostNetTick(dt) {
   const frogs = [frogState, ...rivals.bots];
   const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
   const fcs = [frogController, ...rivals.bots.map(b => b.fc)];
+  const pads = lilyPads.pads, full = (padKeyT -= SNAP_INTERVAL) <= 0;
+  if (full) padKeyT = 2;
+  const p = [];
+  for (let i = 0; i < pads.length; i++) {
+    const e = padEntry(pads[i]), last = padSent[i];
+    if (!full && last && e.every((v, k) => v === last[k])) continue;
+    padSent[i] = e;
+    p.push([i, ...e]);
+  }
   net.send({
-    t: 'snap', clock: r2(roundLeft),
+    t: 'snap', clock: r2(roundLeft), pn: pads.length, p,
+    b: bugs ? bugs.bugs.map(g => g.alive && g.mesh.visible
+      ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
       (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0),
       fcs[i]?.bugsEaten ?? 0]),
   });
 }
+
+// Pads: x, z, sink, shrink, fold, heat, stone. Only changed pads go out (a full set every 2 s).
+let padKeyT = 0;
+const padSent = [];
+const padEntry = (pad) => [r2(pad.x), r2(pad.z), r2(pad.sink), r2(pad.shrink), r2(pad.fold), r2(pad.heat), r2(pad.stone)];
 
 // Friend: keep the last two snapshots and draw ~100 ms behind, blending between them.
 const INTERP_DELAY = 100;
@@ -3103,9 +3121,13 @@ net.on('start', (m) => {
   startMatch(m.count, m.levels);
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
 });
+const padTarget = [];
+let bugTarget = [];
 net.on('snap', (m) => {
   if (net.role !== 'client') return;
   m.at = performance.now();
+  if (m.pn === lilyPads.pads.length) for (const e of m.p) padTarget[e[0]] = e;
+  if (m.b) bugTarget = m.b;
   snapPrev = snapNext; snapNext = m;
 });
 net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
@@ -3182,4 +3204,39 @@ function clientPointerUp(e) {
   controls.enabled = true;
   powerArrows.visible = false;
   if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); }
+}
+
+// Friend: pads and bugs ease toward the host's latest values (no local pad or bug simulation).
+function puppetPads(dt) {
+  if (!netMatchStarted) return;
+  const k = 1 - Math.exp(-15 * dt), pads = lilyPads.pads;
+  for (let i = 0; i < pads.length; i++) {
+    const e = padTarget[i], pad = pads[i];
+    if (!e) continue;
+    if (Math.hypot(e[1] - pad.x, e[2] - pad.z) > 3) { pad.x = e[1]; pad.z = e[2]; } // big jump: snap
+    pad.x += (e[1] - pad.x) * k; pad.z += (e[2] - pad.z) * k;
+    pad.sink += (e[3] - pad.sink) * k;
+    pad.shrink += (e[4] - pad.shrink) * k;
+    pad.fold += (e[5] - pad.fold) * k;
+    pad.heat = e[6]; pad.stone = e[7];
+    if (pad.stone > 0) lilyPads.anyStone = true;
+  }
+}
+function puppetBugs(dt) {
+  if (!netMatchStarted) return;
+  const k = 1 - Math.exp(-18 * dt);
+  bugs.bugs.forEach((g, i) => {
+    const e = bugTarget[i];
+    if (!e) { g.mesh.visible = g.alive = false; g.trail?.update(dt, g); return; }
+    const pos = g.mesh.position;
+    if (!g.mesh.visible || pos.distanceTo(_pv.set(e[0], e[1], e[2])) > 6) pos.set(e[0], e[1], e[2]);
+    g.vel.set(e[0] - pos.x, e[1] - pos.y, e[2] - pos.z).multiplyScalar(k / Math.max(dt, 1e-3));
+    pos.x += (e[0] - pos.x) * k; pos.y += (e[1] - pos.y) * k; pos.z += (e[2] - pos.z) * k;
+    let dy = e[3] - g.mesh.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    g.mesh.rotation.y += dy * k;
+    g.mesh.visible = g.alive = true;
+    g.flying = !!e[4];
+    g.mixer?.update(dt * (g.flying ? 1 : 0.5));
+    g.trail?.update(dt, g);
+  });
 }
