@@ -410,7 +410,7 @@
       animation: edgePulse 0.6s ease-in-out infinite alternate; }
     .edge-arrow.big .lbl { font-size: 22px; left: -60px; width: 120px; }
     @keyframes edgePulse { to { scale: 1.25; } }
-    .intro-count { position: fixed; inset: 0; display: grid; place-items: center; z-index: 19; pointer-events: none;
+    .intro-count { position: fixed; inset: 0 0 auto 0; top: 9vh; display: grid; justify-items: center; z-index: 19; pointer-events: none;
       font: 900 140px/1 'Super Frog', system-ui, sans-serif; color: #ffd23a; text-shadow: 0 6px 24px #000;
       animation: introPop 1s ease-out both; }
     .intro-count[hidden] { display: none; }

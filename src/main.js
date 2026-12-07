@@ -2658,7 +2658,15 @@ document.body.appendChild(introCountEl);
 function beginIntro() {
   intro = { t: 0, said: 0, yaw0: null };
   roundOver = true; // clock waits for "go"
-  roundFrozen = false; // play runs just until the frogs land from the respawn drop, then freezes
+  roundFrozen = false; // play runs just until the frogs land, then freezes
+  // No sky drop for the close-up: set the frog just above its pad so it's sitting there from frame one.
+  if (frogState.respawnDrop && frogRoot) {
+    const pad = lilyPads.pads[0];
+    frogState.pos.set(pad.x, lilyPads.surfaceAt(0, pad.x, pad.z) + 0.05, pad.z);
+    frogState.prevPos.copy(frogState.pos);
+    frogState.isAirborne = false; frogState.respawnDrop = false;
+  }
+  frogState.pitch = frogState.roll = 0;
   introCountEl.hidden = true;
   roundClockEl.textContent = `${Math.floor(ROUND_SECONDS / 60)}:${String(ROUND_SECONDS % 60).padStart(2, '0')}`;
   roundTimerEl.classList.remove('low');
@@ -2674,7 +2682,7 @@ function updateIntro(rawDt) {
   if (!intro) return false;
   if (!frogRoot) return true; // frog still loading: hold
   intro.t += rawDt;
-  if (!roundFrozen && (!frogState.respawnDrop || intro.t > 1.5)) roundFrozen = true;
+  if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) roundFrozen = true; // settled
   const t = intro.t;
   // Countdown: 5 at 1 s … 1 at 5 s.
   const n = Math.floor(t - INTRO_COUNT_FROM) + 1; // 1..5 → number index
@@ -2688,13 +2696,15 @@ function updateIntro(rawDt) {
   }
   if (t >= INTRO_SECONDS) { endIntro(); return false; }
   // Camera: ease from low + close to the slider framing, sweeping ~200° round to the current yaw.
-  const k = Math.min(1, t / (INTRO_SECONDS - 0.3));
-  const e = k * k * k * (k * (6 * k - 15) + 10); // smootherstep: lingers on the close-up
+  // Orbit runs the whole intro; the pull-out waits ~1.5 s so the close-up of your skin and hat holds.
+  const ky = Math.min(1, t / (INTRO_SECONDS - 0.3)), ey = ky * ky * (3 - 2 * ky);
+  const k = Math.min(1, Math.max(0, (t - 1.5) / (INTRO_SECONDS - 1.8)));
+  const e = k * k * (3 - 2 * k);
   const off = camera.position.clone().sub(controls.target);
   if (intro.yaw0 === null) intro.yaw0 = Math.atan2(off.x, off.z); // the yaw play resumes at
-  const dist = THREE.MathUtils.lerp(3.2, parseFloat(document.getElementById('camDistance').value), e);
-  const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(6, parseFloat(document.getElementById('camPitch').value), e));
-  const yaw = intro.yaw0 - THREE.MathUtils.degToRad(200) * (1 - e);
+  const dist = THREE.MathUtils.lerp(4.2, parseFloat(document.getElementById('camDistance').value), e);
+  const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(10, parseFloat(document.getElementById('camPitch').value), e));
+  const yaw = intro.yaw0 - THREE.MathUtils.degToRad(200) * (1 - ey);
   const fy = frogState.respawnDrop ? lilyPads.surfaceAt(0, frogState.pos.x, frogState.pos.z) : frogState.pos.y;
   _introC.set(frogState.pos.x, fy + 0.42, frogState.pos.z);
   controls.target.copy(_introC);
