@@ -2650,7 +2650,8 @@ function voiceRespawn() {
 
 // --- Round intro: play frozen, a low close-up orbit of your frog that rises and pulls out to the
 // normal view while he counts 5-4-3-2-1, then "Fling!" and the clock starts. ---
-const INTRO_SECONDS = 6, INTRO_COUNT_FROM = 1; // counts 5..1 at t = 1..5 s, go at 6 s
+const INTRO_SECONDS = 5.6; // round call, then "On your marks… get set… FLING!" (FLING! starts the clock)
+const INTRO_CUES = [{ at: 2.0, key: 'call-marks', text: 'On your marks' }, { at: 3.7, key: 'call-set', text: 'Get set' }];
 let intro = null; // { t, said }
 const introCountEl = Object.assign(document.createElement('div'), { className: 'intro-count' });
 introCountEl.hidden = true;
@@ -2673,10 +2674,13 @@ function beginIntro() {
   roundTimerEl.classList.remove('low');
 }
 function endIntro() {
-  intro = null; introCountEl.hidden = true;
+  intro = null;
   bugs?.blockPads?.clear();
   roundOver = false; roundFrozen = false;
-  voices.call('call-go', { cut: true });
+  voices.call('call-fling', { cut: true });
+  introCountEl.textContent = 'FLING!'; introCountEl.hidden = false;
+  introCountEl.style.animation = 'none'; void introCountEl.offsetWidth; introCountEl.style.animation = '';
+  setTimeout(() => { if (!intro) introCountEl.hidden = true; }, 1000);
   applyCameraSliders();
 }
 const _introC = new THREE.Vector3();
@@ -2693,13 +2697,11 @@ function updateIntro(rawDt) {
   }
   if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) { roundFrozen = true; frogController?.snapLimbsToRest(); } // settled
   const t = intro.t;
-  // Countdown: 5 at 1 s … 1 at 5 s.
-  const n = Math.floor(t - INTRO_COUNT_FROM) + 1; // 1..5 → number index
-  if (n >= 1 && n <= 5 && intro.said < n) {
-    intro.said = n;
-    const num = 6 - n;
-    voices.call(`call-${num}`, { cut: true });
-    introCountEl.textContent = num;
+  const cue = INTRO_CUES[intro.said];
+  if (cue && t >= cue.at) {
+    intro.said++;
+    voices.call(cue.key, { cut: true });
+    introCountEl.textContent = cue.text;
     introCountEl.hidden = false;
     introCountEl.style.animation = 'none'; void introCountEl.offsetWidth; introCountEl.style.animation = '';
   }
