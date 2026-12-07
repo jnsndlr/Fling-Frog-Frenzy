@@ -2674,6 +2674,7 @@ function beginIntro() {
 }
 function endIntro() {
   intro = null; introCountEl.hidden = true;
+  bugs?.blockPads?.clear();
   roundOver = false; roundFrozen = false;
   voices.call('call-go', { cut: true });
   applyCameraSliders();
@@ -2683,6 +2684,13 @@ function updateIntro(rawDt) {
   if (!intro) return false;
   if (!frogRoot) return true; // frog still loading: hold
   intro.t += rawDt;
+  // No bugs on any frog's pad during the intro (they'd sit under the frogs in the close-up and at "go").
+  if (bugs) {
+    const block = bugs.blockPads ??= new Set(); block.clear();
+    for (const fp of [frogState.pos, ...(rivals?.bots ?? []).map(b => b.pos)]) {
+      lilyPads.pads.forEach((p, i) => { if (Math.hypot(p.x - fp.x, p.z - fp.z) < p.r + 0.5) block.add(i); });
+    }
+  }
   if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) { roundFrozen = true; frogController?.snapLimbsToRest(); } // settled
   const t = intro.t;
   // Countdown: 5 at 1 s … 1 at 5 s.

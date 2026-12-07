@@ -63,7 +63,7 @@ export class Bugs {
   _choosePad(b, frogPad, avoid = null) {
     const available = [], nearby = [];
     for (const [i, pad] of this.pads.pads.entries()) {
-      if (i === frogPad || pad === b.pad || !canLand(pad)) continue;
+      if (i === frogPad || pad === b.pad || !canLand(pad) || this.blockPads?.has(i)) continue;
       if (avoid && Math.hypot(pad.x - avoid.x, pad.z - avoid.z) <= 6) continue;
       if (this.bugs.some(other => other.alive && other.pad === pad)) continue;
       available.push(i);
@@ -124,6 +124,8 @@ export class Bugs {
       if (b.targeted) continue; // frozen while the tongue is on its way
       if (b.alive && this._magnet(b, dt, magnet)) { b.hover = null; continue; }
       if (b.alive && b.hover) { this._hover(b, dt); continue; }
+      // Pads with a frog on them at round start: a bug sitting there vanishes and re-perches elsewhere.
+      if (b.alive && this.blockPads?.has(b.padIndex)) { b.alive = b.mesh.visible = false; b.pad = null; b.respawnT = 0; }
       if (!b.alive) {
         b.respawnT -= dt;
         if (b.respawnT > 0) continue;
