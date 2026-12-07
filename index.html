@@ -85,6 +85,8 @@
       background: radial-gradient(ellipse at 50% 30%, rgba(30,60,30,0.55), rgba(6,10,8,0.85)); backdrop-filter: blur(4px); }
     .title[hidden] { display: none; }
     .title-card { max-width: 760px; width: 100%; text-align: center; color: #eef6e4; }
+    .title-card h1.title-logo { margin: 0 0 6px; line-height: 0; }
+    .title-card h1.title-logo img { display: block; width: min(100%, 520px); height: auto; margin: 0 auto; filter: drop-shadow(0 4px 10px rgba(0,0,0,.35)); }
     .title-card h1 { font: 900 clamp(40px, 8vw, 76px)/0.95 'Super Frog', system-ui, sans-serif; margin: 0 0 6px; color: #b7f24b;
       text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); }
     .title-card .tag { font-size: 18px; opacity: 0.8; margin: 0 0 22px; }
@@ -541,7 +543,7 @@
   <div class="pile-arrow" id="pileArrow"><i></i><b></b></div>
   <div class="title" id="title">
     <div class="title-card">
-      <h1>Fling Frog Frenzy</h1>
+      <h1 class="title-logo"><img src="logo.svg" alt="Fling Frog Frenzy"></h1>
       <p class="tag">A frog flinging, bug eating, arena combat, arcade frenzy.</p>
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
