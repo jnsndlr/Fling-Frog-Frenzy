@@ -153,7 +153,8 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose, preview }) {
         : `<span class="shop-swatch" style="background:${it.swatch ?? it.tint}"></span>`;
       b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : '<span class="coin price-coin"></span>' + it.price}</small>`;
       b.addEventListener('click', () => {
-        if (!owned) { openBuy(it); return; }
+        // Owned items still get the close-up, with Wear in place of Buy; "No hat" and the worn item just apply.
+        if (it.id !== null && !worn) { openBuy(it, owned); return; }
         tab === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);
       });
       grid.appendChild(b);
@@ -163,20 +164,22 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose, preview }) {
   const buyEl = el.querySelector('#shopBuy');
   let pending = null;
   const closeBuy = () => { buyEl.hidden = true; pending = null; preview?.close(); };
-  const openBuy = (it) => {
-    pending = { it, tab };
+  const openBuy = (it, owned = false) => {
+    pending = { it, tab, owned };
     preview?.open(buyEl.querySelector('.shop-buy-art canvas'), tab === 'hats' ? { hat: it.id, skin: state.skin } : { hat: state.hat, skin: it.id });
     buyEl.querySelector('.shop-buy-name').textContent = it.name;
     buyEl.querySelector('.shop-buy-price span:last-child').textContent = it.price.toLocaleString();
-    const poor = state.coins < it.price;
+    const poor = !owned && state.coins < it.price;
     buyEl.classList.toggle('poor', poor);
-    buyEl.querySelector('[data-buy]').disabled = poor;
+    buyEl.classList.toggle('owned', owned);
+    const go = buyEl.querySelector('[data-buy]');
+    go.disabled = poor; go.textContent = owned ? 'Wear' : 'Buy';
     buyEl.hidden = false;
   };
   buyEl.querySelector('[data-cancel]').addEventListener('click', closeBuy);
   buyEl.addEventListener('click', e => { if (e.target === buyEl) closeBuy(); });
   buyEl.querySelector('[data-buy]').addEventListener('click', () => {
-    if (!pending || !shop.buy(pending.it)) return;
+    if (!pending || (!pending.owned && !shop.buy(pending.it))) return;
     const { it, tab: t } = pending;
     closeBuy();
     t === 'hats' ? shop.equipHat(it.id) : shop.equipSkin(it.id);
