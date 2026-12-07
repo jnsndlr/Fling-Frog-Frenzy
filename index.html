@@ -210,14 +210,39 @@
     #setup .btn-settings { width: min(230px, 60%); padding: 14px 0; font-size: 22px; background: rgba(4,22,18,0.45); border-color: rgba(120,220,200,0.55); }
     @media (max-width: 720px) { .setup-bot { flex-wrap: wrap; justify-content: center; } .setup-who img { width: 70px; height: 46px; }
       .setup-bot .seg button { width: 64px; font-size: 14px; } .setup-bot b { font-size: 20px; } .setup-bot small { font-size: 15px; } }
-    .online-code { font: 900 64px/1 ui-monospace, monospace; letter-spacing: 0.18em; color: #b7f24b; margin: 4px 0 14px; }
+    #online .setup-card { width: min(700px, 100%); position: relative; color: #eef6e4;
+      background: linear-gradient(180deg, rgba(22,64,56,0.94), rgba(12,44,40,0.96)); border: 2px solid #b7f24b; border-radius: 40px;
+      padding: 26px clamp(18px, 5vw, 56px) 30px;
+      box-shadow: 0 0 22px rgba(183,242,75,0.45), inset 0 0 24px rgba(183,242,75,0.12), 0 24px 60px rgba(0,0,0,0.6); }
+    #online .setup-card h2 { font-size: clamp(30px, 5.4vw, 52px); white-space: nowrap; }
+    #online .setup-label { margin: 6px 0 10px; }
+    .online-code { display: inline-block; min-width: min(380px, 80%); font: 700 clamp(48px, 9vw, 72px)/1 'Fredoka', system-ui, sans-serif;
+      letter-spacing: 0.22em; padding: 14px 0 14px 0.22em; color: #fff; margin: 0 0 20px; border-radius: 60px;
+      border: 2px solid #b7f24b; background: rgba(4,22,18,0.45); text-shadow: 0 0 14px rgba(183,242,75,0.45);
+      box-shadow: 0 0 18px rgba(183,242,75,0.4), inset 0 0 18px rgba(183,242,75,0.15); }
     .online-row { display: flex; gap: 10px; justify-content: center; align-items: center; margin: 10px 0; }
-    .online-row input { font: 800 26px/1 ui-monospace, monospace; letter-spacing: 0.2em; text-transform: uppercase; width: 7.5em;
-      text-align: center; padding: 10px 12px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background: rgba(0,0,0,0.3); color: #fff; }
-    .online-players { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
-    .online-players li { padding: 8px 14px; border-radius: 20px; background: rgba(255,255,255,0.08); font-weight: 800; }
-    .online-players li i { font-style: normal; opacity: 0.6; font-weight: 600; margin-left: 8px; }
-    .online-msg { min-height: 1.3em; font-weight: 700; color: #ffd23a; margin: 10px 0 0; }
+    .online-row input { font: 900 30px/1 'Super Frog', system-ui, sans-serif; letter-spacing: 0.2em; text-transform: uppercase; width: 7em;
+      text-align: center; padding: 12px 12px; border-radius: 40px; border: 2px solid #b7f24b; background: rgba(4,22,18,0.45); color: #b7f24b;
+      box-shadow: 0 0 12px rgba(183,242,75,0.3); outline: none; }
+    .online-row input::placeholder { color: rgba(183,242,75,0.35); }
+    .online-players { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; text-align: left; }
+    .online-players li { display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 0 18px 0 22px; border-radius: 30px;
+      background: rgba(4,22,18,0.4); border: 1px solid rgba(238,246,228,0.14); font: 700 22px/1 'Fredoka', system-ui, sans-serif; }
+    .online-players li.me { border: 2px solid #b7f24b; background: rgba(60,110,30,0.35); box-shadow: 0 0 14px rgba(183,242,75,0.4); }
+    .online-players .dot { width: 18px; height: 18px; border-radius: 50%; background: #4ee04a; box-shadow: 0 0 8px #4ee04a; flex: none; }
+    .online-players li .tag { margin: 0; font: 600 17px/1 'Fredoka', system-ui, sans-serif; padding: 6px 12px; border-radius: 16px; background: rgba(255,255,255,0.1); opacity: 0.85; }
+    .online-players .crown { margin-left: auto; font-size: 26px; }
+    .online-players li.empty { font: italic 500 19px/1 'Fredoka', system-ui, sans-serif; color: rgba(238,246,228,0.75); }
+    .online-players .plus { width: 30px; height: 30px; border-radius: 50%; border: 2px dashed rgba(238,246,228,0.6); display: grid; place-items: center;
+      font: 600 22px/1 'Fredoka', system-ui, sans-serif; font-style: normal; flex: none; }
+    #online .setup-note { font: 500 17px/1.3 'Fredoka', system-ui, sans-serif; opacity: 0.9; margin: 18px 0 0; }
+    #online .title-buttons { margin-top: 22px; }
+    #online .btn-play { font-size: 42px; padding: 18px 0; width: min(340px, 80%); margin-bottom: 14px; }
+    #online .btn-settings { width: min(220px, 60%); padding: 14px 0; font-size: 22px; background: rgba(4,22,18,0.45); border-color: rgba(238,246,228,0.6); }
+    #online .online-row .btn-settings { width: auto; padding: 14px 30px; }
+    #online .title-buttons + .title-buttons, #online .online-msg + .title-buttons { margin-top: 12px; }
+    .online-msg { min-height: 1.3em; font: 700 16px/1.3 'Fredoka', system-ui, sans-serif; color: #ffd23a; margin: 10px 0 0; }
+    .online-msg:empty { min-height: 0; margin: 0; }
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; background: rgba(4,8,6,0.6); }
     .settings[hidden] { display: none; }
     .vols { display: grid; gap: 10px; }
@@ -509,7 +534,7 @@
   </div>
   <div class="title" id="online" hidden>
     <div class="title-card setup-card">
-      <h2>Play with friends</h2>
+      <h2>Play with <span>friends</span></h2>
       <div id="onlinePick">
         <div class="title-buttons"><button class="btn-play" id="btnHost">Host a game</button></div>
         <p class="setup-label" style="margin-top:18px">or join with a room code</p>

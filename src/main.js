@@ -3184,11 +3184,19 @@ function showLobby() {
 function renderLobbyPlayers() {
   const ul = document.getElementById('onlinePlayers');
   ul.innerHTML = '';
-  for (const p of net.players) {
-    const li = document.createElement('li');
-    const frog = p.seat === 0 ? 'host' : `plays ${RIVAL_DEFS[p.seat - 1]?.name ?? '?'}`;
-    li.textContent = p.name + (p.seat === net.seat ? ' (you)' : '');
-    const i = document.createElement('i'); i.textContent = frog; li.appendChild(i);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
+  const players = [...net.players].sort((a, b) => a.seat - b.seat);
+  for (const p of players) {
+    const li = el('li', p.seat === net.seat ? 'me' : '');
+    li.append(el('span', 'dot'), el('b', '', p.name + (p.seat === net.seat ? ' (you)' : '')),
+      el('span', 'tag', p.seat === 0 ? 'host' : `plays ${RIVAL_DEFS[p.seat - 1]?.name ?? '?'}`));
+    if (p.seat === 0) li.append(el('span', 'crown', '👑'));
+    ul.appendChild(li);
+  }
+  // Open seats up to the usual table size (host + 3), so there's always something to fill.
+  for (let i = players.length; i < Math.max(4, players.length); i++) {
+    const li = el('li', 'empty');
+    li.append(el('span', 'plus', '+'), document.createTextNode('Waiting for player…'));
     ul.appendChild(li);
   }
 }
