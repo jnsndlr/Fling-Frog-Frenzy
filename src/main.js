@@ -3128,7 +3128,7 @@ function renderSetup() {
   RIVAL_DEFS.slice(0, setup.count).forEach((def, i) => {
     const row = document.createElement('div');
     row.className = 'setup-bot'; row.style.setProperty('--tint', def.tint);
-    row.innerHTML = `<span class="setup-who"><img src="rivals/${def.name.toLowerCase()}.png" alt=""><span><b>${def.name}</b><small>${def.title}</small></span></span><span class="seg"></span>`;
+    row.innerHTML = `<span class="setup-who"><img src="rivals/${def.name.toLowerCase()}.svg" alt=""><span><b>${def.name}</b><small>${def.title}</small></span></span><span class="seg"></span>`;
     const seg = row.querySelector('.seg');
     for (const [key, lv] of Object.entries(SKILL_LEVELS)) {
       const b = document.createElement('button');
