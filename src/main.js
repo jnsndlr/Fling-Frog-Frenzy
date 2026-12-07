@@ -3208,7 +3208,8 @@ function renderLobbyPlayers() {
   // Open seats up to the usual table size (host + 3), so there's always something to fill.
   for (let i = players.length; i < Math.max(4, players.length); i++) {
     const li = el('li', 'empty');
-    li.append(el('span', 'plus', '+'), document.createTextNode('Waiting for player…'));
+    li.innerHTML = '<svg class="seat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c0-4.7 3.8-7.5 8.5-7.5s8.5 2.8 8.5 7.5z"/></svg>';
+    li.append(document.createTextNode('Waiting for player…'));
     ul.appendChild(li);
   }
 }
