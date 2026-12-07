@@ -2667,6 +2667,7 @@ function beginIntro() {
     frogState.isAirborne = false; frogState.respawnDrop = false;
   }
   frogState.pitch = frogState.roll = 0;
+  frogController?.snapLimbsToRest(); // arms and legs at rest, not frozen mid-flail from the last round
   introCountEl.hidden = true;
   roundClockEl.textContent = `${Math.floor(ROUND_SECONDS / 60)}:${String(ROUND_SECONDS % 60).padStart(2, '0')}`;
   roundTimerEl.classList.remove('low');
@@ -2682,7 +2683,7 @@ function updateIntro(rawDt) {
   if (!intro) return false;
   if (!frogRoot) return true; // frog still loading: hold
   intro.t += rawDt;
-  if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) roundFrozen = true; // settled
+  if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) { roundFrozen = true; frogController?.snapLimbsToRest(); } // settled
   const t = intro.t;
   // Countdown: 5 at 1 s … 1 at 5 s.
   const n = Math.floor(t - INTRO_COUNT_FROM) + 1; // 1..5 → number index
