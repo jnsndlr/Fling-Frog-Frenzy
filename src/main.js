@@ -5,7 +5,7 @@ import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
 import { initShopCoin, bakeCoinSprite } from './ShopCoin.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
-import { encodeFields, applyFields } from './NetSync.js';
+import { encodeFields, applyFields, stepEase } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -3173,6 +3173,7 @@ for (const [id, back] of MENU_BACKS) {
 const pauseEl = document.getElementById('pause');
 const setPaused = (p) => {
   gamePaused = p; pauseEl.hidden = !p;
+  sendHostAway();
   if (p) { voices.clear(); voices.later(0.6, () => { if (gamePaused) voices.quip('pause', { force: true }); }); }
 };
 document.getElementById('btnResume').addEventListener('click', () => setPaused(false));
@@ -3407,7 +3408,7 @@ function hostNetTick(dt) {
     p.push([i, ...e]);
   }
   net.send({
-    t: 'snap', clock: r2(roundLeft), rn: roundNumber, rx: exhibition, pn: pads.length, p,
+    t: 'snap', ts: Math.round(performance.now()), clock: r2(roundLeft), rn: roundNumber, rx: exhibition, pn: pads.length, p,
     b: bugs ? bugs.bugs.map(g => g.alive && g.mesh.visible
       ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
@@ -3432,9 +3433,15 @@ let padKeyT = 0;
 const padSent = [];
 const padEntry = (pad) => [r2(pad.x), r2(pad.z), r2(pad.sink), r2(pad.shrink), r2(pad.fold), r2(pad.heat), r2(pad.stone)];
 
-// Friend: keep the last two snapshots and draw ~100 ms behind, blending between them.
-const INTERP_DELAY = 70;
-let snapPrev = null, snapNext = null;
+// Friend: a short queue of snapshots stamped with the host's clock. Everything is drawn a fixed
+// INTERP_DELAY behind the host, blending between the two snapshots either side of that moment,
+// so uneven arrival times never show as stutter.
+const INTERP_DELAY = 110; // ms: a bit over two snapshot gaps, so one late packet never runs dry
+const MAX_EXTRAPOLATE = 80; // ms past the newest snapshot before frogs just hold still
+const snapBuf = [];
+let snapNext = null; // newest snapshot (clock, round, latest pad/bug targets)
+let clockOff = null; // local ms - host ms, from the fastest-arriving snapshots
+let lastSnapAt = 0, hostAway = false;
 net.on('start', (m) => {
   if (net.role !== 'client' || netMatchStarted || !rivals) return;
   startMatch(m.count, m.levels);
@@ -3445,42 +3452,100 @@ const padTarget = [];
 let bugTarget = [];
 net.on('snap', (m) => {
   if (net.role !== 'client') return;
-  m.at = performance.now();
+  const now = performance.now();
+  m.at = now;
+  lastSnapAt = now;
+  hostAway = false;
   if (m.pn === lilyPads.pads.length) for (const e of m.p) padTarget[e[0]] = e;
   if (m.b) bugTarget = m.b;
-  if (m.hz) applyHazards(m.hz);
   if (netMatchStarted && m.rn && (m.rn !== roundNumber || !!m.rx !== exhibition)) followRound(m.rn, m.rx, false); // missed a round message
-  snapPrev = snapNext; snapNext = m;
+  snapNext = m;
+  if (!Number.isFinite(m.ts)) return;
+  const last = snapBuf[snapBuf.length - 1];
+  // The host paused or hid its tab (or restarted): start the timeline fresh.
+  if (last && (m.ts <= last.ts || m.ts - last.ts > 400)) { snapBuf.length = 0; clockOff = null; }
+  const off = now - m.ts;
+  // Track the quickest trip (least delay); creep upward slowly in case the route got slower.
+  clockOff = clockOff === null || off < clockOff ? off : clockOff + (off - clockOff) * 0.01;
+  snapBuf.push(m);
+  if (snapBuf.length > 40) snapBuf.shift();
 });
+// This frame's view of the host: snapshots a and b around the render time, blend k, and d, the
+// latest snapshot that has "happened" by then (for on/off things like flags and tongues).
+// Your own frog runs closer to live (SELF_DELAY), so your fling hands over to the host sooner.
+const SELF_DELAY = 50;
+const view = { a: null, b: null, k: 1, d: null }, selfView = { a: null, b: null, k: 1, d: null };
+function updateViews() { fillView(view, INTERP_DELAY); fillView(selfView, SELF_DELAY); }
+function fillView(view, delay) {
+  const n = snapBuf.length;
+  if (!n) { view.a = view.b = view.d = snapNext; view.k = 1; return; }
+  const t = performance.now() - clockOff - delay;
+  let i = n - 1;
+  while (i > 0 && snapBuf[i].ts > t) i--;
+  const a = snapBuf[i], b = snapBuf[Math.min(i + 1, n - 1)];
+  view.a = a; view.b = b; view.d = a;
+  if (a === b) {
+    if (n >= 2 && t > a.ts) { // past the newest: carry on briefly along the last step
+      const p = snapBuf[n - 2];
+      view.a = p; view.b = a;
+      view.k = 1 + Math.min(t - a.ts, MAX_EXTRAPOLATE) / Math.max(1, a.ts - p.ts);
+    } else view.k = 1;
+    return;
+  }
+  view.k = THREE.MathUtils.clamp((t - a.ts) / Math.max(1, b.ts - a.ts), 0, 1);
+}
 net.on('fx', (m) => {
   if (net.role !== 'client' || !netMatchStarted) return;
   if (m.k === 'bw') { bubbles.boil(m.x, m.z, m.r, m.s); heartbeat(m.s); }
   else if (m.k === 'bc') { bubbles.stop(); stopHeartbeat(); }
 });
+// The host's game only runs while its tab is in front (and not paused): friends wait meanwhile.
+function hostAwayNow() { return document.hidden || gamePaused; }
+let hostAwaySent = false;
+function sendHostAway() {
+  if (net.role !== 'host' || !netMatchStarted) return;
+  const away = hostAwayNow();
+  if (away !== hostAwaySent) { hostAwaySent = away; net.send({ t: 'away', on: away }); }
+}
+document.addEventListener('visibilitychange', sendHostAway);
+net.on('away', (m) => { if (net.role === 'client') hostAway = !!m.on; });
+// Friend: no word from the host for a moment (tab hidden, paused, or a bad connection).
+const netWaitEl = document.getElementById('netWait');
+document.getElementById('btnNetWaitQuit').addEventListener('click', () => { net.leave(); location.assign(location.pathname); });
+setInterval(() => {
+  const show = net.role === 'client' && netMatchStarted && (hostAway || performance.now() - lastSnapAt > 1500);
+  if (netWaitEl.hidden === show) netWaitEl.hidden = !show;
+}, 200);
 net.on('hostLeft', () => { alert('The host left the game.'); location.assign(location.pathname); });
 net.on('disconnect', () => { if (netMatchStarted) { alert('Lost connection to the room.'); location.assign(location.pathname); } });
 
 // Friend view slot li shows host frog hostIndex(li): you see yourself as "the player".
 const hostIndex = (li) => li === 0 ? net.seat : li === net.seat ? 0 : li;
 const _pv = new THREE.Vector3();
-function puppetFrog(li, out) {
-  const a = snapPrev?.f[hostIndex(li)], b = snapNext?.f[hostIndex(li)];
+function puppetFrog(li, out, raw = false) {
+  const v = li === 0 ? selfView : view, hi = hostIndex(li);
+  const b = v.b?.f[hi];
   if (!b) return null;
-  const delay = li === 0 ? 0 : INTERP_DELAY; // your own frog: newest snapshot, extrapolated
-  const k = a ? THREE.MathUtils.clamp((performance.now() - delay - snapPrev.at) / Math.max(1, snapNext.at - snapPrev.at), 0, 1.5) : 1;
-  const A = a ?? b;
+  const A = v.a?.f[hi] ?? b, k = v.k;
   out.set(A[0] + (b[0] - A[0]) * k, A[1] + (b[1] - A[1]) * k, A[2] + (b[2] - A[2]) * k);
   let dy = b[3] - A[3]; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
   let yaw = A[3] + dy * Math.min(k, 1);
-  if (li === 0 && pred) {
+  if (li === 0 && pred && !raw) {
     if (pred.flying) { out.copy(pred.pos); yaw = Math.atan2(pred.vel.x, pred.vel.z); }
     else out.add(pred.off);
   }
-  return { yaw, flags: b[4], bugs: b[5] };
+  const d = v.d?.f[hi] ?? b; // on/off state as of the moment being drawn
+  return { yaw, flags: d[4], bugs: d[5], e: d };
 }
+// Hazards, eased into line (see NetSync stepEase); applied as of the moment being drawn.
+const hazardEase = new Map();
+let hzShown = null;
 function applyPuppet(dt = 0) {
   if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
   roundLeft = snapNext.clock;
+  updateViews();
+  if (view.d && view.d !== hzShown && view.d.hz) { hzShown = view.d; applyHazards(view.d.hz); }
+  stepEase(hazardEase, dt);
   stepPrediction(dt);
   const frogs = [frogState, ...rivals.bots];
   frogs.forEach((st, li) => {
@@ -3497,7 +3562,7 @@ function applyPuppet(dt = 0) {
     else if (st.burning) frogBurn.reset(st);
     const fc = li === 0 ? frogController : st.fc;
     if (fc) { fc.bugsEaten = p.bugs; if (fc.mouth.length > p.bugs) fc.mouth.splice(0, fc.mouth.length - p.bugs); }
-    if (fc && !(li === 0 && clientDrag)) puppetTongue(fc, li, snapNext.f[hostIndex(li)]);
+    if (fc && !(li === 0 && clientDrag)) puppetTongue(fc, li, p.e);
   });
 }
 // Tongues follow the host: stuck to a pad / slingshot anchor, or a dart at a bug.
@@ -3514,23 +3579,22 @@ function puppetTongue(fc, li, e) {
 // Your own fling flies right away on your screen (same launch maths as the host), then
 // hands over to the host's frog once its snapshots show it in the air.
 let pred = null;
-const PRED_MAX = 0.45; // s to wait for the host before giving up on the guess
+const PRED_MAX = 0.9; // s to wait for the host's frog to take off before giving up on the guess
 function startPrediction(dx, dz, p) {
-  const e = snapNext?.f[net.seat];
-  if (!e || (e[4] & (2 | 4 | 64)) || !rivals) return;
+  const h = puppetFrog(0, _predH, true); // launch from where your frog is drawn
+  if (!h || (h.flags & (2 | 4 | 64)) || !rivals) return;
   const vel = rivals._launchVel(null, dx, dz, Math.min(p, 1), new THREE.Vector3());
-  pred = { pos: new THREE.Vector3(e[0], e[1], e[2]), vel, floorY: e[1], t: 0, flying: true, off: new THREE.Vector3() };
+  pred = { pos: _predH.clone(), vel, floorY: _predH.y, t: 0, flying: true, off: new THREE.Vector3() };
 }
 function stepPrediction(dt) {
   if (!pred) return;
   pred.t += dt;
   if (pred.flying) {
-    const host = snapNext.f[net.seat];
-    const confirmed = host && (host[4] & 2) && snapNext.at > performance.now() - 200;
+    const h = puppetFrog(0, _predH, true); // the host's frog, without the guess
+    const confirmed = h && (h.flags & 2);
     if (confirmed || pred.t > PRED_MAX) {
       const guess = pred;
       pred = null;
-      const h = puppetFrog(0, _predH); // the host's frog, without the guess
       if (!h) return;
       guess.off.copy(guess.pos).sub(_predH);
       guess.flying = false;
@@ -3546,7 +3610,7 @@ function stepPrediction(dt) {
     pred.vel.x *= drag; pred.vel.z *= drag;
     return;
   }
-  pred.off.multiplyScalar(Math.exp(-10 * dt)); // ease the guess into the host's frog
+  pred.off.multiplyScalar(Math.exp(-7 * dt)); // ease the guess into the host's frog
   if (pred.off.lengthSq() < 1e-4) pred = null;
 }
 const _predH = new THREE.Vector3();
@@ -3674,7 +3738,7 @@ function proxyFor(li) {
   if (!st) return null;
   const p = proxyPrey[li] ??= { pos: st.pos, bot: li === 0 ? null : st };
   p.pos = st.pos;
-  const e = snapNext?.f[hostIndex(li)];
+  const e = (view.d ?? snapNext)?.f[hostIndex(li)];
   if (e) {
     const fl = e[4];
     p.inWater = !!(fl & 4); p.available = !!(fl & 16); p.onShore = !!(fl & 32); p.eaten = !!(fl & 64);
@@ -3696,7 +3760,7 @@ function applyHazards(hz) {
   if (!netMatchStarted) return;
   if (hawk && hz.hk) {
     const was = hawk.state;
-    applyFields(hawk, hz.hk);
+    applyFields(hawk, hz.hk, hazardEase);
     // The dive telegraph (pad shadow + path) is drawn when the hawk enters 'mark'; copied state skips that.
     if (hawk.state === 'mark' && was !== 'mark' && hawk.target) {
       hawk.shadow.visible = true;
@@ -3706,9 +3770,9 @@ function applyHazards(hz) {
     }
     else if (hawk.state === 'soar' && was !== 'soar') { hawk.shadow.visible = false; hawk.path.hide(); }
   }
-  if (bass && hz.bs) applyFields(bass, hz.bs);
+  if (bass && hz.bs) applyFields(bass, hz.bs, hazardEase);
   if (snake && hz.sn) {
-    applyFields(snake, hz.sn);
+    applyFields(snake, hz.sn, hazardEase);
     snake.root.visible = !!hz.sv;
     snake.prey = hz.sp >= 0 ? proxyFor(hostIndex(hz.sp)) : null;
   }

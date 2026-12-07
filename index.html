@@ -520,6 +520,7 @@
       margin-top: 4px;
       line-height: 1.4;
     }
+      .net-wait-hint { margin: 0 0 16px; opacity: 0.8; font-size: 1rem; }
   </style>
 </head>
 <body>
@@ -612,6 +613,15 @@
         <button class="btn-settings" id="btnPauseSettings">Settings</button>
         <button class="btn-settings" id="btnPauseHelp">Help</button>
         <button class="btn-settings" id="btnQuit">Quit to title</button>
+      </div>
+    </div>
+  </div>
+  <div class="settings pause" id="netWait" hidden>
+    <div class="title-card round-over-card">
+      <h1>Waiting for host…</h1>
+      <p class="net-wait-hint">The game picks up as soon as the host comes back.</p>
+      <div class="title-buttons">
+        <button class="btn-settings" id="btnNetWaitQuit">Back to main menu</button>
       </div>
     </div>
   </div>
