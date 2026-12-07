@@ -92,7 +92,7 @@
     #title .tag { font: 500 clamp(15px, 2vw, 20px)/1.3 'Fredoka', system-ui, sans-serif; color: #fff; opacity: 1; margin: 10px 0 0; }
     #title .title-buttons { width: min(340px, 86vw); margin: 34px auto 0; align-items: stretch; gap: 16px; }
     #title .title-buttons button { width: 100%; }
-    #title .btn-play { font-size: 38px; padding: 18px 0; box-shadow: 0 6px 0 #5b8a1e, 0 0 26px rgba(183,242,75,0.45), 0 14px 30px rgba(0,0,0,0.4); }
+    #title .btn-play { font-size: 38px; padding: 18px 0; --btn-glow: 0 0 26px rgba(183,242,75,0.45); }
     #title .btn-settings { font: 600 22px/1 'Fredoka', system-ui, sans-serif; padding: 15px 0; color: #fff;
       background: rgba(10,50,36,0.82); border: 3px solid #b7f24b; box-shadow: 0 0 12px rgba(183,242,75,0.35); transition: transform .12s, box-shadow .12s, background .12s; }
     #title .btn-settings:hover { background: rgba(20,72,46,0.92); transform: translateY(-2px); box-shadow: 0 0 20px rgba(183,242,75,0.6); }
@@ -103,9 +103,27 @@
     .rival h3 { margin: 0; font-size: 20px; color: var(--tint); } .rival h3 small { color: #eef6e4; opacity: 0.7; font-size: 13px; }
     .rival p { margin: 6px 0 0; font-size: 13px; opacity: 0.85; } .rival q { display: block; margin-top: 6px; font-style: italic; font-size: 13px; opacity: 0.7; }
     @keyframes rivalIn { from { opacity: 0; transform: translateY(14px); } }
-    .btn-play { font: 900 26px/1 'Super Frog', system-ui, sans-serif; padding: 16px 54px; border-radius: 40px; border: 0; cursor: pointer;
-      background: #b7f24b; color: #17300a; box-shadow: 0 6px 0 #5b8a1e, 0 14px 30px rgba(0,0,0,0.4); }
-    .btn-play:hover { background: #c8ff5c; transform: translateY(-2px); box-shadow: 0 8px 0 #5b8a1e, 0 0 22px rgba(183,242,75,0.6), 0 16px 32px rgba(0,0,0,0.4); } .btn-play:active { transform: translateY(4px); box-shadow: 0 2px 0 #5b8a1e; }
+    /* Glossy lime primary button: gel highlight on top; on hover it bulges up (grows from the bottom edge) and shows light reflection marks */
+    .btn-play { position: relative; isolation: isolate; font: 900 26px/1 'Super Frog', system-ui, sans-serif; padding: 16px 54px; border-radius: 999px; border: 0; cursor: pointer;
+      color: #17300a; background: linear-gradient(180deg, #d2ff6c 0%, #b7f24b 48%, #9fdc33 100%);
+      box-shadow: inset 0 3px 3px rgba(255,255,255,0.55), inset 0 -6px 10px rgba(74,130,18,0.45), 0 6px 0 #5b8a1e, var(--btn-glow, 0 0 0 transparent), 0 14px 30px rgba(0,0,0,0.4);
+      transform-origin: 50% 100%; transition: transform .22s cubic-bezier(.3,1.6,.5,1), box-shadow .2s, filter .2s; }
+    .btn-play::before, .btn-play::after { content: ''; position: absolute; z-index: -1; pointer-events: none; border-radius: 999px; transition: opacity .2s, transform .22s; }
+    .btn-play::before { left: 6%; right: 6%; top: 7%; height: 42%; opacity: .55;
+      background: linear-gradient(180deg, rgba(255,255,255,0.75), rgba(255,255,255,0.06)); }
+    .btn-play::after { inset: 0; opacity: 0;
+      background: radial-gradient(ellipse 7% 9% at 9% 30%, rgba(255,255,255,0.95), transparent 70%),
+                  radial-gradient(ellipse 3% 6% at 15% 24%, rgba(255,255,255,0.85), transparent 70%),
+                  radial-gradient(ellipse 6% 8% at 90% 32%, rgba(255,255,255,0.8), transparent 70%),
+                  radial-gradient(ellipse 22% 5% at 50% 12%, rgba(255,255,255,0.55), transparent 75%),
+                  radial-gradient(ellipse 30% 6% at 50% 90%, rgba(235,255,170,0.5), transparent 75%); }
+    .btn-play:hover, .btn-play:active { background: linear-gradient(180deg, #dcff7c 0%, #c2fa55 48%, #a6e23a 100%); }
+    .btn-play:hover { transform: translateY(-3px) scale(1.04, 1.09); filter: brightness(1.06) saturate(1.1);
+      box-shadow: inset 0 4px 4px rgba(255,255,255,0.7), inset 0 -6px 10px rgba(74,130,18,0.4), 0 7px 0 #5b8a1e, 0 0 30px rgba(200,255,90,0.75), 0 18px 34px rgba(0,0,0,0.4); }
+    .btn-play:hover::before { opacity: .9; }
+    .btn-play:hover::after { opacity: 1; }
+    .btn-play:active { transform: translateY(4px) scale(1.01, 0.98); transition-duration: .08s;
+      box-shadow: inset 0 3px 3px rgba(255,255,255,0.5), inset 0 -4px 8px rgba(74,130,18,0.45), 0 2px 0 #5b8a1e, 0 0 18px rgba(200,255,90,0.5); }
     .round-over-card { animation: cardIn 0.35s cubic-bezier(.3,1.4,.5,1); min-width: min(360px, 90vw); }
     @keyframes cardIn { from { opacity: 0; transform: scale(0.85) translateY(20px); } }
     .ro-table tr { animation: rivalIn 0.3s ease-out backwards; }
@@ -183,9 +201,9 @@
     .shop-buy:not(.poor) .shop-buy-short { display: none; }
     .shop-buy-btns { display: flex; gap: 12px; margin-top: 18px; }
     .shop-buy-btns > * { flex: 1; width: auto; font-size: 22px; padding: 14px 0; }
-    .shop-buy-go { font: 700 22px/1 'Fredoka', system-ui, sans-serif; border-radius: 40px; border: 0; cursor: pointer; color: #17300a;
-      background: linear-gradient(180deg, #d6ff7a, #9bdc2c); box-shadow: 0 0 14px rgba(183,242,75,0.55); }
-    .shop-buy-go:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+    .shop-buy-go { font-family: 'Super Frog', system-ui, sans-serif; }
+    .shop-buy-go:disabled, .shop-buy-go:disabled:hover { opacity: 0.45; cursor: default; filter: none; transform: none; }
+    .shop-buy-go:disabled::after { opacity: 0; }
     .shop-item.shake { animation: shake 0.3s; }
     .shop-card .settings-foot { margin-top: 18px; }
     @media (max-width: 600px) { .shop-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
@@ -537,7 +555,7 @@
           <h3 class="shop-buy-name"></h3>
           <p class="shop-buy-price"><span class="coin price-coin"></span><span></span></p>
           <p class="shop-buy-short">Not enough coins yet</p>
-          <div class="shop-buy-btns"><button class="settings-back" data-cancel>Cancel</button><button class="shop-buy-go" data-buy>Buy</button></div>
+          <div class="shop-buy-btns"><button class="settings-back" data-cancel>Cancel</button><button class="btn-play shop-buy-go" data-buy>Buy</button></div>
         </div>
       </div>
     </div>
