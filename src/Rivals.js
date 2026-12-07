@@ -3,6 +3,7 @@ import { takeLoss } from './Fairness.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FrogController } from './FrogController.js';
 import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
+import { loadSkinTextures } from './Shop.js';
 
 // RIVALS — three AI frogs sharing one brain, tuned by personality weights
 // (docs/DESIGN.md, "Meta wrapper" B). They fling with the player's launch physics
@@ -11,31 +12,31 @@ import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
 
 export const RIVAL_DEFS = [
   {
-    name: 'Brutus', title: 'the Bully', tint: '#c9503c', hat: 'helmet',
+    name: 'Brutus', title: 'the Bully', tint: '#c9503c', skin: './rivals/skins/brutus/', hat: 'helmet',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
     sparkle: 'bully',   // hunts whoever is closest to the SPARKLEBUG
     think: [0.6, 1.2], aimErr: 0.07, miss: 1.4, bugMassMul: 1.0, puff: 0.12,
   },
   {
-    name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', hat: 'cap',
+    name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', skin: './rivals/skins/sly/', hat: 'cap',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
     sparkle: 'lurk',    // hovers on pads near it, pounces when it lands close
     think: [0.5, 1.0], aimErr: 0.05, miss: 1.0, bugMassMul: 1.0, puff: 0.2,
   },
   {
-    name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', hat: 'crown',
+    name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', skin: './rivals/skins/gulp/', hat: 'crown',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
     sparkle: 'chase',   // beelines for its pad
     think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35,
   },
   {
-    name: 'Dart', title: 'the Sprinter', tint: '#3fb8a8', hat: 'cap',
+    name: 'Dart', title: 'the Sprinter', tint: '#3fb8a8', skin: './rivals/skins/dart/', hat: 'cap',
     w: { bug: 1.4, loose: 1.0, leader: 0.6, rival: 0.4, safety: 0.2, dist: 0.2, stomp: 1.0 },
     sparkle: 'chase',   // fast and twitchy: always first to the SPARKLEBUG
     think: [0.35, 0.8], aimErr: 0.08, miss: 1.2, bugMassMul: 0.85, puff: 0.1,
   },
   {
-    name: 'Moss', title: 'the Ambusher', tint: '#e06fa8', hat: 'helmet',
+    name: 'Moss', title: 'the Ambusher', tint: '#e06fa8', skin: './rivals/skins/moss/', hat: 'helmet',
     w: { bug: 0.9, loose: 1.6, leader: 1.4, rival: 0.8, safety: 1.2, dist: 0.9, stomp: 2.2 },
     sparkle: 'lurk',    // patient: waits near the action, then pounces
     think: [1.0, 1.8], aimErr: 0.04, miss: 0.8, bugMassMul: 1.1, puff: 0.25,
@@ -104,21 +105,22 @@ export class Rivals {
 
   _makeBot(src, def, index) {
     const root = cloneSkinned(src);
-    const tint = new THREE.Color(def.tint);
+    const tint = !def.skin ? new THREE.Color(def.tint) : null;
     const matCache = new Map(); // clone each source material once per bot
     root.traverse(o => {
       if (!o.isMesh) return;
-      const tintOne = (m) => {
+      const cloneOne = (m) => {
         let c = matCache.get(m);
         if (!c) {
           c = m.clone();
-          if (c.color) c.color.lerp(tint, 0.55);
+          if (tint && c.color) c.color.lerp(tint, 0.55);
           matCache.set(m, c);
         }
         return c;
       };
-      o.material = Array.isArray(o.material) ? o.material.map(tintOne) : tintOne(o.material);
+      o.material = Array.isArray(o.material) ? o.material.map(cloneOne) : cloneOne(o.material);
     });
+    if (def.skin) loadSkinTextures(def.skin).catch(() => {}); // kick off preload; applySkins() binds after FrogBurn.attach
     this.ctx.scene.add(root);
     this.ctx.pond.addSubmersible?.(root);
     const fc = new FrogController(root);
@@ -133,6 +135,29 @@ export class Rivals {
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
+  }
+
+  /** Swap each bot's skin and eyelid maps to its portrait-matched texture set (call after FrogBurn.attach). */
+  applySkins() {
+    for (const b of this.bots) {
+      if (!b.def.skin) continue;
+      loadSkinTextures(b.def.skin).then(set => {
+        const seen = new Set();
+        b.root.traverse(o => {
+          if (!o.isMesh) return;
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+            if (seen.has(m)) continue;
+            seen.add(m);
+            const want = m.name === 'Mat_Frog_Skin' ? set
+              : m.name === 'Mat_Frog_Eyelid' ? { map: set.eyelid, normalMap: m.normalMap, roughnessMap: m.roughnessMap } : null;
+            if (!want) continue;
+            if (m.emissiveMap && m.emissiveMap === m.map) m.emissiveMap = want.map;
+            m.map = want.map; m.normalMap = want.normalMap; m.roughnessMap = want.roughnessMap;
+            m.needsUpdate = true;
+          }
+        });
+      }).catch(err => console.error(`Rival skin textures failed (${b.name})`, err));
+    }
   }
 
   /** Keep only the first `count` bots (the rest leave the scene) and give each a skill level. */
