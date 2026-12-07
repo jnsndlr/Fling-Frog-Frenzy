@@ -1477,7 +1477,11 @@ function renderShopPreview() {
   renderer.setScissorTest(true);
   renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h);
   renderer.render(scene, cam);
+  // Bugs perch on the frog's own pad; hide them so none sits in the close-up.
+  const bugsShown = bugs?.group.visible;
+  if (bugs) bugs.group.visible = false;
   if (lift > 0) { frogRoot.position.y -= lift; frogRoot.updateMatrixWorld(true); }
+  if (bugs) bugs.group.visible = bugsShown;
   ctx.drawImage(renderer.domElement, 0, _pvSize.y - out.height, out.width, out.height, 0, 0, out.width, out.height);
   renderer.setScissorTest(false);
   renderer.setViewport(0, 0, _pvSize.x / dpr, _pvSize.y / dpr);
