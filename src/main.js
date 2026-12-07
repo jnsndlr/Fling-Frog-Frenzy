@@ -1048,6 +1048,7 @@ for (const [id, fn] of [['touchTongue', () => dartAtFly()], ['touchPuff', () => 
 const GRAB_RADIUS = 2.8;
 
 canvas.addEventListener('pointerdown', (e) => {
+  if (intro) return; // countdown: hands off
   if (net.role === 'client') { clientPointerDown(e); return; }
   if (e.button === 2) { puffPlayer(); return; }
   if (isDragging || e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
@@ -1189,7 +1190,7 @@ function initSparkle(kind) {
   sparkle = new SparkleEvent(lilyPads, { mesh: src, clip });
   scene.add(sparkle.group);
   sparkle.onCatch = sparkleCaught;
-  sparkleArrow = addEdgeTarget({ pos: sparkle.pos, color: '#ffffff', label: '✨', active: () => sparkle.alive });
+  sparkleArrow = addEdgeTarget({ pos: sparkle.pos, color: '#ffffff', label: '✨', big: true, active: () => sparkle.alive });
   window.__sparkle = sparkle;
 }
 function sparkleCaught(f) {
@@ -1924,7 +1925,7 @@ function animate(now) {
   padRipples.update(dt, lilyPads.pads);
   if (eruption.boil > 0 && !eruption.done) bubbles.simmer(dt, eruption.boil * (1 - eruption.p), camera.position, lilyPads.pads, eruptLavaAt);
   bubbles.update(dt);
-  controls.update();
+  if (!updateIntro(rawDt)) controls.update();
   debugTimer -= rawDt;
   if (debugTimer <= 0) { debugTimer = DEBUG_INTERVAL; updateDebugReadout(); }
   // Camera kick: jitter for this frame only, so OrbitControls never sees the offset.
@@ -2647,11 +2648,68 @@ function voiceRespawn() {
   voices.quip(Math.random() < 0.5 ? `respawn-${cause}` : 'respawn-any');
 }
 
+// --- Round intro: play frozen, a low close-up orbit of your frog that rises and pulls out to the
+// normal view while he counts 5-4-3-2-1, then "Fling!" and the clock starts. ---
+const INTRO_SECONDS = 6, INTRO_COUNT_FROM = 1; // counts 5..1 at t = 1..5 s, go at 6 s
+let intro = null; // { t, said }
+const introCountEl = Object.assign(document.createElement('div'), { className: 'intro-count' });
+introCountEl.hidden = true;
+document.body.appendChild(introCountEl);
+function beginIntro() {
+  intro = { t: 0, said: 0, yaw0: null };
+  roundOver = true; // clock waits for "go"
+  roundFrozen = false; // play runs just until the frogs land from the respawn drop, then freezes
+  introCountEl.hidden = true;
+  roundClockEl.textContent = `${Math.floor(ROUND_SECONDS / 60)}:${String(ROUND_SECONDS % 60).padStart(2, '0')}`;
+  roundTimerEl.classList.remove('low');
+}
+function endIntro() {
+  intro = null; introCountEl.hidden = true;
+  roundOver = false; roundFrozen = false;
+  voices.call('call-go', { cut: true });
+  applyCameraSliders();
+}
+const _introC = new THREE.Vector3();
+function updateIntro(rawDt) {
+  if (!intro) return false;
+  if (!frogRoot) return true; // frog still loading: hold
+  intro.t += rawDt;
+  if (!roundFrozen && (!frogState.respawnDrop || intro.t > 1.5)) roundFrozen = true;
+  const t = intro.t;
+  // Countdown: 5 at 1 s … 1 at 5 s.
+  const n = Math.floor(t - INTRO_COUNT_FROM) + 1; // 1..5 → number index
+  if (n >= 1 && n <= 5 && intro.said < n) {
+    intro.said = n;
+    const num = 6 - n;
+    voices.call(`call-${num}`, { cut: true });
+    introCountEl.textContent = num;
+    introCountEl.hidden = false;
+    introCountEl.style.animation = 'none'; void introCountEl.offsetWidth; introCountEl.style.animation = '';
+  }
+  if (t >= INTRO_SECONDS) { endIntro(); return false; }
+  // Camera: ease from low + close to the slider framing, sweeping ~200° round to the current yaw.
+  const k = Math.min(1, t / (INTRO_SECONDS - 0.3));
+  const e = k * k * k * (k * (6 * k - 15) + 10); // smootherstep: lingers on the close-up
+  const off = camera.position.clone().sub(controls.target);
+  if (intro.yaw0 === null) intro.yaw0 = Math.atan2(off.x, off.z); // the yaw play resumes at
+  const dist = THREE.MathUtils.lerp(3.2, parseFloat(document.getElementById('camDistance').value), e);
+  const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(6, parseFloat(document.getElementById('camPitch').value), e));
+  const yaw = intro.yaw0 - THREE.MathUtils.degToRad(200) * (1 - e);
+  const fy = frogState.respawnDrop ? lilyPads.surfaceAt(0, frogState.pos.x, frogState.pos.z) : frogState.pos.y;
+  _introC.set(frogState.pos.x, fy + 0.42, frogState.pos.z);
+  controls.target.copy(_introC);
+  camera.position.set(_introC.x + Math.sin(yaw) * Math.cos(pitch) * dist, _introC.y + Math.sin(pitch) * dist, _introC.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+  camera.lookAt(_introC);
+  // Let OrbitControls accept this framing (its distance/polar clamps would snap it back).
+  controls.minDistance = 0; controls.maxDistance = Infinity; controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
+  return true;
+}
+
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
   voices.call(exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
-  voices.call('call-go', { stale: 9 });
+  beginIntro();
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;
@@ -2659,7 +2717,7 @@ function voiceRoundStart() {
     : me && me.points > best && Math.random() < 0.5 ? 'intro-leading'
     : me && me.points < best && Math.random() < 0.5 ? 'intro-trailing'
     : roundNumber >= MATCH_ROUNDS ? 'intro-r3' : 'intro-r2';
-  voices.later(3.2, () => voices.quip(intro, { force: true }));
+  voices.later(INTRO_SECONDS + 3.2, () => voices.quip(intro, { force: true }));
 }
 
 function playBuzzer() { roundChime(); }
@@ -2848,7 +2906,7 @@ const _edgeV = new THREE.Vector3();
 const EDGE_MARGIN = 34;
 function addEdgeTarget(t) {
   const el = document.createElement('div');
-  el.className = 'edge-arrow';
+  el.className = t.big ? 'edge-arrow big' : 'edge-arrow';
   el.innerHTML = `<div class="tri" style="background:${t.color}"></div><div class="lbl"></div>`;
   el.style.display = 'none';
   edgeLayer.appendChild(el);
@@ -2879,7 +2937,8 @@ function updateEdgeArrows() {
     if (!show) continue;
     // Pixel direction from screen centre, pushed out to the inset edge rectangle.
     const px = dx * cx, py = -dy * cy;
-    const s = Math.min((cx - EDGE_MARGIN) / Math.max(Math.abs(px), 1e-4), (cy - EDGE_MARGIN) / Math.max(Math.abs(py), 1e-4));
+    const m = t.big ? EDGE_MARGIN + 30 : EDGE_MARGIN;
+    const s = Math.min((cx - m) / Math.max(Math.abs(px), 1e-4), (cy - m) / Math.max(Math.abs(py), 1e-4));
     const x = cx + px * s, y = cy + py * s;
     const ang = Math.atan2(py, px);
     const d = Math.round(Math.hypot(t.pos.x - frogState.pos.x, t.pos.z - frogState.pos.z));
@@ -2887,7 +2946,8 @@ function updateEdgeArrows() {
     t.el.style.transform = `translate(${x}px,${y}px) scale(${k.toFixed(2)})`;
     t.tri.style.transform = `rotate(${ang}rad)`;
     // Label sits just inside the arrow, toward the screen centre.
-    t.lbl.style.transform = `translate(${(-Math.cos(ang) * 24).toFixed(1)}px,${(-Math.sin(ang) * 24 + 4).toFixed(1)}px)`;
+    const lo = t.big ? 58 : 24;
+    t.lbl.style.transform = `translate(${(-Math.cos(ang) * lo).toFixed(1)}px,${(-Math.sin(ang) * lo + 4).toFixed(1)}px)`;
     if (d !== t.shownD) { t.shownD = d; t.lbl.textContent = `${t.label} ${d}m`; }
   }
 }
