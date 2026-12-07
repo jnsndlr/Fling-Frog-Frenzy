@@ -149,8 +149,9 @@
     .price-coin { width: 1.3em; height: 1.3em; border-radius: 0; box-shadow: none; background: var(--coin-sprite, radial-gradient(circle, #ffd23a 60%, transparent 62%)) 0 0 / 2400% 100% no-repeat; }
     .shop-item:hover .price-coin, .shop-item:focus-visible .price-coin { animation: coinSpin 2s steps(24, jump-none) infinite; }
     @keyframes coinSpin { to { background-position: 100% 0; } }
-    /* Start-screen Shop button: the gold frog coin turning slowly, all the time. */
-    .btn-coin { animation: coinSpin 4s steps(24, jump-none) infinite; margin: 0 0.1em; }
+    /* Start-screen Shop button: still gold frog coin (sprite frame 0, face-on), everything centred on one line. */
+    #btnShop { display: flex; align-items: center; justify-content: center; gap: 0.45em; }
+    .btn-coin { vertical-align: 0; margin: -0.3em 0; }
     .shop-item.owned { background: rgba(4,22,18,0.78); }
     .shop-item.owned small { color: #b7f24b; }
     .shop-item.worn { background: linear-gradient(180deg, #6cb52a, #3f7f17); border-color: #d6ff7a;
@@ -516,7 +517,7 @@
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
         <button class="btn-settings" id="btnOnline">Play with friends</button>
-        <button class="btn-settings" id="btnShop">Shop · <span class="coin price-coin btn-coin"></span> <span class="coin-count">0</span></button>
+        <button class="btn-settings" id="btnShop">Shop <span class="coin price-coin btn-coin"></span><span class="coin-count">0</span></button>
         <button class="btn-settings" id="btnSettings">Settings</button>
         <button class="btn-settings" id="btnHelp">Help</button>
       </div>
