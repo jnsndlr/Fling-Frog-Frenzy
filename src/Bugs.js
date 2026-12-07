@@ -60,6 +60,14 @@ export class Bugs {
     };
   }
 
+  _nearBlock(pos) {
+    for (const i of this.blockPads) {
+      const p = this.pads.pads[i];
+      if (p && Math.hypot(p.x - pos.x, p.z - pos.z) < p.r + 1) return true;
+    }
+    return false;
+  }
+
   _choosePad(b, frogPad, avoid = null) {
     const available = [], nearby = [];
     for (const [i, pad] of this.pads.pads.entries()) {
@@ -121,11 +129,14 @@ export class Bugs {
   /** `magnet`: optional { pos, radius } — live bugs inside it are drawn straight to `pos`. */
   update(dt, frogPad = -1, magnet = null) {
     for (const b of this.bugs) {
+      // Pads with a frog on them at round start (blockPads + blockAt): any bug there, in any state, re-perches elsewhere.
+      if (b.alive && this.blockPads?.size && (this.blockPads.has(b.padIndex) || this._nearBlock(b.mesh.position))) {
+        b.alive = b.mesh.visible = false; b.pad = null; b.padIndex = -1; b.respawnT = 0;
+        b.targeted = false; b.hover = null; b.flying = false;
+      }
       if (b.targeted) continue; // frozen while the tongue is on its way
       if (b.alive && this._magnet(b, dt, magnet)) { b.hover = null; continue; }
       if (b.alive && b.hover) { this._hover(b, dt); continue; }
-      // Pads with a frog on them at round start: a bug sitting there vanishes and re-perches elsewhere.
-      if (b.alive && this.blockPads?.has(b.padIndex)) { b.alive = b.mesh.visible = false; b.pad = null; b.respawnT = 0; }
       if (!b.alive) {
         b.respawnT -= dt;
         if (b.respawnT > 0) continue;

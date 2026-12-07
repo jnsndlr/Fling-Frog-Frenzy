@@ -284,6 +284,14 @@ export class FrogController {
         obj.castShadow = true;
         obj.receiveShadow = true;
         obj.frustumCulled = false;
+        if (obj.material && obj.material.name === 'Mat_Frog_Tongue') {
+          // Own copy per frog: while lashed out the tongue ignores depth so pads/rocks never cut it.
+          // Transparent (opacity 1) puts it in the late pass, after the transparent pads.
+          obj.material = obj.material.clone();
+          obj.material.transparent = true;
+          obj.renderOrder = 7;
+          this.tongueMesh = obj;
+        }
         // Clamp specularColor <= 1.0 to guarantee spec-compliant PBR diffuse in Three.js
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
@@ -735,7 +743,9 @@ export class FrogController {
     );
     this.bones.Jaw.updateMatrixWorld(true);
 
-    if (tongueExtend > 0.002 && activeWorldTarget) {
+    const tongueOut = tongueExtend > 0.002 && !!activeWorldTarget;
+    if (this.tongueMesh && this.tongueMesh.material.depthTest === tongueOut) this.tongueMesh.material.depthTest = !tongueOut;
+    if (tongueOut) {
       const localTarget = _localTarget.copy(activeWorldTarget);
       this.bones.Jaw.worldToLocal(localTarget);
 

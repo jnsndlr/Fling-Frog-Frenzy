@@ -1515,9 +1515,10 @@ function animate(now) {
     const magnetR = powerUps.mods.magnetRadius;
     sparkle?.update(dt, scoreFrogs, performance.now() / 1000);
     if (sparkleArrow?.tri && sparkle.alive) sparkleArrow.tri.style.background = sparkle.cssColor();
+    if (intro) blockIntroPads();
     if (net.role === 'client') puppetBugs(dt);
     else bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
-    if (frogController && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
+    if (frogController && !intro && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
   }
@@ -2684,17 +2685,18 @@ function endIntro() {
   applyCameraSliders();
 }
 const _introC = new THREE.Vector3();
+// No bugs on any frog's pad during the intro (they'd sit under the frogs in the close-up and at "go").
+function blockIntroPads() {
+  if (!bugs) return;
+  const block = bugs.blockPads ??= new Set(); block.clear();
+  for (const fp of [frogState.pos, ...(rivals?.bots ?? []).map(b => b.pos)]) {
+    lilyPads.pads.forEach((p, i) => { if (Math.hypot(p.x - fp.x, p.z - fp.z) < p.r + 0.5) block.add(i); });
+  }
+}
 function updateIntro(rawDt) {
   if (!intro) return false;
   if (!frogRoot) return true; // frog still loading: hold
   intro.t += rawDt;
-  // No bugs on any frog's pad during the intro (they'd sit under the frogs in the close-up and at "go").
-  if (bugs) {
-    const block = bugs.blockPads ??= new Set(); block.clear();
-    for (const fp of [frogState.pos, ...(rivals?.bots ?? []).map(b => b.pos)]) {
-      lilyPads.pads.forEach((p, i) => { if (Math.hypot(p.x - fp.x, p.z - fp.z) < p.r + 0.5) block.add(i); });
-    }
-  }
   if (!roundFrozen && ((!frogState.respawnDrop && !frogState.isAirborne && Math.abs(frogState.pitch) < 0.03) || intro.t > 1.5)) { roundFrozen = true; frogController?.snapLimbsToRest(); } // settled
   const t = intro.t;
   const cue = INTRO_CUES[intro.said];
