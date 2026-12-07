@@ -86,8 +86,16 @@
     .title[hidden] { display: none; }
     .title-card { max-width: 760px; width: 100%; text-align: center; color: #eef6e4; }
     .title-card h1 { font: 900 clamp(40px, 8vw, 76px)/0.95 'Super Frog', system-ui, sans-serif; margin: 0 0 6px; color: #b7f24b;
-      text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); transform: rotate(-2deg); }
+      text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); }
     .title-card .tag { font-size: 18px; opacity: 0.8; margin: 0 0 22px; }
+    /* Start screen (concept): straight title, white tagline, every button the same width, dark pills with a lime rim. */
+    #title .tag { font: 500 clamp(15px, 2vw, 20px)/1.3 'Fredoka', system-ui, sans-serif; color: #fff; opacity: 1; margin: 10px 0 0; }
+    #title .title-buttons { width: min(340px, 86vw); margin: 34px auto 0; align-items: stretch; gap: 16px; }
+    #title .title-buttons button { width: 100%; }
+    #title .btn-play { font-size: 38px; padding: 18px 0; box-shadow: 0 6px 0 #5b8a1e, 0 0 26px rgba(183,242,75,0.45), 0 14px 30px rgba(0,0,0,0.4); }
+    #title .btn-settings { font: 600 22px/1 'Fredoka', system-ui, sans-serif; padding: 15px 0; color: #fff;
+      background: rgba(10,50,36,0.82); border: 3px solid #b7f24b; box-shadow: 0 0 12px rgba(183,242,75,0.35); transition: transform .12s, box-shadow .12s, background .12s; }
+    #title .btn-settings:hover { background: rgba(20,72,46,0.92); transform: translateY(-2px); box-shadow: 0 0 20px rgba(183,242,75,0.6); }
     .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .rival { border-radius: 14px; padding: 12px 14px; text-align: left; background: rgba(20,22,26,0.85);
       border-left: 6px solid var(--tint); animation: rivalIn 0.4s ease-out backwards; }
@@ -206,7 +214,7 @@
     .setup-bot .seg button.on { background: var(--tint); color: #fff; box-shadow: 0 0 12px var(--tint); text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
     .setup-note { font-size: 13px; opacity: 0.55; margin: 16px 0 0; }
     #setup .title-buttons { margin-top: 26px; }
-    #setup .btn-play { font-size: 42px; padding: 18px 0; width: min(360px, 80%); }
+    #setup .btn-play { font-size: 32px; padding: 14px 0; width: min(280px, 70%); }
     #setup .btn-settings { width: min(230px, 60%); padding: 14px 0; font-size: 22px; background: rgba(4,22,18,0.45); border-color: rgba(120,220,200,0.55); }
     @media (max-width: 720px) { .setup-bot { flex-wrap: wrap; justify-content: center; } .setup-who img { width: 70px; height: 46px; }
       .setup-bot .seg button { width: 64px; font-size: 14px; } .setup-bot b { font-size: 20px; } .setup-bot small { font-size: 15px; } }
@@ -215,6 +223,18 @@
       padding: 26px clamp(18px, 5vw, 56px) 30px;
       box-shadow: 0 0 22px rgba(183,242,75,0.45), inset 0 0 24px rgba(183,242,75,0.12), 0 24px 60px rgba(0,0,0,0.6); }
     #online .setup-card h2 { font-size: clamp(30px, 5.4vw, 52px); white-space: nowrap; }
+    /* Title sits on the card's top border, like Shop/Settings. */
+    #online .setup-card { margin-top: 40px; padding-top: 44px; }
+    #online .setup-card > h2 { position: absolute; top: 0; left: 50%; transform: translate(-50%, -62%); margin: 0; padding: 0 22px; }
+    #online #btnHost { font: 700 34px/1 'Fredoka', system-ui, sans-serif; }
+    #online .online-row input { font: 700 30px/1 'Fredoka', system-ui, sans-serif; }
+    #online #btnJoin.ready { background: #b7f24b; color: #17300a; border-color: #b7f24b; box-shadow: 0 4px 0 #5b8a1e, 0 0 18px rgba(183,242,75,0.6); }
+    #setup .setup-card { position: relative; }
+    /* Title on the card's top border, like Shop and Play with friends. */
+    #setup { place-items: safe center; }
+    #setup .setup-card { margin-top: 40px; padding-top: 44px; overflow: visible; max-height: none; }
+    #setup .setup-card > h2 { position: absolute; top: 0; left: 50%; transform: translate(-50%, -62%); margin: 0; padding: 0 22px; white-space: nowrap; }
+    #shop .settings-close, #setup .settings-close, #online .settings-close { z-index: 2; }
     #online .setup-label { margin: 6px 0 10px; }
     .online-code { display: inline-block; min-width: min(380px, 80%); font: 700 clamp(48px, 9vw, 72px)/1 'Fredoka', system-ui, sans-serif;
       letter-spacing: 0.22em; padding: 14px 0 14px 0.22em; color: #fff; margin: 0 0 20px; border-radius: 60px;

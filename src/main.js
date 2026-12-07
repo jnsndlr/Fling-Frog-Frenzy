@@ -3073,6 +3073,14 @@ document.getElementById('btnHelp').addEventListener('click', () => openSettings(
 document.getElementById('btnSettingsClose').addEventListener('click', () => openSettings(false));
 document.getElementById('btnSettingsBack').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
+// Menu screens closed by Esc or a ✕ in the card's top-right corner, both doing what Back does.
+const MENU_BACKS = [['shop', '#shop [data-close]'], ['setup', '#btnSetupBack'], ['online', '#btnOnlineBack']];
+for (const [id, back] of MENU_BACKS) {
+  const x = document.createElement('button');
+  x.className = 'settings-close'; x.textContent = '✕'; x.title = 'Close (Esc)';
+  x.addEventListener('click', () => document.querySelector(back).click());
+  document.querySelector(`#${id} > div`).appendChild(x);
+}
 // --- Pause menu (Esc) ---
 const pauseEl = document.getElementById('pause');
 const setPaused = (p) => {
@@ -3086,6 +3094,10 @@ document.getElementById('btnQuit').addEventListener('click', () => location.relo
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!settingsEl.hidden) { openSettings(false); return; }
+  // Menu screens: Esc does what their Back button does.
+  for (const [id, back] of MENU_BACKS) {
+    if (!document.getElementById(id).hidden) { document.querySelector(back).click(); return; }
+  }
   if (titleEl.hidden && !roundOver) setPaused(!gamePaused);
 });
 document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', () => {
@@ -3231,6 +3243,10 @@ document.getElementById('btnJoin').addEventListener('click', () => {
   goOnline(code);
 });
 joinCodeEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnJoin').click(); });
+// Join lights up once a full room code is typed.
+joinCodeEl.addEventListener('input', () => {
+  document.getElementById('btnJoin').classList.toggle('ready', cleanRoomCode(joinCodeEl.value).length >= 4);
+});
 // ?join=CODE opens straight into that room (for invite links).
 {
   const j = cleanRoomCode(new URLSearchParams(location.search).get('join'));
