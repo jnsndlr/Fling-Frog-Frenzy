@@ -413,7 +413,7 @@ export class FrogController {
     this.tongueAnim = {
       active: false,
       t: 0,
-      duration: 0.42,
+      duration: 0.72,
       worldTarget: new THREE.Vector3(),
       onHit: null,
       hitFired: false,
@@ -644,8 +644,8 @@ export class FrogController {
     const u = a.t / a.duration;
     if (u > 0.84) { this._dropCarry(); return; }
     this.tongueTip.bone.getWorldPosition(c.position);
-    // Shrink as it nears the mouth (retract runs u 0.58 -> 0.86).
-    const k = u < 0.6 ? 1 : Math.max(0.15, 1 - (u - 0.6) / 0.26);
+    // Shrink as it nears the mouth (reel-in runs u 0.35 -> 0.86).
+    const k = u < 0.65 ? 1 : Math.max(0.15, 1 - (u - 0.65) / 0.21);
     c.scale.setScalar(this.tongueCarryScale * k);
   }
 
@@ -691,15 +691,16 @@ export class FrogController {
       const u = this.tongueAnim.t / this.tongueAnim.duration;
       activeWorldTarget = this.tongueAnim.worldTarget;
 
-      if (u < 0.16) {
-        const f = u / 0.16;
+      // Timeline (of 0.72s): open 0.07s, lash out 0.11s, stick 0.07s, reel in 0.37s, close.
+      if (u < 0.1) {
+        const f = u / 0.1;
         animJaw = f * f * (3 - 2 * f);
         tongueExtend = 0.0;
-      } else if (u < 0.42) {
+      } else if (u < 0.25) {
         animJaw = 1.0;
-        const f = (u - 0.16) / 0.26;
+        const f = (u - 0.1) / 0.15;
         tongueExtend = 1.0 - Math.pow(1.0 - f, 3);
-      } else if (u < 0.58) {
+      } else if (u < 0.35) {
         animJaw = 1.0;
         tongueExtend = 1.0;
         if (!this.tongueAnim.hitFired) {
@@ -707,9 +708,10 @@ export class FrogController {
           if (this.tongueAnim.onHit) this.tongueAnim.onHit(this.tongueAnim.worldTarget);
         }
       } else if (u < 0.86) {
-        const f = (u - 0.58) / 0.28;
-        tongueExtend = Math.pow(1.0 - f, 2);
-        animJaw = 1.0 - Math.max(0, (f - 0.45) / 0.55);
+        // Visible reel-in: eases in, travels steadily, settles into the mouth.
+        const f = (u - 0.35) / 0.51;
+        tongueExtend = 1.0 - f * f * (3 - 2 * f);
+        animJaw = 1.0 - Math.max(0, (f - 0.7) / 0.3);
       } else if (u < 1.0) {
         tongueExtend = 0.0;
         animJaw = 0.0;
@@ -762,7 +764,7 @@ export class FrogController {
 
       // Local Y runs along the tongue. Plump its cross-section as it unfurls.
       const fullness = THREE.MathUtils.smoothstep(tongueExtend, 0, 1);
-      const tipScale = 1 + 0.95 * fullness;
+      const tipScale = 1 + 1.3 * fullness;
       const tipCapLen = Math.min(0.032 * tipScale, totalDist * 0.15);
       const shaftMax = Math.max(0.65, 1.0 - tipCapLen / totalDist);
 
@@ -779,7 +781,7 @@ export class FrogController {
         entry.bone.position.copy(pa);
         _q1.setFromUnitVectors(this.tongueRestDir, dir);
         entry.bone.quaternion.copy(_q1).multiply(entry.restQuat);
-        entry.bone.scale.set(1 + 0.6 * fullness, 1, 1 + 0.85 * fullness);
+        entry.bone.scale.set(1 + 1.0 * fullness, 1, 1 + 1.35 * fullness);
         lastQuat = entry.bone.quaternion;
       }
 
