@@ -88,8 +88,6 @@ doc3-q-sparkle-1.mp3 1.373878
 doc3-q-sparkle-2.mp3 1.304218
 doc3-q-boil-1.mp3 1.280998
 doc3-q-boil-2.mp3 1.327438
-doc3-q-eruption-1.mp3 1.553832
-doc3-q-eruption-2.mp3 1.635102
 doc3-q-idle-1.mp3 1.600272
 doc3-q-idle-2.mp3 0.874649
 doc3-q-streak-1.mp3 0.868844

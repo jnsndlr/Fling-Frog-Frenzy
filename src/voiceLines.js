@@ -14,7 +14,7 @@ export const LINES = {
   'call-roundwin-player': 1, 'call-roundwin-brutus': 1, 'call-roundwin-sly': 1, 'call-roundwin-gulp': 1,
   'q-drown': 4, 'q-burn': 3, 'q-bass': 3, 'q-hawk': 3, 'q-stomp': 3, 'q-stunned': 3, 'q-puff': 2,
   'q-haul': 3, 'q-fling': 3, 'q-closecall': 2, 'q-lead': 2, 'q-lostlead': 2, 'q-sparkle': 2,
-  'q-boil': 2, 'q-eruption': 2, 'q-idle': 2, 'q-streak': 2, 'q-skip': 1, 'q-last10': 1, 'q-photo': 1,
+  'q-boil': 2, 'q-idle': 2, 'q-streak': 2, 'q-skip': 1, 'q-last10': 1, 'q-photo': 1,
   'q-comeback': 1, 'q-doublestomp': 1, 'q-hattrick': 1, 'q-laststand': 1,
   'respawn-any': 3, 'respawn-drown': 1, 'respawn-burn': 1, 'respawn-bass': 1, 'respawn-hawk': 1,
   pause: 3,
