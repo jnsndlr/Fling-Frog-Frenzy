@@ -292,6 +292,7 @@ export class FrogController {
           obj.renderOrder = 7;
           this.tongueMesh = obj;
         }
+        if (obj.name === 'Frog_Body_Mesh' || (obj.material && obj.material.name === 'Mat_Frog_Skin')) this.bodyMesh ??= obj;
         // Clamp specularColor <= 1.0 to guarantee spec-compliant PBR diffuse in Three.js
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
@@ -305,6 +306,23 @@ export class FrogController {
         }
       }
     });
+
+    // Mouth occluder: the lashed-out tongue skips the depth test (so pads never cut it) but still
+    // writes depth; this second draw of the body, after the tongue, then hides the part of the
+    // tongue that is inside the head. It uses LessDepth so it only repaints pixels the tongue
+    // pushed deeper than the skin, leaving everything else (water, bubbles) untouched.
+    if (this.bodyMesh && this.tongueMesh) {
+      const occ = this.bodyMesh.clone();
+      occ.material = this.bodyMesh.material.clone();
+      occ.castShadow = false;
+      occ.receiveShadow = true;
+      occ.frustumCulled = false;
+      occ.renderOrder = 8;
+      occ.visible = false;
+      occ.name = 'Frog_Body_MouthOccluder';
+      this.bodyMesh.parent.add(occ);
+      this.mouthOccluder = occ;
+    }
 
     this.params = {
       groundedStiffness: 42.0,
@@ -662,6 +680,28 @@ export class FrogController {
     c.scale.setScalar(this.tongueCarryScale * k);
   }
 
+  _syncMouthOccluder(on) {
+    const occ = this.mouthOccluder;
+    if (!occ) return;
+    occ.visible = on && this.bodyMesh.visible;
+    if (!occ.visible) return;
+    // Mirror the body's current look (skins, burns, sparkle swaps), drawn late in the transparent pass.
+    const src = this.bodyMesh.material;
+    const m = Array.isArray(src) ? src[0] : src;
+    if (this._occSrc !== m || this._occSrcVersion !== m.version || occ.material.map !== m.map) {
+      occ.material.copy(m);
+      occ.material.onBeforeCompile = m.onBeforeCompile;
+      occ.material.customProgramCacheKey = m.customProgramCacheKey;
+      occ.material.transparent = true;
+      occ.material.opacity = 1;
+      occ.material.depthWrite = true;
+      occ.material.depthFunc = THREE.LessDepth;
+      occ.material.needsUpdate = true;
+      this._occSrc = m;
+      this._occSrcVersion = m.version;
+    }
+  }
+
   _updateTongueAndJaw(dt, isAirborne, velocity) {
     // Airborne leash: a tongue stretched past maxAirTongueLen lets go and snaps home.
     if (isAirborne && Number.isFinite(this.maxAirTongueLen)) {
@@ -750,7 +790,13 @@ export class FrogController {
     this.bones.Jaw.updateMatrixWorld(true);
 
     const tongueOut = tongueExtend > 0.002 && !!activeWorldTarget;
-    if (this.tongueMesh && this.tongueMesh.material.depthTest === tongueOut) this.tongueMesh.material.depthTest = !tongueOut;
+    if (this.tongueMesh) {
+      // Out: always pass the depth test but keep writing depth (see mouthOccluder).
+      const tm = this.tongueMesh.material;
+      const want = tongueOut ? THREE.AlwaysDepth : THREE.LessEqualDepth;
+      if (tm.depthFunc !== want) tm.depthFunc = want;
+    }
+    this._syncMouthOccluder(tongueOut);
     if (tongueOut) {
       const localTarget = _localTarget.copy(activeWorldTarget);
       this.bones.Jaw.worldToLocal(localTarget);
