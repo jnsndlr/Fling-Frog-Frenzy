@@ -8,11 +8,13 @@
 //   twist — one twist from the Modifiers.js registry, weighted by rarity, never one that clashes
 //           with a held result.
 // Payout: the match's coin payouts are multiplied by the rarest result on the reels
-// (Common ×1, Spicy ×1.5, Nasty ×2; RARITY in Modifiers.js).
+// (Common ×1, Spicy ×1.5, Nasty ×2; RARITY in Modifiers.js). A named combo (Jackpots.js) adds
+// its bonus on top and lends the payout its name.
 // Respin: once per match, hold one reel and respin the others for RESPIN_COST coins.
 // Online: the host rolls; friends get the finished result and only play the animation.
 // ==============================================================================
 import { TWISTS, SKIES as SKY_MODS, RARITY, twistById, clashes } from './Modifiers.js';
+import { jackpotOf } from './Jackpots.js';
 
 export const RESPIN_COST = 100;
 /** How likely each rarity is to land, relative to the others (per twist). */
@@ -56,16 +58,18 @@ export function roll({ keep = null, hold = null, rand = Math.random } = {}) {
   return r;
 }
 
-/** The rarest rarity on the reels, its label and coin multiplier. */
+/** The rarest rarity on the reels, its label and coin multiplier, plus any jackpot's bonus. */
 export function payoutOf(result) {
-  if (!result) return { rarity: 'common', ...RARITY.common };
+  if (!result) return { rarity: 'common', ...RARITY.common, jackpot: null };
   const order = ['common', 'spicy', 'nasty'];
   let best = 'common';
   for (const reel of REELS) {
     const rar = faceFor(reel, result[reel])?.rarity ?? 'common';
     if (order.indexOf(rar) > order.indexOf(best)) best = rar;
   }
-  return { rarity: best, ...RARITY[best] };
+  const jackpot = jackpotOf(result);
+  if (jackpot) return { rarity: best, label: jackpot.name, payout: RARITY[best].payout + jackpot.bonus, jackpot };
+  return { rarity: best, ...RARITY[best], jackpot: null };
 }
 
 /** Modifier ids the result turns on: its Sky (unless Clear Skies) and its twist. */
@@ -75,7 +79,13 @@ export const twistIdsOf = (result) => [result?.sky, result?.twist].filter(id => 
 export class SlotState {
   constructor() { this.reset(); }
   reset() { this.result = null; this.respinUsed = false; this.hold = null; }
-  spin(rand) { this.result = roll({ rand }); this.respinUsed = false; this.hold = null; return this.result; }
+  /** Debug: the next pull lands on `rig` ({ sky, twist }), once. */
+  rigNext(rig) { this.rig = rig; }
+  spin(rand) {
+    this.result = this.rig ? { mode: 'classic', ...this.rig } : roll({ rand });
+    this.rig = null; this.respinUsed = false; this.hold = null;
+    return this.result;
+  }
   canRespin(coins) { return !!this.result && !this.respinUsed && coins >= RESPIN_COST; }
   /** Hold `hold` (a reel id, or null to respin everything) and roll the rest. Caller charges the coins. */
   respin(hold, rand) {

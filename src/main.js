@@ -44,6 +44,7 @@ import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
+import { JACKPOTS, jackpotById, recordJackpot } from './Jackpots.js';
 import { Sky } from './Sky.js';
 import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
@@ -3635,6 +3636,23 @@ document.getElementById('btnSetupStart').addEventListener('click', () => {
 const slotState = new SlotState();
 const slotUI = new SlotUI();
 window.__slot = { state: slotState, ui: slotUI };
+// A named combo landed (host or friend): save it for achievements, and the narrator reads it out
+// once its take is recorded ('jp-<id>' in voiceLines.js; until then voices.call is a no-op).
+slotUI.onJackpot = (jp) => { recordJackpot(jp.id); voices.call('jp-' + jp.id, { cut: true }); };
+// Debug: make the next slot pull land on a chosen jackpot.
+{
+  const sel = document.getElementById('debugJackpot'), btn = document.getElementById('btnRigJackpot');
+  if (sel && btn) {
+    sel.innerHTML = JACKPOTS.map(j => `<option value="${j.id}">${j.name}</option>`).join('');
+    btn.addEventListener('click', () => {
+      const j = jackpotById(sel.value);
+      if (!j) return;
+      slotState.rigNext({ sky: j.sky, twist: j.twist });
+      btn.textContent = `Next pull: ${j.name} ✓`;
+      setTimeout(() => { btn.textContent = 'Rig next pull'; }, 2500);
+    });
+  }
+}
 const matchSlot = { mul: 1, label: null };
 function setMatchSlot(result) {
   const p = result ? payoutOf(result) : null;

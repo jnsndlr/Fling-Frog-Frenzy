@@ -8,10 +8,14 @@
 //   close()
 //
 // Feel: reels blur and stop left to right with a clunk, a tick per face going past, and the last
-// reel creeps past a rarer face before settling ("ooh, almost").
+// reel creeps past a rarer face before settling ("ooh, almost"). A named combo (Jackpots.js)
+// bursts a big title card over the machine with a fanfare; a held reel that could still make
+// one glows and says which face it needs.
+//   onJackpot(jackpot) — set by main.js: runs once the reels land on one (narrator, save).
 // ==============================================================================
 import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf } from './Slot.js';
-import { slotTick, slotClunk, slotLever, slotWin } from './Heartbeat.js';
+import { slotTick, slotClunk, slotLever, slotWin, slotJackpot } from './Heartbeat.js';
+import { jackpotsWith } from './Jackpots.js';
 
 const FACE_H = 88; // px per face in a reel window
 const REEL_TITLES = { mode: 'Mode', sky: 'Sky', twist: 'Twist' };
@@ -67,6 +71,32 @@ const CSS = `
 .slot-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .slot-row button { min-width: 160px; }
 .slot-note { margin-top: 10px; font-size: 14px; opacity: 0.75; min-height: 1em; }
+.slot-hint { margin-top: 8px; font: 700 14px/1.3 'Fredoka', system-ui; color: #ffd34d; min-height: 1em; }
+.slot-hold.hot { box-shadow: 0 0 0 2px #ffd34d, 0 0 14px rgba(255,211,77,0.8); animation: slotHot 1s ease-in-out infinite; }
+@keyframes slotHot { 50% { box-shadow: 0 0 0 2px #ffd34d, 0 0 4px rgba(255,211,77,0.3); } }
+.slot-card { position: relative; }
+.slot-jp { position: absolute; inset: -12px; z-index: 2; display: grid; place-items: center; pointer-events: none;
+  border-radius: 28px; background: radial-gradient(ellipse at center, rgba(60,30,0,0.98), rgba(20,8,0,0.97));
+  box-shadow: 0 0 60px rgba(255,200,60,0.7), inset 0 0 0 4px #ffd34d; animation: slotJpIn 0.55s cubic-bezier(0.2, 1.6, 0.4, 1); }
+.slot-jp[hidden] { display: none; }
+.slot-jp.out { animation: slotJpOut 0.45s ease-in forwards; }
+.slot-jp-k { font: 900 clamp(46px, 9vw, 92px)/1 'Super Frog', system-ui; letter-spacing: 0.04em;
+  background: linear-gradient(90deg, #fff6c0, #ffd34d, #ff9a3c, #ffd34d, #fff6c0); background-size: 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: slotJpShine 1.1s linear infinite;
+  filter: drop-shadow(0 4px 0 #6a3a00); }
+.slot-jp-n { font: 900 clamp(28px, 5vw, 48px)/1.05 'Super Frog', system-ui; color: #b7f24b; margin-top: 10px;
+  text-shadow: 0 3px 0 #2c4a12, 0 0 18px rgba(183,242,75,0.5); }
+.slot-jp-b { font: 600 17px/1.3 'Fredoka', system-ui; color: #fff2cf; margin-top: 8px; }
+.slot-jp-x { display: inline-block; margin-top: 12px; padding: 7px 16px; border-radius: 18px; background: #ffd34d; color: #3a2410;
+  font: 800 17px/1 'Fredoka', system-ui; }
+.slot-jp i { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: #ffd34d; opacity: 0;
+  animation: slotJpSpark 1.4s ease-out infinite; }
+@keyframes slotJpIn { 0% { transform: scale(0.3) rotate(-6deg); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes slotJpOut { to { transform: scale(1.15); opacity: 0; } }
+@keyframes slotJpShine { to { background-position: 300% 0; } }
+@keyframes slotJpSpark { 0% { opacity: 1; transform: translate(0, 0) scale(1); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.3); } }
+.slot-result b.jp { color: #ffd34d; }
+.slot-pay.jp { background: linear-gradient(90deg, #ffd34d, #ff9a3c); color: #3a2410; }
 `;
 
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -102,7 +132,12 @@ export class SlotUI {
     this.respinBtn.addEventListener('click', () => this._respin());
     this.playBtn = row.appendChild(el('button', 'btn-play', 'Play'));
     this.playBtn.addEventListener('click', () => this._play());
+    this.hintEl = card.appendChild(el('p', 'slot-hint'));
     this.noteEl = card.appendChild(el('p', 'slot-note'));
+    // Jackpot title card: over the whole machine for a couple of seconds, then the result keeps the name.
+    this.jpEl = card.appendChild(el('div', 'slot-jp'));
+    this.jpEl.hidden = true;
+    this.onJackpot = null;
     this.root.append(card);
     document.body.appendChild(this.root);
     this.busy = false; this.hold = null; this.opts = null;
@@ -131,7 +166,7 @@ export class SlotUI {
     this.resultEl.innerHTML = '';
     this.lever.disabled = false; this.lever.classList.remove('pulled');
     this.respinBtn.hidden = true; this.playBtn.hidden = true;
-    this.noteEl.textContent = '';
+    this.noteEl.textContent = ''; this.hintEl.textContent = ''; this._hideJackpot();
     for (const id of REELS) this._setFace(id, isLocked(id) ? reelFaces(id)[0] : reelFaces(id)[Math.floor(Math.random() * reelFaces(id).length)]);
   }
 
@@ -144,11 +179,12 @@ export class SlotUI {
     this.lever.disabled = true;
     this.respinBtn.hidden = true; this.playBtn.hidden = true;
     this.noteEl.textContent = 'Waiting for the host to start…';
+    this.hintEl.textContent = ''; this._hideJackpot();
     this.resultEl.innerHTML = '';
     this._spinTo(result, hold).then(() => this._showResult(result));
   }
 
-  close() { this.root.hidden = true; this.opts = null; }
+  close() { this.root.hidden = true; this.opts = null; this._hideJackpot(); }
 
   _pull() {
     if (this.busy || !this.opts || this.opts.state.result) return;
@@ -168,7 +204,8 @@ export class SlotUI {
     const result = state.respin(this.hold);
     this.opts.onResult?.(result, this.hold);
     this.root.classList.remove('can-hold');
-    this.resultEl.innerHTML = '';
+    this.resultEl.innerHTML = ''; this.hintEl.textContent = '';
+    for (const id of REELS) this.reels[id].hold.classList.remove('hot');
     this.respinBtn.hidden = this.playBtn.hidden = true;
     this.lever.classList.add('pulled'); slotLever();
     setTimeout(() => this.lever.classList.remove('pulled'), 350);
@@ -210,6 +247,7 @@ export class SlotUI {
     }
     const can = state.canRespin(coins()) && this._respinnable();
     this.respinBtn.disabled = !can;
+    this._refreshHint();
     this.noteEl.textContent = state.respinUsed ? ''
       : coins() < RESPIN_COST ? `Respin needs ${RESPIN_COST} 🪙 (you have ${coins()})`
       : !this._respinnable() ? 'Nothing left to spin with the twist held'
@@ -219,11 +257,63 @@ export class SlotUI {
   _showResult(result) {
     const pay = payoutOf(result);
     const tw = faceFor('twist', result.twist), sky = faceFor('sky', result.sky);
-    const head = result.sky === 'clear' ? tw.name : `${sky.name} + ${tw.name}`;
+    const combo = result.sky === 'clear' ? tw.name : `${sky.name} + ${tw.name}`;
     const blurb = result.sky === 'clear' ? tw.blurb : `${sky.blurb} ${tw.blurb}`;
-    this.resultEl.innerHTML = `<b>${head}</b><span>${blurb}</span><br>`
-      + `<span class="slot-pay pop ${pay.rarity}">${pay.label} · coins ×${pay.payout}</span>`;
-    slotWin(RAR_LEVEL[pay.rarity]);
+    const jp = pay.jackpot;
+    this.resultEl.innerHTML = jp
+      ? `<b class="jp">🎰 ${jp.name}</b><span>${combo}. ${jp.blurb}</span><br>`
+        + `<span class="slot-pay pop jp">Jackpot · coins ×${pay.payout}</span>`
+      : `<b>${combo}</b><span>${blurb}</span><br>`
+        + `<span class="slot-pay pop ${pay.rarity}">${pay.label} · coins ×${pay.payout}</span>`;
+    if (jp) { this._showJackpot(jp, combo, pay.payout); slotJackpot(); this.onJackpot?.(jp); }
+    else slotWin(RAR_LEVEL[pay.rarity]);
+  }
+
+  _showJackpot(jp, combo, mul) {
+    const sparks = Array.from({ length: 14 }, (_, i) => {
+      const a = (i / 14) * Math.PI * 2, d = 160 + Math.random() * 120;
+      return `<i style="left:50%;top:50%;--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;animation-delay:${(Math.random() * 0.6).toFixed(2)}s"></i>`;
+    }).join('');
+    this.jpEl.innerHTML = `${sparks}<div><div class="slot-jp-k">JACKPOT!</div><div class="slot-jp-n">${jp.name}</div>`
+      + `<div class="slot-jp-b">${combo}<br>${jp.blurb}</div><span class="slot-jp-x">coins ×${mul}</span></div>`;
+    this.jpEl.classList.remove('out');
+    this.jpEl.hidden = false;
+    clearTimeout(this._jpT1); clearTimeout(this._jpT2);
+    this._jpT1 = setTimeout(() => this.jpEl.classList.add('out'), 2600);
+    this._jpT2 = setTimeout(() => this._hideJackpot(), 3050);
+  }
+
+  _hideJackpot() {
+    clearTimeout(this._jpT1); clearTimeout(this._jpT2);
+    this.jpEl.hidden = true; this.jpEl.classList.remove('out'); this.jpEl.innerHTML = '';
+  }
+
+  /**
+   * Jackpot hunting: with a reel held, name the jackpots the respin could still land; with none
+   * held, light up the Hold button of any reel that could make one. A respin always changes the
+   * twist, so a held Sky can't land the twist already showing.
+   */
+  _refreshHint() {
+    const { state } = this.opts;
+    for (const id of REELS) this.reels[id].hold.classList.remove('hot');
+    if (!state.result || state.respinUsed || payoutOf(state.result).jackpot) { this.hintEl.textContent = ''; return; }
+    const options = (reel) => jackpotsWith(reel, state.result[reel])
+      .filter(o => !(reel === 'sky' && o.need === state.result.twist));
+    const name = (reel, id) => faceFor(reel, id).name;
+    if (this.hold) {
+      const other = this.hold === 'sky' ? 'twist' : 'sky';
+      const opts = options(this.hold);
+      if (opts.length) this.reels[this.hold].hold.classList.add('hot');
+      this.hintEl.textContent = opts.length
+        ? `🎰 Jackpot chance! ${opts.map(o => `${name(other, o.need)} makes ${o.jackpot.name}`).join(' · ')}`
+        : '';
+      return;
+    }
+    const hot = ['sky', 'twist'].filter(r => options(r).length);
+    for (const r of hot) this.reels[r].hold.classList.add('hot');
+    this.hintEl.textContent = hot.length
+      ? `🎰 Hold ${hot.map(r => name(r, state.result[r])).join(' or ')} to hunt a jackpot`
+      : '';
   }
 
   _setFace(id, face) {

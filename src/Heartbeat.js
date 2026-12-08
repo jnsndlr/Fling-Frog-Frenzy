@@ -250,6 +250,18 @@ export function slotWin(level = 0) {
   const t = ctx.currentTime, notes = [523, 659, 784, 1047, 1319].slice(0, 3 + level);
   notes.forEach((f, i) => slotTone('triangle', f, f, t + i * 0.09, 0.22, 0.16));
 }
+/** Named combo: a two-octave run up, a held major chord, and a shower of coin pings. */
+export function slotJackpot() {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => slotTone('square', f, f, t + i * 0.06, 0.12, 0.07));
+  const hold = t + 0.45;
+  for (const f of [523, 659, 784, 1047]) slotTone('triangle', f, f * 1.003, hold, 1.1, 0.12);
+  for (let i = 0; i < 16; i++) { // coins spilling into the tray
+    const f = 2400 + Math.random() * 1800, at = hold + 0.15 + i * 0.07 + Math.random() * 0.03;
+    slotTone('sine', f, f * 0.98, at, 0.09, 0.05);
+  }
+}
 
 // --- Thunderstorm (Storm.js): synthesised noise, nothing to load. ---
 let _noise = null;
