@@ -17,6 +17,16 @@ export const BARK_LINES = {
       "[gleeful] Flat as a lily pad!",
       "[roaring] Down ye go!"
     ],
+    "revenge": [
+      "[seething] Ye stomped the wrong frog!",
+      "[roaring] Brutus never forgets!",
+      "[growling] Payback time, tadpole!"
+    ],
+    "comeback": [
+      "[furious] Nobody out-eats Brutus!",
+      "[snarling] Gimme those bugs, leader!",
+      "[bellowing] Not done yet, ye hear?!"
+    ],
     "stunned": [
       "[furious] Who DARES?!",
       "[dazed growl] Och… my head…",
@@ -96,6 +106,16 @@ export const BARK_LINES = {
       "[smug chuckle] Thanks for the leftovers!",
       "[smirking] Oops. Did I do that?",
       "[laughs] Mind if I help myself?"
+    ],
+    "revenge": [
+      "[cool, menacing] Remember me? I remember you.",
+      "[smirking] Now it's my turn.",
+      "[silky] You'll want to give those back."
+    ],
+    "comeback": [
+      "[scheming] Time to rob the rich.",
+      "[sly] The leader's looking awfully full.",
+      "[purring] Oh, I'm just getting started."
     ],
     "stunned": [
       "[wincing] Ow… that was rude.",
@@ -177,6 +197,16 @@ export const BARK_LINES = {
       "[happy] Bugs everywhere! Yay!",
       "[slurps] Thanks for sharing!"
     ],
+    "revenge": [
+      "[huffy] Hey! That was MY lunch!",
+      "[pouting] You're getting squished back!",
+      "[grumbling] Nobody takes Gulp's bugs!"
+    ],
+    "comeback": [
+      "[whining] I'm still hungry!",
+      "[determined, mouth full] Gotta catch up, gotta eat!",
+      "[worried] Wait for meee!"
+    ],
     "stunned": [
       "[indignant] Hey! My lunch!",
       "[whiny] Owie! Not the belly!",
@@ -256,6 +286,16 @@ export const BARK_LINES = {
       "[gleeful] Boing! Right on your head!",
       "[laughing] Speed bump!",
       "[quick] Hop, stomp, gone!"
+    ],
+    "revenge": [
+      "[zippy] Tag, you're it, again!",
+      "[cheeky] Comin' right back atcha!",
+      "[fast] Payback, express delivery!"
+    ],
+    "comeback": [
+      "[revving up] Turbo mode, let's go!",
+      "[hyper] Catch-up hop, catch-up hop!",
+      "[excited] Watch me zoom past ya!"
     ],
     "stunned": [
       "[dizzy] Whoa whoa whoa, spinny!",
@@ -337,6 +377,16 @@ export const BARK_LINES = {
       "[low chuckle] Waited for that.",
       "[whispering] Surprise."
     ],
+    "revenge": [
+      "[whispering] I saw what you did.",
+      "[low, patient] Soon. Very soon.",
+      "[hissing] Moss remembers, precious frog."
+    ],
+    "comeback": [
+      "[low] Let the leader grow fat.",
+      "[creeping] Hunting the biggest one now.",
+      "[soft cackle] Last laughs are the best laughs."
+    ],
     "stunned": [
       "[low grunt] Hm. Clever.",
       "[annoyed hiss] You'll regret that.",
@@ -405,6 +455,10 @@ export const BARK_LINES = {
   }
 };
 
+/** Events written but not recorded yet: they show the speech bubble only (no file to preload). */
+export const UNRECORDED = new Set(['revenge', 'comeback']);
+
 /** Every bark file, for preloading. */
 export const BARK_FILES = Object.entries(BARK_LINES).flatMap(([name, evs]) =>
-  Object.entries(evs).flatMap(([ev, lines]) => lines.map((_, i) => `barks/${name.toLowerCase()}-${ev}-${i + 1}.mp3`)));
+  Object.entries(evs).filter(([ev]) => !UNRECORDED.has(ev))
+    .flatMap(([ev, lines]) => lines.map((_, i) => `barks/${name.toLowerCase()}-${ev}-${i + 1}.mp3`)));

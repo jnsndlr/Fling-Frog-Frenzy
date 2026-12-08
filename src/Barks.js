@@ -10,9 +10,10 @@ export { BARK_LINES };
 const CHANCE = {
   taunt: 1, stomp: 0.8, stunned: 0.6, drown: 0.7, puff: 0.6, haul: 0.5, round: 1, match: 1,
   lead: 1, lostlead: 1, sparkle: 1, lava: 0.8, bass: 0.9, hawk: 0.8, snake: 0.8,
+  revenge: 0.9, comeback: 0.8,
 };
 // Min seconds between two barks of the same event (any rival), so a hazard doesn't get narrated twice in a row.
-const EVENT_GAP = { lead: 10, lostlead: 10, lava: 9, bass: 6, hawk: 8, snake: 8 };
+const EVENT_GAP = { lead: 10, lostlead: 10, lava: 9, bass: 6, hawk: 8, snake: 8, comeback: 12 };
 const COOLDOWN = 6;      // s between barks from the same rival
 const GAP = 0.6;         // s of silence after any bark before the next
 const TAUNT_EVERY = [14, 26]; // s range between idle taunts (one rival at a time)
