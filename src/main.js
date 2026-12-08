@@ -44,11 +44,14 @@ import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
-import { JACKPOTS, jackpotById, recordJackpot } from './Jackpots.js';
+import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
+import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
+import { TrophyShelf } from './TrophyShelf.js';
+import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge } from './Challenge.js';
 import { Sky } from './Sky.js';
 import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
-import { zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
+import { achievementChime, zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -981,6 +984,7 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
     }
     coughUpBugs(0.25);
     abortSlingshotPull();
+    if (!roundFrozen) achEv(t => t.died('snake'));
     frogState.eaten = true;
     frogState.respawnT = Infinity;
     frogState.vel.set(0, 0, 0);
@@ -1016,9 +1020,10 @@ function makeHawk(gltf, lavaGltf) {
       return;
     }
     // Snatched: ceil(25%) of the bugs burst out; the frog rides in the talons until the hawk is off-screen.
+    const held = frogController?.bugsEaten ?? 0; // for the Takeout trophy: what the hawk got away with
     coughUpBugs(0.25);
     abortSlingshotPull();
-    playerDied('hawk');
+    playerDied('hawk', held);
     frogState.eaten = true;
     frogState.carried = true;
     frogState.carrier = hawk;
@@ -1432,6 +1437,7 @@ function sparkleCatchFx(who) {
     voices.call('call-sparkleeaten', { stale: 1.5 });
   } else {
     for (const p of SPARKLE.powerUps) powerUps.grant(p, { frogController, frogState });
+    achEv(t => t.sparkle());
     gulpPulse = 1;
     updateBugCounter();
     announce('SPARKLEBUG!', `+${SPARKLE.reward} bugs · magnet · skip · long tongue`, { rainbow: true });
@@ -2178,6 +2184,9 @@ function animate(now) {
     eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
     if (!wasBoiling && eruption.boil > 0 && roundNumber === 2) voices.call('q-boil'); } // only when the water really starts to boil
   driveEruptionTheme();
+  // Hot Foot trophy: time alive in the round once the pond has turned to lava.
+  if (theme.lavaMix >= 0.5 && !roundOver && !roundFrozen && !gamePaused && titleEl.hidden && !frogState.eaten && !frogState.inWater)
+    achEv(t => t.tick(dt, true));
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
@@ -2495,7 +2504,7 @@ function initCombat() {
     onZap: (f, n) => { // lightning (Thunderstorm): like being stomped, with no stomper
       const st = f.state;
       if (st.remote) youForce(st, 'stun', { x: r2(st.pos.x), y: r2(st.pos.y), z: r2(st.pos.z), pad: st.padIndex });
-      if (f.isPlayer) { abortSlingshotPull(); updateBugCounter(); voices.quip('q-stunned', { force: true }); }
+      if (f.isPlayer) { abortSlingshotPull(); updateBugCounter(); voices.quip('q-stunned', { force: true }); achEv(t => t.zapped()); }
       else barkFor(st, 'stunned');
     },
     onStomp: (a, b, n) => {
@@ -2504,6 +2513,7 @@ function initCombat() {
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
       if (a.isPlayer) playerStomped(); else if (b.isPlayer) voices.quip('q-stunned', { force: true });
+      if (a.isPlayer) achEv(t => t.stomp(performance.now() / 1000)); else if (b.isPlayer) achEv(t => t.stomped());
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       rivals.noteHit(a.state, b.state, n);
@@ -2900,6 +2910,10 @@ const BUZZER_FREEZE = 1.6; // s of frozen play under the buzzer before the resul
 // Debug: ?roundSpeed=20 (or window.__round.speed = 20) runs the timer faster. Off by default.
 let roundDebugSpeed = parseFloat(new URLSearchParams(location.search).get('roundSpeed')) || 1;
 let roundNumber = 1, exhibition = false, matchDone = false, matchChamps = [], matchShown = false;
+// This match's slot roll and the player's bug total (challenge links); the last finished match; a friend's challenge being played.
+let matchRoll = null, matchBugs = 0, lastMatch = null, activeChallenge = null;
+const roChalEl = document.getElementById('roChal');
+const btnChallenge = document.getElementById('btnChallenge');
 const roundLabelEl = document.getElementById('roundLabel');
 const buzzerEl = document.getElementById('buzzer');
 const roTable = document.getElementById('roTable');
@@ -2927,10 +2941,11 @@ const roundEndListeners = [];
 let roundDeaths = 0, roundStomps = 0, lastStompAt = -99, skippedThisRound = false, lastDeathCause = null, trailedBy = 0;
 const deathTimes = [];
 /** Player died (drown / burn / bass / hawk): a quick aside, and the cause for the respawn line. */
-function playerDied(cause) {
+function playerDied(cause, bugs = frogController?.bugsEaten ?? 0) {
   if (roundFrozen) return;
   const t = performance.now() / 1000;
   roundDeaths++; lastDeathCause = cause;
+  achEv(tr => tr.died(cause, bugs));
   deathTimes.push(t); while (deathTimes.length && t - deathTimes[0] > 30) deathTimes.shift();
   if (deathTimes.length >= 3 && voices.quip('q-streak', { force: true })) { deathTimes.length = 0; return; }
   voices.quip(`q-${cause}`, { force: cause === 'bass' || cause === 'hawk' });
@@ -3110,6 +3125,27 @@ function endRound() {
       + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
       + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
   } else roCoins.textContent = '';
+  // Achievements and the challenge link (single player): this round, then the match once it's decided.
+  const decidedNow = matchDone && !matchShown;
+  if (meRow && !exhibition) {
+    matchBugs += meRow.count;
+    achEv(t => t.roundEnd({ won: winners.includes(meRow), bugs: meRow.count }));
+  }
+  roChalEl.hidden = true;
+  if (decidedNow && meRow) {
+    const beat = !!activeChallenge && matchBugs > activeChallenge.bugs;
+    achEv(t => t.matchEnd({ won: youIn(matchChamps) && meRow.points > 0, beatChallenge: beat })); // a 0-0 "share" is no win
+    if (activeChallenge) {
+      const who = activeChallenge.name ?? 'Your friend';
+      roChalEl.textContent = beat ? `⚔️ You beat ${who}'s ${activeChallenge.bugs} bugs with ${matchBugs}!`
+        : matchBugs === activeChallenge.bugs ? `⚔️ Tied with ${who} at ${matchBugs} bugs. So close!`
+        : `⚔️ ${who}'s ${activeChallenge.bugs} bugs stand. You ate ${matchBugs}.`;
+      roChalEl.classList.toggle('lost', !beat);
+      roChalEl.hidden = false;
+    }
+    lastMatch = { result: matchRoll, bugs: matchBugs, count: setup.count, levels: [...setup.levels] };
+  }
+  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline');
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnPlayAgain.hidden = !matchDone;
@@ -3162,6 +3198,7 @@ function startRound() {
   storm.reset(); if (rivals) rivals.dangerPad = -1;
   voiceRoundStart();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
+  achEv(t => t.roundStart());
   resetEruption(roundNumber);
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
@@ -3180,7 +3217,7 @@ function startRound() {
   if (net.role === 'host') net.send({ t: 'round', n: roundNumber, ex: exhibition, fresh: scoreFrogs.every(f => f.points === 0) });
 }
 function newMatch() {
-  roundNumber = 1; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
+  roundNumber = 1; exhibition = false; matchDone = false; matchChamps = []; matchShown = false; matchBugs = 0;
   for (const f of scoreFrogs) f.points = 0;
   setPips();
   startRound();
@@ -3189,6 +3226,7 @@ btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
 btnPlayAgain.addEventListener('click', () => {
   if (net.role === 'client') return;
   roundOverEl.hidden = true;
+  activeChallenge = null; // a rematch is a normal match: fresh roll, respin allowed
   // A new match rolls a fresh slot.
   withSlot(() => {
     if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
@@ -3477,6 +3515,88 @@ initShopUI({
 document.getElementById('btnShop').addEventListener('click', () => { titleEl.hidden = true; shopEl.hidden = false; });
 window.__shop = shop;
 document.getElementById('btnCoins1000').addEventListener('click', () => { shop.earn(1000); showerCoins(1000); }); // debug
+// --- Achievements and the trophy shelf (Achievements.js, TrophyShelf.js) ---
+// Single player only: online, the host decides most events and a friend's game never sees them.
+const achievements = new AchievementTracker();
+window.__achievements = achievements;
+/** Feed the tracker (skipped online). */
+function achEv(fn) { if (net.role === 'offline') fn(achievements); }
+const trophiesEl = document.getElementById('trophies');
+const trophyShelf = new TrophyShelf({ tracker: achievements, el: trophiesEl, loadGlb: (url) => makeLoader().loadAsync(url) });
+const trophyNEl = document.getElementById('trophyN');
+const showTrophyCount = () => { trophyNEl.textContent = `${achievements.count}/${ACHIEVEMENTS.length}`; };
+showTrophyCount();
+achievements.onUnlock = (a) => {
+  const r = a.reward;
+  if (r?.coins) shop.earn(r.coins);
+  if (r?.hat || r?.skin) shop.grant(r.hat ?? r.skin);
+  trophyShelf.toast(a);
+  achievementChime();
+  voices.call('ach-' + a.id); // plays once its take is recorded (text in Achievements.js `say`)
+  showTrophyCount();
+};
+document.getElementById('btnTrophies').addEventListener('click', () => { titleEl.hidden = true; trophyShelf.open(); });
+trophiesEl.querySelector('[data-close]').addEventListener('click', () => { trophyShelf.close(); titleEl.hidden = false; });
+setTimeout(() => trophyShelf.warm(), 4000); // trophy pictures ready before the first toast
+// Debug tab: try the toast, wipe progress.
+document.getElementById('btnAchToast')?.addEventListener('click', () => {
+  const sel = document.getElementById('debugAch');
+  const a = achievementById(sel?.value) ?? ACHIEVEMENTS[0];
+  if (!achievements.unlock(a.id)) trophyShelf.toast(a); // already earned: just show it
+});
+document.getElementById('btnAchReset')?.addEventListener('click', () => { achievements.reset(); showTrophyCount(); });
+{ const sel = document.getElementById('debugAch'); if (sel) sel.innerHTML = ACHIEVEMENTS.map(a => `<option value="${a.id}">${a.name}</option>`).join(''); }
+
+// --- Challenge link (Challenge.js): send one after a match, or play a friend's ---
+const chalEl = document.getElementById('challenge');
+const chalSendEl = document.getElementById('challengeSend');
+const chalNameEl = document.getElementById('chalName');
+const chalNoteEl = document.getElementById('chalSendNote');
+const chalLinkEl = document.getElementById('chalLink');
+const incomingChallenge = readChallenge();
+const dropChallengeQuery = () => history.replaceState(null, '', location.pathname); // a reload starts clean
+if (incomingChallenge && !titleEl.hidden) {
+  const c = incomingChallenge;
+  document.getElementById('chalHead').textContent = `Beat ${c.name ?? 'your friend'}'s ${c.bugs} bug${c.bugs === 1 ? '' : 's'}`;
+  document.getElementById('chalRules').textContent = `on ${comboName(c.result)} · vs ${rivalsLine(c)}`;
+  titleEl.hidden = true;
+  chalEl.hidden = false;
+} else if (incomingChallenge) dropChallengeQuery();
+document.getElementById('btnChalSkip').addEventListener('click', () => { chalEl.hidden = true; titleEl.hidden = false; dropChallengeQuery(); });
+document.getElementById('btnChalAccept').addEventListener('click', () => {
+  if (!rivals || !incomingChallenge) return; // frogs still loading
+  const c = incomingChallenge;
+  unlockAudio(); stopTitleVoice();
+  dropChallengeQuery();
+  chalEl.hidden = true;
+  // The friend's line-up for this match only (Round Setup keeps the player's own saved choice).
+  setup.count = c.count; setup.levels = [...c.levels];
+  activeChallenge = c;
+  slotState.rigNext({ sky: c.result.sky, twist: c.result.twist });
+  startFirstMatch({ noRespin: true });
+});
+btnChallenge.addEventListener('click', () => {
+  if (!lastMatch) return;
+  document.getElementById('chalSendHead').textContent = `${lastMatch.bugs} bug${lastMatch.bugs === 1 ? '' : 's'} on ${comboName(lastMatch.result)}`;
+  chalNameEl.value = savedFrogName();
+  chalNoteEl.textContent = 'Shares the link, or copies it.';
+  chalLinkEl.hidden = true;
+  chalSendEl.hidden = false;
+});
+document.getElementById('btnChalClose').addEventListener('click', () => { chalSendEl.hidden = true; });
+document.getElementById('btnChalSend').addEventListener('click', async () => {
+  if (!lastMatch) return;
+  const url = challengeUrl({ ...lastMatch, name: chalNameEl.value });
+  window.__lastChallengeUrl = url;
+  const text = `🐸 Beat my ${lastMatch.bugs} bugs on ${comboName(lastMatch.result)} in Fling Frog Frenzy!`;
+  const how = await shareChallenge(url, text);
+  chalNoteEl.textContent = how === 'copied' ? 'Link copied! Paste it to a friend.' : how === 'shared' ? 'Sent!'
+    : how === 'cancelled' ? 'Shares the link, or copies it.' : 'Couldn\'t copy it for you. Copy the link above.';
+  chalLinkEl.hidden = how !== 'failed';
+  if (how === 'failed') { chalLinkEl.value = url; chalLinkEl.focus(); chalLinkEl.select(); }
+});
+chalNameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('btnChalSend').click(); e.stopPropagation(); });
+
 const settingsEl = document.getElementById('settings');
 const openSettings = (open, mode = 'settings') => {
   settingsEl.hidden = !open;
@@ -3500,7 +3620,8 @@ document.getElementById('btnSettingsClose').addEventListener('click', () => open
 document.getElementById('btnSettingsBack').addEventListener('click', () => openSettings(false));
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
 // Menu screens closed by Esc or a ✕ in the card's top-right corner, both doing what Back does.
-const MENU_BACKS = [['shop', '#shop [data-close]'], ['setup', '#btnSetupBack'], ['online', '#btnOnlineBack']];
+const MENU_BACKS = [['shop', '#shop [data-close]'], ['trophies', '#trophies [data-close]'], ['challenge', '#btnChalSkip'], ['challengeSend', '#btnChalClose'],
+  ['setup', '#btnSetupBack'], ['online', '#btnOnlineBack']];
 for (const [id, back] of MENU_BACKS) {
   const x = document.createElement('button');
   x.className = 'settings-close'; x.textContent = '✕'; x.title = 'Close (Esc)';
@@ -3617,16 +3738,20 @@ document.getElementById('btnPlay').addEventListener('click', () => {
   setupEl.hidden = false;
 });
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
-document.getElementById('btnSetupStart').addEventListener('click', () => {
-  if (!rivals) return; // frogs still loading
-  saveSetup();
-  setupEl.hidden = true;
+/** The first match of the page: roll the slot, then drop the frogs in (Round Setup Start, or a challenge). */
+function startFirstMatch(slotOpts) {
   withSlot(() => {
     applyRoster();
     rivals.reset(frogState);
     roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
     voiceRoundStart();
-  });
+  }, slotOpts);
+}
+document.getElementById('btnSetupStart').addEventListener('click', () => {
+  if (!rivals) return; // frogs still loading
+  saveSetup();
+  setupEl.hidden = true;
+  startFirstMatch();
 });
 
 // --- Pond slot machine (Slot.js rules, SlotUI.js face) ---
@@ -3638,7 +3763,10 @@ const slotUI = new SlotUI();
 window.__slot = { state: slotState, ui: slotUI };
 // A named combo landed (host or friend): save it for achievements, and the narrator reads it out
 // once its take is recorded ('jp-<id>' in voiceLines.js; until then voices.call is a no-op).
-slotUI.onJackpot = (jp) => { recordJackpot(jp.id); voices.call('jp-' + jp.id, { cut: true }); };
+slotUI.onJackpot = (jp) => {
+  recordJackpot(jp.id); voices.call('jp-' + jp.id, { cut: true });
+  achEv(t => t.jackpot(Object.keys(landedJackpots()).length));
+};
 // Debug: make the next slot pull land on a chosen jackpot.
 {
   const sel = document.getElementById('debugJackpot'), btn = document.getElementById('btnRigJackpot');
@@ -3660,13 +3788,20 @@ function setMatchSlot(result) {
   matchSlot.label = p ? p.label : null;
 }
 /** Roll this match's rules on the slot (every regular match), then `go()`. */
-function withSlot(go) {
+function withSlot(go, { noRespin = false } = {}) {
   slotUI.open({
     state: slotState,
+    noRespin,
     coins: () => shop.coins,
     charge: (n) => shop.spend(n),
     onResult: (r, hold) => { if (net.role === 'host') net.send({ t: 'slot', r, hold }); },
-    onPlay: (r) => { twists.set(twistIdsOf(r)); setMatchSlot(r); go(); },
+    onPlay: (r) => {
+      twists.set(twistIdsOf(r)); setMatchSlot(r);
+      matchRoll = { mode: r.mode, sky: r.sky, twist: r.twist }; matchBugs = 0; lastMatch = null;
+      const lv = setup.levels.slice(0, setup.count);
+      achEv(t => t.matchStart({ sky: r.sky, twist: r.twist, jackpot: payoutOf(r).jackpot?.id ?? null, allBrutal: lv.length >= 3 && lv.every(l => l === 'brutal') }));
+      go();
+    },
   });
 }
 

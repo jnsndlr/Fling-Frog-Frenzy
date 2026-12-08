@@ -180,6 +180,10 @@
     .shop-item.worn small { background: #b7f24b; color: #17300a; text-shadow: none; padding: 5px 16px; border-radius: 16px;
       font: 800 17px/1 'Fredoka', system-ui, sans-serif; }
     .shop-item.poor { opacity: 0.55; }
+    .shop-item.earn { opacity: 0.8; border-style: dashed; }
+    .shop-item.earn small { color: #ffd23f; font-size: clamp(15px, 1.7vw, 19px); }
+    .shop-buy.earn .price-coin { display: none; }
+    .shop-buy.earn .shop-buy-price { color: #ffd23f; }
     .shop-hat { flex: none; display: block; width: min(100%, 88px); height: 56px; object-fit: contain; }
     .shop-ico { font-size: 38px; line-height: 1; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.5)); }
     .shop-swatch { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); box-shadow: 0 3px 6px rgba(0,0,0,0.5); }
@@ -416,7 +420,18 @@
       color: #fbf6df; cursor: pointer; display: grid; place-items: center; padding: 0; }
     .ro-home:hover { filter: brightness(1.2); } .ro-home svg { width: 30px; height: 30px; }
     #roundOver #btnNextRound { font: 700 26px/1 'Fredoka', system-ui, sans-serif; }
-    .ro-buttons .btn-play { padding: 16px 48px; }
+    .ro-buttons .btn-play { padding: 16px 40px; white-space: nowrap; }
+    .ro-chal-btn { width: auto; padding: 0 18px; font: 700 18px/1 'Fredoka', system-ui, sans-serif; white-space: nowrap; }
+    .ro-chal { font: 700 19px/1.3 'Fredoka', system-ui, sans-serif; color: #b7f24b; margin: 8px 0 0; }
+    .ro-chal.lost { color: #ffb3a0; }
+    .trophy-n { font-size: 0.8em; opacity: 0.75; }
+    .settings-card.shop-card.chal-card { width: min(560px, 100%); }
+    .chal-link { font-size: 15px; margin-top: 10px; }
+    .chal-head { margin: 8px 0 4px; font: 700 24px/1.25 'Fredoka', system-ui, sans-serif; color: #ffd23f; }
+    .chal-rules { margin: 4px 0 0; font: 600 17px/1.35 'Fredoka', system-ui, sans-serif; color: #eef6e4; }
+    .chal-name { width: 100%; box-sizing: border-box; margin: 4px 0 4px; padding: 14px 18px; border-radius: 16px; border: 2px solid rgba(238,246,228,0.2);
+      background: rgba(4,22,18,0.8); color: #eef6e4; font: 600 20px/1 'Fredoka', system-ui, sans-serif; }
+    .chal-btns { flex-direction: row; justify-content: center; gap: 14px; margin-top: 16px; }
     .round-timer small { font-size: 12px; opacity: 0.6; margin-right: 4px; }
     .pips { margin-left: 6px; font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.25); }
         .pips .on { color: #ffd23a; }
@@ -573,6 +588,7 @@
         <button class="btn-play" id="btnPlay">Play</button>
         <button class="btn-settings" id="btnOnline">Play with friends</button>
         <button class="btn-settings" id="btnShop">Shop <span class="coin price-coin btn-coin"></span><span class="coin-count">0</span></button>
+        <button class="btn-settings" id="btnTrophies">Trophies <span class="trophy-n" id="trophyN"></span></button>
         <button class="btn-settings" id="btnSettings">Settings</button>
         <button class="btn-settings" id="btnHelp">Help</button>
       </div>
@@ -595,6 +611,40 @@
           <div class="shop-buy-btns"><button class="settings-back" data-cancel>Cancel</button><button class="btn-play shop-buy-go" data-buy>Buy</button></div>
         </div>
       </div>
+    </div>
+  </div>
+  <div class="title" id="trophies" hidden>
+    <div class="settings-card shop-card trophy-card">
+      <h2 class="shop-title">Trophies</h2>
+      <p class="trophy-count"></p>
+      <div class="trophy-grid"></div>
+      <div class="settings-foot"><button class="settings-back" data-close>Back</button></div>
+    </div>
+  </div>
+  <div class="title" id="challenge" hidden>
+    <div class="settings-card shop-card chal-card">
+      <h2 class="shop-title">Challenge!</h2>
+      <p class="chal-head" id="chalHead"></p>
+      <p class="chal-rules" id="chalRules"></p>
+      <p class="setup-note">Same rules on the slot, same rivals. Eat more bugs over the whole match to win.</p>
+      <div class="title-buttons chal-btns">
+        <button class="btn-play" id="btnChalAccept">Accept</button>
+        <button class="btn-settings" id="btnChalSkip">Not now</button>
+      </div>
+    </div>
+  </div>
+  <div class="title" id="challengeSend" hidden>
+    <div class="settings-card shop-card chal-card">
+      <h2 class="shop-title">Challenge a friend</h2>
+      <p class="chal-head" id="chalSendHead"></p>
+      <p class="setup-note">Same rules, same rivals. Your name (optional):</p>
+      <input class="chal-name" id="chalName" maxlength="16" placeholder="Your name" autocomplete="off">
+      <div class="title-buttons chal-btns">
+        <button class="btn-settings" id="btnChalClose">Close</button>
+        <button class="btn-play" id="btnChalSend">Send challenge</button>
+      </div>
+      <input class="chal-name chal-link" id="chalLink" readonly hidden>
+      <p class="setup-note" id="chalSendNote">Shares the link, or copies it.</p>
     </div>
   </div>
   <div class="title" id="setup" hidden>
@@ -748,9 +798,11 @@
       <p id="roSub"></p>
       <table class="ro-table" id="roTable"></table>
       <p class="ro-coins" id="roCoins"></p>
+      <p class="ro-chal" id="roChal" hidden></p>
       <div class="ro-buttons">
         <button id="btnNextRound" class="btn-play">Next round</button>
         <button id="btnPlayAgain" class="btn-play" hidden>&#9654; Play again</button>
+        <button id="btnChallenge" class="ro-home ro-chal-btn" title="Challenge a friend" hidden>⚔️ Challenge</button>
         <button id="btnRoMenu" class="ro-home" title="Main menu" aria-label="Main menu" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 2 12h3v8h5v-5h4v5h5v-8h3z"/></svg></button>
       </div>
     </div>
@@ -880,6 +932,11 @@
         <select id="debugJackpot" style="flex:1; min-width:0;"></select>
         <button id="btnRigJackpot" style="flex:1;">Rig next pull</button>
       </div>
+      <div style="display:flex; gap:4px; margin-top:4px;">
+        <select id="debugAch" style="flex:1; min-width:0;"></select>
+        <button id="btnAchToast" style="flex:1;">Unlock trophy</button>
+      </div>
+      <button id="btnAchReset" style="width:100%; margin-top:4px;">Reset trophies</button>
       <button id="btnCoins1000" style="width:100%; margin-top:4px;">+1000 coins</button>
       <button id="btnFlail" style="width:100%; margin-top:4px;">Test Arm Flail</button>
       <button id="btnPerfLog" style="width:100%; margin-top:4px;">Perf log: off</button>
