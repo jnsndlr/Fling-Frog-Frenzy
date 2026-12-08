@@ -299,7 +299,7 @@
     .settings { position: fixed; inset: 0; z-index: 31; display: grid; padding: 16px; background: rgba(4,8,6,0.6);
       overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
     /* auto margins centre the card when it fits and let the overlay scroll from the top when it doesn't (place-items:center clips the top) */
-    .settings > .settings-card { margin: auto; }
+    .settings > * { margin: auto; }
     #settings { padding-top: 60px; } /* room for the title on the card's top border */
     #settings > .settings-card { margin: auto; max-height: none; }
     .settings[hidden] { display: none; }
