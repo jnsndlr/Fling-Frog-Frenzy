@@ -79,7 +79,7 @@ export const SKIES = [
   { id: 'fog', name: 'Fog', rarity: 'spicy', blurb: 'Pea soup. Watch for the hawk\'s shadow.',
     apply: k => { k.sky = 'fog'; k.fogView = 25; } },
   { id: 'wind', name: 'Wind', rarity: 'common', blurb: 'Gusts push you sideways mid-air',
-    apply: k => { k.sky = 'wind'; k.wind = 2.6; } },
+    apply: k => { k.sky = 'wind'; k.wind = 3.2; } }, // ~1.8 m/s lulls to ~4.6 m/s gusts
   { id: 'storm', name: 'Thunderstorm', rarity: 'spicy', blurb: 'Rain soaks the pads. Lightning finds the leader.',
     apply: k => { k.sky = 'storm'; k.storm = true; k.weight *= 1.25; } },
   { id: 'goldenHour', name: 'Golden Hour', rarity: 'common', blurb: 'Warm light. Two sparklebugs a round.',

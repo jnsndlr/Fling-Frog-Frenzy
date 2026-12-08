@@ -298,6 +298,12 @@ export class Rivals {
     return avg * air;
   }
 
+  /** Airtime (s) of a fling of `power` for this bot. */
+  _air(b, power) {
+    const P = this.ctx.physics, F = P.FLING;
+    return (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale() * (P.airMul?.() ?? 1);
+  }
+
   /** Same impulse as computeLaunchVelocity in main.js, written into `out`. */
   _launchVel(b, dx, dz, power, out) {
     const P = this.ctx.physics, F = P.FLING;
@@ -380,10 +386,23 @@ export class Rivals {
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
     const err = b.def.aimErr * dk(b,'aimErrMul');
-    const dx = p.x - b.pos.x, dz = p.z - b.pos.z;
-    const d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
+    let dx = p.x - b.pos.x, dz = p.z - b.pos.z;
+    let d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
     let power = this._powerFor(b, d);
     if (power < 0) return false;
+    // Wind sky: aim upwind by the drift the hop's airtime will pick up. Bots misjudge it by their
+    // aim error (×4: wind is harder to read than distance), so easier bots still get blown about.
+    const W = this.ctx.physics.wind;
+    if (W && (W.x || W.z)) {
+      const judge = 1 + (Math.random() * 2 - 1) * Math.min(0.6, err * 4);
+      for (let i = 0; i < 2; i++) { // airtime depends on power, which depends on the aimed distance
+        const T = this._air(b, power) * judge;
+        dx = p.x - W.x * T - b.pos.x; dz = p.z - W.z * T - b.pos.z;
+        d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err * 0.5);
+        power = this._powerFor(b, d);
+        if (power < 0) return false;
+      }
+    }
     let a = Math.atan2(dx, dz) + (Math.random() * 2 - 1) * err * 0.5;
     b.missed = Math.random() < dk(b,'missChance') * (b.def.miss ?? 1);
     if (b.missed) { // botched fling: short or long, a bit sideways — usually a splash
@@ -768,8 +787,8 @@ export class Rivals {
     b.vel.y -= P.GRAVITY * dt;
     b.pos.y += b.vel.y * dt;
     const travel = P.dragDistanceFactor(dt);
-    b.pos.x += b.vel.x * travel;
-    b.pos.z += b.vel.z * travel;
+    b.pos.x += b.vel.x * travel + (P.wind?.x ?? 0) * dt; // Wind sky: crosswind drift, same as the player
+    b.pos.z += b.vel.z * travel + (P.wind?.z ?? 0) * dt;
     const drag = Math.exp(-P.FLING.drag * dt);
     b.vel.x *= drag; b.vel.z *= drag;
     const r = Math.hypot(b.pos.x, b.pos.z), limit = pond.radiusToward(b.pos.x, b.pos.z) + P.SHORE_BAND;

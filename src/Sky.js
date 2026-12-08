@@ -8,6 +8,9 @@ import { skyLook } from './themes.js';
 //   - SKY_LOOKS: a partial pond theme laid over the current one (themes.js skyLook), so Night
 //     over the lava round is still Night, and turning the sky off is just re-applying the theme.
 //   - glow: bug bodies and frog eyes self-light on dark skies so they can still be found.
+//   - wind: a crosswind that drifts every frog in flight (player, bots, friends alike) plus a
+//     HUD windsock. It's a pure function of the round clock, so friends feel the same gusts.
+//     The fling preview ignores it on purpose: reading the wind is the skill. Bots lead into it.
 // ==============================================================================
 
 /** Theme keys each Sky look replaces (`keys`) or scales (`mul`). Clear Skies = none. */
@@ -51,6 +54,9 @@ export const SKY_LOOKS = {
       moteColor: '#ffe28a', moteGlow: 1.4,
     },
   },
+  wind: {
+    keys: { windBreeze: 0.75, windGust: 1.4, reedSway: 1.35 }, // reeds lean and thrash
+  },
   fog: {
     keys: {
       skyTop: '#9eaaa8', skyHorizon: '#b4c0bc', skyGlow: '#d6dcd6',
@@ -63,13 +69,62 @@ export const SKY_LOOKS = {
 };
 
 const _c = new THREE.Color();
+const _fwd = new THREE.Vector3();
 
-/** Draws the active Sky modifier. `ctx` = { scene, reapplyTheme() }. */
+/** Draws the active Sky modifier. `ctx` = { scene, camera, knobs: () => twists.k, reapplyTheme() }. */
 export class Sky {
   constructor(ctx) {
     this.ctx = ctx;
     this.id = 'clear';
-    this._glowKey = '';
+    /** Crosswind drift right now (m/s, world x/z). Frogs in flight add it to their position. */
+    this.windV = { x: 0, z: 0 };
+    this.gust = 0; // 0..1 how hard it's gusting (HUD)
+    this._sock = null;
+  }
+
+  /**
+   * The wind at round time `t` (s) of round `round`: a steady direction per round that wanders
+   * a little, and a strength that swells into gusts. Deterministic, so every player agrees.
+   */
+  windAt(t, round, out) {
+    const mean = this.ctx.knobs().wind;
+    if (!mean) { out.x = out.z = 0; return 0; }
+    const ang = 1 + round * 2.39996 + 0.35 * Math.sin(t * 0.07 + round) + 0.12 * Math.sin(t * 0.31);
+    const swell = Math.max(0, Math.sin(t * 0.42 + round * 1.7) + 0.6 * Math.sin(t * 1.13 + 0.8) - 0.15) / 1.45; // 0..~1
+    const v = mean * (0.55 + 0.9 * swell);
+    out.x = Math.sin(ang) * v; out.z = Math.cos(ang) * v;
+    return swell;
+  }
+
+  /** Per frame: the wind for this moment of the round, and the HUD windsock. */
+  update(dt, roundTime, round, show) {
+    this.gust = this.windAt(roundTime, round, this.windV);
+    this._drawSock(show && this.ctx.knobs().wind > 0);
+  }
+
+  _drawSock(on) {
+    if (!on) { if (this._sock && !this._sock.hidden) this._sock.hidden = true; return; }
+    if (!this._sock) {
+      const el = this._sock = document.createElement('div');
+      el.className = 'windsock';
+      el.innerHTML = '<div class="ws-arrow">➤</div><div class="ws-txt"></div>';
+      el.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:6px;'
+        + 'padding:4px 10px;border-radius:14px;background:rgba(12,22,16,0.62);color:#eef6e4;font:700 14px/1 Fredoka,system-ui,sans-serif;pointer-events:none';
+      this._arrow = el.firstChild; this._txt = el.lastChild;
+      this._arrow.style.cssText = 'display:inline-block;font-size:18px;color:#b7f24b;transition:transform 0.2s linear';
+      document.body.appendChild(el);
+      this._shownV = -1;
+    }
+    this._sock.hidden = false;
+    // Screen direction: camera forward is screen-up, its right is screen-right.
+    this.ctx.camera.getWorldDirection(_fwd);
+    const fl = Math.hypot(_fwd.x, _fwd.z) || 1, fx = _fwd.x / fl, fz = _fwd.z / fl;
+    const { x, z } = this.windV;
+    const sx = x * -fz + z * fx, sy = x * fx + z * fz; // dot with right (-fz, fx) and forward (fx, fz)
+    const deg = Math.atan2(sx, sy) * 180 / Math.PI - 90; // ➤ points right at 0°
+    this._arrow.style.transform = `rotate(${deg.toFixed(1)}deg) scale(${(0.9 + 0.5 * this.gust).toFixed(2)})`;
+    const v = Math.round(Math.hypot(x, z));
+    if (v !== this._shownV) { this._shownV = v; this._txt.textContent = `Wind ${v} m/s`; }
   }
 
   /** Switch to Sky `id` ('clear' = none). Cheap; call whenever the twist set changes. */

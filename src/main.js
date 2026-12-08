@@ -900,7 +900,7 @@ function applyFury(f) {
   HAWK_TUNE.warn = FURY_BASE.hawkWarn * (f > 1 ? 0.85 : 1);
   SNAKE_TUNE.shoreLimit = FURY_BASE.snakeLimit / f; SNAKE_TUNE.cooldown = FURY_BASE.snakeCool / f;
 }
-const sky = new Sky({ scene, reapplyTheme: () => applyTheme(theme, themeTargets) });
+const sky = new Sky({ scene, camera, knobs: () => twists.k, reapplyTheme: () => applyTheme(theme, themeTargets) });
 window.__sky = sky;
 function applyTwists() {
   const k = twists.k;
@@ -1002,7 +1002,8 @@ loader.load(
       scene, pond, lilyPads,
       physics: { FLING, get GRAVITY() { return gravity(); }, airMul: () => twists.k.airtime, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor,
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
-        loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
+        loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7,
+        wind: sky.windV }, // Wind sky: drift in flight (m/s); bots lead into it
       getBugs: () => bugs,
       getSparkle: () => sparkle,
       coughBubble: () => coughBubble,
@@ -1771,8 +1772,8 @@ function animate(now) {
       frogState.vel.y -= gravity() * dt;
       frogState.pos.y += frogState.vel.y * dt;
       const travel = dragDistanceFactor(dt);
-      frogState.pos.x += frogState.vel.x * travel;
-      frogState.pos.z += frogState.vel.z * travel;
+      frogState.pos.x += frogState.vel.x * travel + sky.windV.x * dt; // Wind sky: crosswind drift
+      frogState.pos.z += frogState.vel.z * travel + sky.windV.z * dt;
       const drag = Math.exp(-FLING.drag * dt);
       frogState.vel.x *= drag;
       frogState.vel.z *= drag;
@@ -2129,6 +2130,7 @@ function animate(now) {
     eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
     if (!wasBoiling && eruption.boil > 0 && roundNumber === 2) voices.call('q-boil'); } // only when the water really starts to boil
   driveEruptionTheme();
+  sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   drawPadCountdown(dt);
