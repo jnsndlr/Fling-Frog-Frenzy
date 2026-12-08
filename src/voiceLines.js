@@ -20,7 +20,7 @@ export const LINES = {
   pause: 3,
   'result-roundwin': 2, 'result-roundlose': 2, 'result-tie': 1, 'result-nobody': 1,
   'result-matchwin': 2, 'result-matchlose-brutus': 1, 'result-matchlose-sly': 1, 'result-matchlose-gulp': 1,
-  'result-bighaul': 1, 'result-blowout': 1, 'result-squeaker': 1, 'result-deaths': 1, 'result-nodeaths': 1,
+  'result-haul10': 1, 'result-haul20': 1, 'result-haul30': 1, 'result-haul40': 1, 'result-bugpocalypse': 1, 'result-retire': 1, 'result-blowout': 1, 'result-squeaker': 1, 'result-deaths': 1, 'result-nodeaths': 1,
 };
 
 export const lineFile = (key, n) => `voice/doc3-${key}-${n}.mp3`;

@@ -122,7 +122,12 @@ doc3-result-matchwin-2.mp3 5.118095
 doc3-result-matchlose-brutus-1.mp3 3.736508
 doc3-result-matchlose-sly-1.mp3 2.279456
 doc3-result-matchlose-gulp-1.mp3 4.148662
-doc3-result-bighaul-1.mp3 4.276372
+doc3-result-haul10-1.mp3 4.480000
+doc3-result-haul20-1.mp3 4.720000
+doc3-result-haul30-1.mp3 4.276372
+doc3-result-haul40-1.mp3 4.720000
+doc3-result-bugpocalypse-1.mp3 5.760000
+doc3-result-retire-1.mp3 12.800000
 doc3-result-blowout-1.mp3 2.546485
 doc3-result-squeaker-1.mp3 3.608798
 doc3-result-deaths-1.mp3 4.409887

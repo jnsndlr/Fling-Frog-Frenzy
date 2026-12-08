@@ -2943,10 +2943,13 @@ function endRound() {
   if (!decided && solo) voices.call(`call-roundwin-${solo.self ? solo.self.def.name.toLowerCase() : 'player'}`, { stale: 9 });
   const margin = (me?.count ?? 0) - Math.max(0, ...standings.filter(f => f !== me).map(f => f.count));
   let res;
+  const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
+  else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
+  else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (youWon && champs.length > 1) res = 'result-tie';
-  else if (youWon && me.count >= 30 && Math.random() < 0.5) res = 'result-bighaul';
+  else if (youWon && ate >= 10 && Math.random() < 0.5) res = `result-haul${Math.floor(ate / 10) * 10}`; // "Ten/Twenty/Thirty/Forty bugs…"
   else if (youWon && margin >= 10 && Math.random() < 0.5) res = 'result-blowout';
   else if (Math.abs(margin) === 1 && Math.random() < 0.6) res = 'result-squeaker';
   else if (roundDeaths === 0 && Math.random() < 0.4) res = 'result-nodeaths';

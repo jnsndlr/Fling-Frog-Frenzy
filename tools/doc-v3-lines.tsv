@@ -145,7 +145,12 @@ result-matchwin-2	[grand] And so, a legend is born. [amused] A small, slimy lege
 result-matchlose-brutus-1	[sighs] Brutus reigns. The marsh sighs.
 result-matchlose-sly-1	[dry] Sly takes it. Of course he does.
 result-matchlose-gulp-1	[amused] Gulp wins. Nobody saw that coming. Least of all Gulp.
-result-bighaul-1	[impressed] Thirty bugs. That frog will not fly again for a week.
+result-haul10-1	[impressed] Ten bugs. That frog will not fly again for a week.
+result-haul20-1	[impressed] Twenty bugs. That frog will not fly again for a week.
+result-haul30-1	[impressed] Thirty bugs. That frog will not fly again for a week.
+result-haul40-1	[impressed] Forty bugs. That frog will not fly again for a week.
+result-bugpocalypse-1	[astonished] A bug-pocalypse! [beat] Entire species are packing their bags and leaving the marsh.
+result-retire-1	[exasperated] That's it. I quit. [beat] Our frog has consumed an astonishing... and frankly disgusting amount of bugs. [sighs] I have now seen it all. I can retire.
 result-blowout-1	[impressed] A massacre. Of bugs, mainly.
 result-squeaker-1	[dramatic] By a single bug. The narrowest of margins.
 result-deaths-1	[dry] He died five times. Persistence... is also a strategy.
