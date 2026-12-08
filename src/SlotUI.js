@@ -154,7 +154,8 @@ export class SlotUI {
 
   /**
    * Interactive slot. opts: { state (SlotState), coins(): number, charge(n): bool,
-   *   onResult(result, hold) (each spin, e.g. to tell friends), onPlay(result) }.
+   *   onResult(result, hold) (each spin, e.g. to tell friends), onPlay(result),
+   *   noRespin (a challenge link: rig the state first; the roll can't be changed) }.
    */
   open(opts) {
     this.opts = opts;
@@ -230,8 +231,10 @@ export class SlotUI {
 
   _afterSpin() {
     const { state } = this.opts;
+    if (this.opts.noRespin) state.respinUsed = true; // a friend's challenge: these exact rules
     this._showResult(state.result);
-    this.subEl.textContent = state.respinUsed ? 'Respin used. Good luck out there!' : 'Hold a reel and respin once, or play these rules';
+    this.subEl.textContent = this.opts.noRespin ? 'Challenge rules: no respin. Beat that score!'
+      : state.respinUsed ? 'Respin used. Good luck out there!' : 'Hold a reel and respin once, or play these rules';
     this.playBtn.hidden = false;
     this.respinBtn.hidden = state.respinUsed;
     if (!state.respinUsed) this.root.classList.add('can-hold');
