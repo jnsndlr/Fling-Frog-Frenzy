@@ -43,6 +43,8 @@ import { Snake } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, RARITY, clashes } from './Modifiers.js';
+import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
+import { SlotUI } from './SlotUI.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
@@ -3020,11 +3022,13 @@ function endRound() {
   if (meRow) {
     const place = standings.findIndex(o => o.count === meRow.count);
     const pay = roundPayout(meRow.count, place);
-    shop.earn(pay.total);
-    showerCoins(pay.total);
+    const total = Math.round(pay.total * matchSlot.mul); // the slot's rarity multiplier
+    shop.earn(total);
+    showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
-    roCoins.innerHTML = `+${pay.total} 🪙<small>${meRow.count} bug${meRow.count === 1 ? '' : 's'} × 10 = ${pay.bugCoins}`
-      + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
+    roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} bug${meRow.count === 1 ? '' : 's'} × 10 = ${pay.bugCoins}`
+      + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
+      + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
   } else roCoins.textContent = '';
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
@@ -3101,7 +3105,15 @@ function newMatch() {
   startRound();
 }
 btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
-btnPlayAgain.addEventListener('click', newMatch);
+btnPlayAgain.addEventListener('click', () => {
+  if (net.role === 'client') return;
+  roundOverEl.hidden = true;
+  // A new match rolls a fresh slot (Round Setup twists, if picked, skip it).
+  withSlot(() => {
+    if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
+    newMatch();
+  });
+});
 const btnRoMenu = document.getElementById('btnRoMenu');
 btnRoMenu.addEventListener('click', () => location.assign(location.pathname)); // back to the title (drops debug ?skipTitle etc.)
 roundLabelEl.textContent = 'R1';
@@ -3521,12 +3533,38 @@ document.getElementById('btnSetupStart').addEventListener('click', () => {
   if (!rivals) return; // frogs still loading
   saveSetup();
   setupEl.hidden = true;
-  twists.set(setup.twists); // before the reset, so pads/bugs/hunters start the match twisted
-  applyRoster();
-  rivals.reset(frogState);
-  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
-  voiceRoundStart();
+  withSlot(() => {
+    applyRoster();
+    rivals.reset(frogState);
+    roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+    voiceRoundStart();
+  });
 });
+
+// --- Pond slot machine (Slot.js rules, SlotUI.js face) ---
+// Rolled once per match, before round 1 (Play again rolls a new one). Twists picked on Round
+// Setup are the override path: they skip the slot and pay ×1. Online, the host pulls the lever and
+// friends watch the same reels ('slot'), then get the twists and multiplier with 'start'.
+const slotState = new SlotState();
+const slotUI = new SlotUI();
+window.__slot = { state: slotState, ui: slotUI };
+const matchSlot = { mul: 1, label: null };
+function setMatchSlot(result) {
+  const p = result ? payoutOf(result) : null;
+  matchSlot.mul = p ? p.payout : 1;
+  matchSlot.label = p ? p.label : null;
+}
+/** Set this match's twists (slot or Round Setup override), then `go()`. */
+function withSlot(go) {
+  if (setup.twists.length) { twists.set(setup.twists); setMatchSlot(null); go(); return; }
+  slotUI.open({
+    state: slotState,
+    coins: () => shop.coins,
+    charge: (n) => shop.spend(n),
+    onResult: (r, hold) => { if (net.role === 'host') net.send({ t: 'slot', r, hold }); },
+    onPlay: (r) => { twists.set(twistIdsOf(r)); setMatchSlot(r); go(); },
+  });
+}
 
 // --- Online play (Play with friends) ---
 // The host runs the game. Each friend takes a rival's seat (seat 1 = first rival...) and moves
@@ -3746,16 +3784,19 @@ onlineStartBtn.addEventListener('click', () => {
   if (!rivals) { onlineMsg('Frogs still loading…'); return; }
   const maxSeat = Math.max(0, ...net.players.map(p => p.seat));
   const count = Math.min(RIVAL_DEFS.length, Math.max(netCount, maxSeat));
-  startMatch(count);
-  syncHumanSeats();
-  net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids });
+  onlineEl.hidden = true;
+  withSlot(() => {
+    startMatch(count, null, twists.ids);
+    syncHumanSeats();
+    net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
+  });
 });
 net.on('roster', () => {
   renderLobbyPlayers();
   sendProfiles(); // new friends get everyone's names; leavers' go
   if (net.role === 'host' && netMatchStarted) {
     syncHumanSeats();
-    net.send({ t: 'start', count: setup.count, levels: setup.levels, twists: twists.ids }); // late joiners hop in
+    net.send({ t: 'start', count: setup.count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label }); // late joiners hop in
   }
 });
 const fin = (...v) => v.every(Number.isFinite);
@@ -3879,12 +3920,22 @@ let clockOff = null; // local ms - host ms, from the fastest-arriving snapshots
 let lastSnapAt = 0, hostAway = false;
 net.on('start', (m) => {
   if (net.role !== 'client' || netMatchStarted || !rivals) return;
+  slotUI.close();
+  matchSlot.mul = Number.isFinite(m.mul) ? m.mul : 1; matchSlot.label = m.label ?? null;
   startMatch(m.count, m.levels, Array.isArray(m.twists) ? m.twists : []);
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
   frogBurn.start = () => {}; // fire follows the host's burning flag (see applyPuppet)
 });
 // The host flipped a twist mid-match (Debug tab): play by the same rules.
-net.on('twists', (m) => { if (net.role === 'client' && Array.isArray(m.ids)) twists.set(m.ids); });
+net.on('twists', (m) => {
+  if (net.role !== 'client' || !Array.isArray(m.ids)) return;
+  twists.set(m.ids);
+  if (Number.isFinite(m.mul)) { slotUI.close(); matchSlot.mul = m.mul; matchSlot.label = m.label ?? null; } // a new match's roll
+});
+// The host is pulling the slot: watch the same reels.
+net.on('slot', (m) => {
+  if (net.role === 'client' && m.r && typeof m.r.twist === 'string') { roundOverEl.hidden = true; slotUI.showRemote(m.r, m.hold ?? null); }
+});
 const padTarget = [];
 let bugTarget = [];
 net.on('snap', (m) => {
