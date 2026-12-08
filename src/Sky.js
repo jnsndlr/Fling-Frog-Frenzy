@@ -1,0 +1,107 @@
+import * as THREE from 'three';
+import { skyLook } from './themes.js';
+
+// ==============================================================================
+// SKY — the Sky modifiers' look and weather (docs/DESIGN.md "Replayability stack rank" #5).
+// The rules live in Modifiers.js as knobs (twists.k.sky, wind, storm, fogView...); this file
+// draws them:
+//   - SKY_LOOKS: a partial pond theme laid over the current one (themes.js skyLook), so Night
+//     over the lava round is still Night, and turning the sky off is just re-applying the theme.
+//   - glow: bug bodies and frog eyes self-light on dark skies so they can still be found.
+// ==============================================================================
+
+/** Theme keys each Sky look replaces (`keys`) or scales (`mul`). Clear Skies = none. */
+export const SKY_LOOKS = {
+  night: {
+    keys: {
+      skyTop: '#050918', skyHorizon: '#18233c', skyGlow: '#a9bcff',
+      fogNear: 40, fogFar: 230, exposure: 1.15,
+      sunColor: '#9cb4ee', sunIntensity: 1.2, sunElevation: 42,
+      hemiSky: '#4a5e92', hemiGround: '#10141e', hemiIntensity: 0.75,
+      rimColor: '#86a2ff', rimIntensity: 1.0, underColor: '#2e4a78', underIntensity: 0.4,
+      waterShallow: '#5a86ae', waterDeep: '#1e3c62', waterReflect: '#7090c4', waterFoam: '#8ea4d0',
+      causticGain: 0.3, glintGain: 0.03, capGain: 0.08,
+      moteColor: '#d8ff6a', moteGlow: 2.6, moteSize: 0.24, moteRise: 0.1, // fireflies
+      frogGlow: 0.14,
+    },
+    glow: { bugs: 0.9, eyes: 1.4 },
+  },
+  bloodMoon: {
+    keys: {
+      skyTop: '#16030a', skyHorizon: '#561220', skyGlow: '#ff3a2a',
+      fogNear: 40, fogFar: 220, exposure: 1.05,
+      sunColor: '#ff6a58', sunIntensity: 1.3, sunElevation: 36,
+      hemiSky: '#6a2232', hemiGround: '#120407', hemiIntensity: 0.6,
+      rimColor: '#ff4a3a', rimIntensity: 1.2, underColor: '#80142a', underIntensity: 0.45,
+      waterShallow: '#9a4250', waterDeep: '#40121e', waterReflect: '#b04858', waterFoam: '#c07070',
+      causticGain: 0.25, glintGain: 0.03, capGain: 0.08,
+      moteColor: '#ff5a44', moteGlow: 2.0, moteSize: 0.2,
+      frogGlow: 0.16,
+    },
+    glow: { bugs: 0.7, eyes: 1.6, eyeColor: '#ff6040' },
+  },
+  goldenHour: {
+    keys: {
+      skyTop: '#3e62a6', skyHorizon: '#ffc58c', skyGlow: '#ffcf7a',
+      exposure: 1.25,
+      sunColor: '#ffc47e', sunIntensity: 3.0, sunElevation: 34, sunAzimuth: 30,
+      hemiSky: '#ffdcb4', hemiGround: '#5a4424', hemiIntensity: 1.0,
+      rimColor: '#ff9a4e', rimIntensity: 1.5,
+      waterReflect: '#ffe0b0', waterShallow: '#c4f0e8', glintGain: 0.15,
+      moteColor: '#ffe28a', moteGlow: 1.4,
+    },
+  },
+  fog: {
+    keys: {
+      skyTop: '#9eaaa8', skyHorizon: '#b4c0bc', skyGlow: '#d6dcd6',
+      fogNear: 28, fogFar: 64, exposure: 1.08, // from the camera, which sits ~35 m from the frog
+      sunColor: '#e8ece4', sunIntensity: 1.1,
+      hemiSky: '#d6e2e0', hemiGround: '#4a5448', hemiIntensity: 1.25,
+      glintGain: 0.05, causticGain: 0.3,
+    },
+  },
+};
+
+const _c = new THREE.Color();
+
+/** Draws the active Sky modifier. `ctx` = { scene, reapplyTheme() }. */
+export class Sky {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.id = 'clear';
+    this._glowKey = '';
+  }
+
+  /** Switch to Sky `id` ('clear' = none). Cheap; call whenever the twist set changes. */
+  set(id) {
+    const look = SKY_LOOKS[id] ?? null;
+    if (id === this.id && look) return;
+    this.id = id;
+    skyLook.keys = look?.keys ?? null;
+    skyLook.mul = look?.mul ?? null;
+    this.ctx.reapplyTheme();
+    this.refreshGlow();
+  }
+
+  /**
+   * Bug bodies and frog eyes self-light by their own texture on dark skies. Walks the scene only
+   * when the glow changes (and after new frogs or bugs load: call it again then).
+   */
+  refreshGlow() {
+    const g = SKY_LOOKS[this.id]?.glow;
+    const bugs = g?.bugs ?? 0, eyes = g?.eyes ?? 0, eyeCol = g?.eyeColor ?? '#fff2b0';
+    this.ctx.scene.traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) {
+        if (!m?.emissive) continue;
+        if (m.name === 'Mat_Frog_Eye') {
+          m.emissive.set(eyeCol).multiplyScalar(eyes * 0.55);
+        } else if (o.userData.bug || m.userData.bug) {
+          m.userData.bug = true;
+          if (bugs > 0 && m.map && m.emissiveMap !== m.map) { m.emissiveMap = m.map; m.needsUpdate = true; }
+          m.emissive.copy(_c.copy(m.color)).multiplyScalar(bugs);
+        }
+      }
+    });
+  }
+}

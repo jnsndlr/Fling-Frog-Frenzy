@@ -156,6 +156,7 @@ export const themeUniforms = {
  * basinMat, bankMat, padUniforms, padMat }. Cheap enough to call every frame while blending.
  */
 export function applyTheme(th, t) {
+  th = withSkyLook(th);
   const U = themeUniforms;
   t.renderer.toneMappingExposure = th.exposure;
   U.uSkyTop.value.set(th.skyTop);
@@ -203,6 +204,22 @@ export function applyTheme(th, t) {
   if (th.frogGlow !== _frogGlow) setFrogGlow(t.scene, th.frogGlow);
 }
 
+/**
+ * Sky modifier look (Sky.js): a partial theme laid over whatever the pond theme is right now
+ * (marsh, the eruption's blend, lava). Numbers and colours in `skyLook.keys` replace the theme's;
+ * `skyLook.mul` multiplies numbers instead (keeps the lava path's own brightness, say).
+ * The theme object itself is never changed, so turning the sky off is just applying again.
+ */
+export const skyLook = { keys: null, mul: null };
+const _sky = {};
+function withSkyLook(th) {
+  if (!skyLook.keys && !skyLook.mul) return th;
+  Object.assign(_sky, th);
+  if (skyLook.keys) Object.assign(_sky, skyLook.keys);
+  if (skyLook.mul) for (const k in skyLook.mul) _sky[k] = th[k] * skyLook.mul[k];
+  return _sky;
+}
+
 // Frog skin/eye/eyelid materials (player + rivals) self-light by their own texture, scaled by frogGlow.
 // Only walks the scene when the value changes; at 0 (marsh) the materials are left exactly as loaded.
 let _frogGlow = 0;
@@ -232,3 +249,4 @@ function setFrogGlow(scene, k) {
   _frogGlow = k;
   scene.traverse(_glowObj);
 }
+if (typeof window !== 'undefined') window.__skyLook = skyLook; // debug handle

@@ -10,14 +10,13 @@
 // Feel: reels blur and stop left to right with a clunk, a tick per face going past, and the last
 // reel creeps past a rarer face before settling ("ooh, almost").
 // ==============================================================================
-import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf, SKIES } from './Slot.js';
+import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf } from './Slot.js';
 import { slotTick, slotClunk, slotLever, slotWin } from './Heartbeat.js';
 
 const FACE_H = 88; // px per face in a reel window
 const REEL_TITLES = { mode: 'Mode', sky: 'Sky', twist: 'Twist' };
 const STOP_MS = [0, 1300, 2000]; // spin length per reel (mode never spins)
 const RAR_LEVEL = { common: 0, spicy: 1, nasty: 2 };
-const liveSkies = SKIES.filter(s => !s.soon).length;
 
 const CSS = `
 .slot { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px;
@@ -183,8 +182,8 @@ export class SlotUI {
     onPlay?.(state.result);
   }
 
-  // Holding the twist leaves only reels with a single live face: nothing would change.
-  _respinnable() { return this.hold !== 'twist' || liveSkies > 1; }
+  // Holding a reel always leaves another one to spin (Mode is locked, Sky and Twist both roll).
+  _respinnable() { return true; }
 
   _toggleHold(id) {
     if (this.busy || !this.opts || this.opts.state.respinUsed) return;
@@ -219,8 +218,10 @@ export class SlotUI {
 
   _showResult(result) {
     const pay = payoutOf(result);
-    const tw = faceFor('twist', result.twist);
-    this.resultEl.innerHTML = `<b>${tw.name}</b><span>${tw.blurb} · ${faceFor('sky', result.sky).name}</span><br>`
+    const tw = faceFor('twist', result.twist), sky = faceFor('sky', result.sky);
+    const head = result.sky === 'clear' ? tw.name : `${sky.name} + ${tw.name}`;
+    const blurb = result.sky === 'clear' ? tw.blurb : `${sky.blurb} ${tw.blurb}`;
+    this.resultEl.innerHTML = `<b>${head}</b><span>${blurb}</span><br>`
       + `<span class="slot-pay pop ${pay.rarity}">${pay.label} · coins ×${pay.payout}</span>`;
     slotWin(RAR_LEVEL[pay.rarity]);
   }

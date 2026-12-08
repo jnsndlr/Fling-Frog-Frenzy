@@ -475,8 +475,8 @@ export class FrogController {
 
   /** Eat a bug: gain mass. Returns the new mass. */
   eatBug(bugMass = this.bugMass) {
-    this.bugsEaten++;
-    this.mouth.push(FAIRNESS.digestTime);
+    // Blood Moon: every bug counts FrogController.bugValue (each count digests and can be lost like a bug).
+    for (let i = 0; i < FrogController.bugValue; i++) { this.bugsEaten++; this.mouth.push(FAIRNESS.digestTime); }
     this.mass += bugMass;
     return this.mass;
   }
@@ -1024,3 +1024,6 @@ export class FrogController {
     }
   }
 }
+
+/** Points per bug eaten (Blood Moon sky = 2); weight gained stays one bug's. */
+FrogController.bugValue = 1;

@@ -1,5 +1,5 @@
 // ==============================================================================
-// MODIFIERS — pond twists (docs/DESIGN.md "Replayability stack rank" #2).
+// MODIFIERS — pond twists and Sky modifiers (docs/DESIGN.md "Replayability stack rank" #2, #5).
 //
 // A twist is a rule change for a whole match: gravity, pad size, more bugs, two hawks...
 // Each one only edits KNOBS (plain numbers the game reads every frame), so turning twists on
@@ -33,6 +33,14 @@ export const KNOB_DEFAULTS = Object.freeze({
   predators: true, // false: no bass, hawk or snake at all
   hitShare: 0,    // a stomp takes at least this share of the bugs still in the mouth
   weight: 1,      // × how heavily frogs press on pads (sinking)
+  // Sky (weather and light). At most one Sky modifier is live; it also overlays the theme (Sky.js).
+  sky: 'clear',   // which Sky look is on
+  wind: 0,        // m/s of mean crosswind drift on frogs in flight (gusts add more)
+  storm: false,   // rain + lightning that strikes the leader's pad
+  fogView: 0,     // > 0: edge arrows only for frogs within this many metres (Fog)
+  sparkleMul: 1,  // sparklebugs per round (Golden Hour = 2, and earlier)
+  bugValue: 1,    // each bug eaten counts this many (Blood Moon = 2)
+  fury: 1,        // predators: idle/stalk times ÷ fury, telegraphs a touch faster (Blood Moon)
 });
 
 export const TWISTS = [
@@ -60,13 +68,38 @@ export const TWISTS = [
     apply: k => { k.weight *= 2; } },
 ];
 
-const BY_ID = new Map(TWISTS.map(t => [t.id, t]));
+/**
+ * Sky modifiers: weather and light for the whole match. Each one is a Sky reel result, and only
+ * one can be live (they all clash with each other). Their look is an overlay on the pond theme
+ * (SKY_LOOKS in Sky.js); their rules are knobs like the twists'.
+ */
+export const SKIES = [
+  { id: 'night', name: 'Night', rarity: 'spicy', blurb: 'Moonlight. Bugs and eyes glow.',
+    apply: k => { k.sky = 'night'; } },
+  { id: 'fog', name: 'Fog', rarity: 'spicy', blurb: 'Pea soup. Watch for the hawk\'s shadow.',
+    apply: k => { k.sky = 'fog'; k.fogView = 25; } },
+  { id: 'wind', name: 'Wind', rarity: 'common', blurb: 'Gusts push you sideways mid-air',
+    apply: k => { k.sky = 'wind'; k.wind = 2.6; } },
+  { id: 'storm', name: 'Thunderstorm', rarity: 'spicy', blurb: 'Rain soaks the pads. Lightning finds the leader.',
+    apply: k => { k.sky = 'storm'; k.storm = true; k.weight *= 1.25; } },
+  { id: 'goldenHour', name: 'Golden Hour', rarity: 'common', blurb: 'Warm light. Two sparklebugs a round.',
+    apply: k => { k.sky = 'goldenHour'; k.sparkleMul = 2; } },
+  { id: 'bloodMoon', name: 'Blood Moon', rarity: 'nasty', blurb: 'Angry predators. Every bug counts double.',
+    excludes: ['peacefulPond'], apply: k => { k.sky = 'bloodMoon'; k.bugValue = 2; k.fury = 1.6; } },
+];
+for (const s of SKIES) s.kind = 'sky';
+for (const t of TWISTS) t.kind = 'twist';
+/** Every modifier (Sky first, then twists): what the pickers list. */
+export const MODIFIERS = [...SKIES, ...TWISTS];
+
+const BY_ID = new Map(MODIFIERS.map(t => [t.id, t]));
 export const twistById = id => BY_ID.get(id);
 
 /** Does `id` clash with any twist in `ids`? (exclusions work both ways) */
 export function clashes(id, ids) {
   const t = BY_ID.get(id);
-  return ids.some(o => o !== id && (t?.excludes?.includes(o) || BY_ID.get(o)?.excludes?.includes(id)));
+  return ids.some(o => o !== id && ((t?.kind === 'sky' && BY_ID.get(o)?.kind === 'sky') // one sky at a time
+    || t?.excludes?.includes(o) || BY_ID.get(o)?.excludes?.includes(id)));
 }
 
 /**

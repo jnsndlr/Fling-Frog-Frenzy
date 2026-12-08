@@ -65,7 +65,7 @@ export class Bugs {
     mesh.position.set(0, 0, 0);
     mesh.scale.setScalar(def.scale ?? 2);
     const clip = (def.clip ? THREE.AnimationClip.findByName(gltf.animations, def.clip) : gltf.animations[0]) || null;
-    mesh.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    mesh.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; o.userData.bug = true; } }); // bug: Sky.js night glow
     this.group.add(mesh);
     const trail = def.trail ? new BugTrail(def.trail) : null;
     if (trail) this.group.add(trail.mesh);

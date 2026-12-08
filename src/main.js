@@ -25,8 +25,8 @@ import { installPerfLog } from './PerfLog.js';
 import { LavaFx } from './LavaFx.js';
 import { PadCountdown } from './PadCountdown.js';
 import { PadRipples } from './PadRipples.js';
-import { Bass } from './Bass.js';
-import { Hawk } from './PondHawk.js';
+import { Bass, BASS_TUNE } from './Bass.js';
+import { Hawk, HAWK_TUNE } from './PondHawk.js';
 import { Bugs, pileUps } from './Bugs.js';
 import { BUG_TYPES, PowerUps } from './BugTypes.js';
 import { SparkleEvent, SPARKLE } from './SparkleEvent.js';
@@ -39,11 +39,12 @@ window.__mood = MOOD; // live-tune grudges and comeback mode
 import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
-import { Snake } from './Snake.js';
+import { Snake, SNAKE_TUNE } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { twists, TWISTS, RARITY, clashes } from './Modifiers.js';
+import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
+import { Sky } from './Sky.js';
 import { SlotUI } from './SlotUI.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
@@ -887,8 +888,25 @@ function syncHunters() {
   hawks.forEach((h, i) => setHunter(h, i < k.hawkCount));
   if (snake) { snake.on = k.predators; if (!k.predators) snake.root.visible = false; }
 }
+// Blood Moon fury: predators wait less and telegraph a little faster (still fair: every warning stays).
+const FURY_BASE = {
+  bassIdle: BASS_TUNE.idleLimit, hawkCool: HAWK_TUNE.cooldown.slice(), hawkFirst: HAWK_TUNE.firstDelay, hawkWarn: HAWK_TUNE.warn,
+  snakeLimit: SNAKE_TUNE.shoreLimit, snakeCool: SNAKE_TUNE.cooldown,
+};
+function applyFury(f) {
+  BASS_TUNE.idleLimit = FURY_BASE.bassIdle / f;
+  HAWK_TUNE.cooldown[0] = FURY_BASE.hawkCool[0] / f; HAWK_TUNE.cooldown[1] = FURY_BASE.hawkCool[1] / f;
+  HAWK_TUNE.firstDelay = FURY_BASE.hawkFirst / f;
+  HAWK_TUNE.warn = FURY_BASE.hawkWarn * (f > 1 ? 0.85 : 1);
+  SNAKE_TUNE.shoreLimit = FURY_BASE.snakeLimit / f; SNAKE_TUNE.cooldown = FURY_BASE.snakeCool / f;
+}
+const sky = new Sky({ scene, reapplyTheme: () => applyTheme(theme, themeTargets) });
+window.__sky = sky;
 function applyTwists() {
   const k = twists.k;
+  sky.set(k.sky);
+  applyFury(k.fury);
+  FrogController.bugValue = k.bugValue;
   lilyPads.setSizeMul(k.padSize);
   lilyPads.weightMul = k.weight;
   bugs?.setMul(k.bugMul);
@@ -966,7 +984,7 @@ function makeHawk(gltf, lavaGltf) {
     if (caught && frogState.carried && (frogState.carrier ?? hawk) === hawk) { frogState.carried = false; frogState.carrier = null; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
   hawks.push(hawk);
-  addEdgeTarget({ pos: hawk.root.position, color: '#e8e2d0', label: '🦅', active: () => hawk.on && hawk.root.visible });
+  addEdgeTarget({ hawk: true, pos: hawk.root.position, color: '#e8e2d0', label: '🦅', active: () => hawk.on && hawk.root.visible });
   return hawk;
 }
 Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
@@ -3143,13 +3161,22 @@ window.__round = {
 };
 window.__round.eruption = eruption;
 // SPARKLEBUG: once per round, at a random moment between 1:30 and 2:00 elapsed.
+// Golden Hour (twists.k.sparkleMul = 2): one early (0:45-1:15) and one late (1:50-2:20).
 const SPARKLE_WINDOW = [90, 120];
-let sparkleAt = 0, sparkleFired = false;
-function rollSparkle() { sparkleAt = SPARKLE_WINDOW[0] + Math.random() * (SPARKLE_WINDOW[1] - SPARKLE_WINDOW[0]); sparkleFired = false; }
+const SPARKLE_WINDOWS_2 = [[45, 75], [110, 140]];
+const sparkleTimes = [];
+let sparkleNext = 0;
+function rollSparkle() {
+  const wins = twists.k.sparkleMul >= 2 ? SPARKLE_WINDOWS_2 : [SPARKLE_WINDOW];
+  sparkleTimes.length = 0;
+  for (const [a, b] of wins) sparkleTimes.push(a + Math.random() * (b - a));
+  sparkleNext = 0;
+}
 rollSparkle();
 function sparkleClock(elapsed) {
-  if (net.role === 'client' || sparkleFired || !sparkle || elapsed < sparkleAt) return; // friends hear the host's call
-  sparkleFired = true;
+  if (net.role === 'client' || !sparkle || sparkleNext >= sparkleTimes.length || elapsed < sparkleTimes[sparkleNext]) return; // friends hear the host's call
+  if (sparkle.alive || sparkle.pending >= 0) return; // the last one is still about: wait for it
+  sparkleNext++;
   sparkleCall();
   sparkle.schedule();
   if (net.role === 'host') net.send({ t: 'fx', k: 'spc' });
@@ -3181,8 +3208,11 @@ function initEdgeArrows() {
 }
 function updateEdgeArrows() { // (each hawk adds its own arrow in makeHawk)
   const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
+  const fogView = twists.k.fogView;
   for (const t of edgeTargets) {
     let show = !roundFrozen && (!t.active || t.active());
+    // Fog: only frogs close by get an arrow, and the hawk none (its shadow is the warning).
+    if (show && fogView > 0 && (t.hawk || (t.bot && Math.hypot(t.pos.x - frogState.pos.x, t.pos.z - frogState.pos.z) > fogView))) show = false;
     let dx = 0, dy = 0;
     if (show) {
       _edgeV.copy(t.pos).project(camera);
@@ -3454,14 +3484,15 @@ const saveSetup = () => { try { localStorage.setItem(SETUP_KEY, JSON.stringify(s
  * Twist chips: Round Setup picks the set for the next match (setup.twists); the Debug tab
  * toggles the live set mid-match. Both save to setup.twists. Online, only the host's set counts.
  */
+const SKY_ICON = { night: '🌙', fog: '🌫️', wind: '💨', storm: '⛈️', goldenHour: '🌅', bloodMoon: '🩸' };
 function renderTwistChips(el, live) {
   if (!el) return;
   const on = live ? twists.ids : setup.twists;
   el.innerHTML = '';
-  for (const t of TWISTS) {
+  for (const t of MODIFIERS) {
     const b = document.createElement('button');
     const isOn = on.includes(t.id);
-    b.textContent = t.name;
+    b.textContent = (t.kind === 'sky' ? SKY_ICON[t.id] + ' ' : '') + t.name;
     b.title = `${t.blurb} (${RARITY[t.rarity].label})`;
     b.className = t.rarity;
     b.classList.toggle('on', isOn);
@@ -3521,6 +3552,7 @@ function applyRoster() {
   drop(edgeTargets, t => { const g = t.bot && gone.has(t.bot); if (g) t.el.remove(); return g; });
   drop(rivalSpeakers, sp => gone.has(sp.bot));
   window.__roster = keep.map(b => `${b.name}:${b.level}`);
+  sky.refreshGlow(); // new frogs and their eyes join the night glow
 }
 document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
