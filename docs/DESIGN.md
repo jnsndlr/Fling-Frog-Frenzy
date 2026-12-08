@@ -63,3 +63,27 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 | Dec 18 | Final deploy and submit **by noon PT** (12 h buffer) |
 
 **Cut order if behind:** cosmetics (already cut), then the Reeds pond (reuse Marsh), then voiced barks (text bubbles instead), then fish (keep the hawk).
+
+## Replayability stack rank (decided 2026-12-08)
+Work straight down the list. The jam cut line is wherever we are at feature freeze (Dec 15); everything below it keeps going after the jam (possible engine port and Steam release later).
+
+1. **Slot machine + modifier framework.** Three reels: Mode (locked to Classic until party modes land), Sky, Twist. Lever pull, staggered reel stops with a near-miss creep, narrator reads the roll. Rarity sets a coin payout multiplier (Common ×1, Spicy ×1.5, Nasty ×2). **Hold one reel and respin** for coins (coin sink). Online play: the host spins, everyone gets the same roll. A small exclusion table stops clashing combos.
+2. **Twist batch 1 (tuning-only):** Low Gravity, Heavy Gravity, Bouncy Pads, Tiny Pads, Swarm, Power-up Frenzy, Double Bass, Hawk Season, Peaceful Pond, Glass Jaw, Fat Frogs.
+3. **One bot brain scaled by difficulty.** Same decisions at every level; easier = slower reactions, more aim error, slower re-planning (`window.__difficulty`).
+4. **Bot grudges + comeback mode.** Per-frog grudge raised by being stomped, fades over ~30 s, drives revenge landings (with a bark). Far behind → riskier, longer flings, hunt the leader, spend power-ups at once. Works on Easy too, just slower and sloppier.
+5. **Sky batch:** Night (moonlight, glowing bugs, eyes glow), Fog (real fog, edge arrows only for nearby frogs), Wind (pushes flings in the air, windsock, preview ignores it), Rain/Thunderstorm (pads fill and sink faster; telegraphed lightning hits the leader's pad and stuns), Golden Hour (sparklebug more common), Blood Moon (rare: angry predators, bugs ×2).
+6. **Lava becomes a roll.** The eruption is no longer fixed to round 3; it's a Twist (or Sky) result.
+7. **Named combos (jackpots).** Special reel results get a title card, a narrator line and a bonus payout (e.g. Night + Fog + Hawk Season = "Nightmare Pond"). Hunting them is what the respin is for.
+8. **Achievements + trophy shelf.** A silly modelled trophy for each. Some hats/skins are only unlocked by achievements, including ones for landing specific named combos.
+9. **Challenge link.** Share a URL with the roll, the score and an optional name (pre-filled from the online name); the friend lands on Round Setup with "Beat X's N bugs". Works offline (no server needed).
+10. **Party mode: King of the Pad.** Score 1/s while *alone* on the golden pad (shared = contested, nobody scores). The golden pad sinks under the king, so it resets sooner; it moves every 15–30 s with a 3 s sparkle trail to the new spot. Dodging beats sitting.
+11. **Party mode: Toad Plague.** One frog starts as a toad; stomped frogs turn into toads. Last green frog wins, or the toads win when time runs out.
+12. **Party mode: Hawk-Potato.** Tag: the marked frog is chased by a flock that grows over time; pass the mark by stomping (no tag-backs for 3 s). 3 lives each, last frog standing.
+13. **Party mode: team bug bank (name TBD, e.g. Pantry Raid).** Teams bring bugs back to their base to bank them; an undefended base can be broken into and raided.
+14. **Twist batch 2:** Snow/Frozen Pond, Heatwave, Drifting Pads, Lotus Bloom, Bug Rain, Snake Party, Whirlpool Storm, Hungry, No Puff, Big Heads.
+15. **Perks (single player).** Separate from skins (cosmetics stay cosmetic); unlocked through achievements. Online play stays vanilla.
+16. **Permanent stat upgrades (single player).** A second coin sink next to the respin.
+
+**Tabled (needs a fairness design first):** point values per bug type + combo meter (banked combo points make a frog that gets ganged up on worse off; big-value bugs should stay vulnerable so pile-ups are real), and mini-mission races during a round ("first frog to stomp the glowing frog gets a bonus"; needs example tasks and a fair rotation so the same frog isn't always the target).
+**Later:** Lily Rally (gate race; first through a gate scores but becomes the target), Infinite mode (a new stacking reel every 60 s).
+**Dropped:** a daily table (pads move, so a fixed layout means little in this game).
