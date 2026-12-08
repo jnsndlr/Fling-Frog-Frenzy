@@ -40,7 +40,7 @@ import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startLavaMusic, stopLavaMusic, getVolume, setVolume } from './Heartbeat.js';
+import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -319,7 +319,6 @@ function driveEruptionTheme() {
 }
 function resetEruption(round) {
   eruption.reset(round);
-  stopLavaMusic(); // a new round starts quiet; the first vent brings the music back
   if (eruptDriven) { eruptDriven = false; setThemeBlend(0); }
   eruptP = eruptB = -1;
 }
@@ -383,7 +382,7 @@ scene.add(eruption.group);
 const padCountdown = new PadCountdown(scene); // sinking / burning timer ring round the player's pad
 window.__eruption = eruption; window.__ERUPT = ERUPT; // debug handles
 const eruptLavaAt = (x, z) => eruption.lavaAt(x, z); // reused each frame (no per-frame closure)
-eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); startLavaMusic(); rivalsShout('lava'); };
+eruption.onVent = () => { camShake = Math.max(camShake, ERUPT.ventShake); rivalsShout('lava'); };
 const frogBurn = new FrogBurn(scene, pond.waterLevel); // lava death: frogs catch fire instead of drowning
 const padRipples = new PadRipples(pond);
 scene.add(padRipples.group);
@@ -2773,6 +2772,7 @@ function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
   voices.call(exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));

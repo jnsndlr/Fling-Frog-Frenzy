@@ -166,30 +166,29 @@ export function reedSwish() {
   src.onended = () => { if (reedSource === src) reedSource = null; };
 }
 
-// Lava music: once the lava breaks out, play the tracks in random order (no immediate repeats).
-const LAVA_TRACKS = ['audio/lava1.m4a', 'audio/lava2.m4a', 'audio/lava3.m4a'];
-let music = null, lastTrack = -1;
-function nextLavaTrack() {
-  let i;
-  do i = Math.floor(Math.random() * LAVA_TRACKS.length); while (LAVA_TRACKS.length > 1 && i === lastTrack);
+// Round music: each round has two tracks; a round starts on one at random and alternates
+// between its pair until the next round (or the round number changes) swaps the set.
+const ROUND_TRACKS = {
+  1: ['audio/music/round1-1.mp3', 'audio/music/round1-2.mp3'],
+  2: ['audio/music/round2-1.mp3', 'audio/music/round2-2.mp3'],
+  3: ['audio/music/round3-1.mp3', 'audio/music/round3-2.mp3'],
+};
+let music = null, musicTracks = ROUND_TRACKS[1], lastTrack = -1;
+function playTrack(i) {
   lastTrack = i;
-  music.src = new URL('../' + LAVA_TRACKS[i], import.meta.url).href;
+  music.src = new URL('../' + musicTracks[i], import.meta.url).href;
   music.play().catch(() => {});
 }
-export function startLavaMusic() {
-  if (music && !music.paused) return;
+function nextRoundTrack() { playTrack((lastTrack + 1) % musicTracks.length); }
+/** Start the background music for round `round` (1..3; later rounds use round 3's). */
+export function startRoundMusic(round) {
   if (!music) {
     music = new Audio();
     music.volume = MUSIC_BASE * volumes.music;
-    music.addEventListener('ended', nextLavaTrack);
+    music.addEventListener('ended', nextRoundTrack);
   }
-  nextLavaTrack();
-}
-export function stopLavaMusic() {
-  if (!music) return;
-  music.pause();
-  music.removeAttribute('src');
-  music.load();
+  musicTracks = ROUND_TRACKS[Math.max(1, Math.min(3, round | 0))];
+  playTrack(Math.floor(Math.random() * musicTracks.length));
 }
 
 // Eating a bug: a wet "gulp" (pitch-dropping sine) plus a bright pickup blip that climbs
