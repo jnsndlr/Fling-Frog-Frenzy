@@ -15,31 +15,31 @@ export const RIVAL_DEFS = [
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', skin: './rivals/skins/brutus/', hat: 'helmet',
     w: { bug: 1.0, loose: 0.3, leader: 2.2, rival: 1.2, safety: 0.3, dist: 0.6, stomp: 3.0 },
     sparkle: 'bully',   // hunts whoever is closest to the SPARKLEBUG
-    think: [0.6, 1.2], aimErr: 0.07, miss: 1.4, bugMassMul: 1.0, puff: 0.12,
+    think: [0.6, 1.2], aimErr: 0.07, miss: 1.4, bugMassMul: 1.0, puff: 0.12, grudge: 1.6,
   },
   {
     name: 'Sly', title: 'the Scavenger', tint: '#8c6bd6', skin: './rivals/skins/sly/', hat: 'cap',
     w: { bug: 1.3, loose: 2.4, leader: 0, rival: 0, safety: 0.5, dist: 0.5, stomp: 0.3 },
     sparkle: 'lurk',    // hovers on pads near it, pounces when it lands close
-    think: [0.5, 1.0], aimErr: 0.05, miss: 1.0, bugMassMul: 1.0, puff: 0.2,
+    think: [0.5, 1.0], aimErr: 0.05, miss: 1.0, bugMassMul: 1.0, puff: 0.2, grudge: 0.8,
   },
   {
     name: 'Gulp', title: 'the Hoarder', tint: '#d9b13a', skin: './rivals/skins/gulp/', hat: 'crown',
     w: { bug: 1.6, loose: 0.2, leader: 0, rival: -0.6, safety: 2.5, dist: 1.4, stomp: 0 },
     sparkle: 'chase',   // beelines for its pad
-    think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35,
+    think: [1.4, 2.4], aimErr: 0.03, miss: 0.5, bugMassMul: 1.35, puff: 0.35, grudge: 0.35,
   },
   {
     name: 'Dart', title: 'the Sprinter', tint: '#3fb8a8', skin: './rivals/skins/dart/', hat: 'cap',
     w: { bug: 1.4, loose: 1.0, leader: 0.6, rival: 0.4, safety: 0.2, dist: 0.2, stomp: 1.0 },
     sparkle: 'chase',   // fast and twitchy: always first to the SPARKLEBUG
-    think: [0.35, 0.8], aimErr: 0.08, miss: 1.2, bugMassMul: 0.85, puff: 0.1,
+    think: [0.35, 0.8], aimErr: 0.08, miss: 1.2, bugMassMul: 0.85, puff: 0.1, grudge: 1.0,
   },
   {
     name: 'Moss', title: 'the Ambusher', tint: '#e06fa8', skin: './rivals/skins/moss/', hat: 'helmet',
     w: { bug: 0.9, loose: 1.6, leader: 1.4, rival: 0.8, safety: 1.2, dist: 0.9, stomp: 2.2 },
     sparkle: 'lurk',    // patient: waits near the action, then pounces
-    think: [1.0, 1.8], aimErr: 0.04, miss: 0.8, bugMassMul: 1.1, puff: 0.25,
+    think: [1.0, 1.8], aimErr: 0.04, miss: 0.8, bugMassMul: 1.1, puff: 0.25, grudge: 1.3,
   },
 ];
 
@@ -86,6 +86,35 @@ const KNOB_DIAL = {
 
 /** DIFFICULTY knob k scaled by bot b's skill level. */
 const dk = (b, k) => DIFFICULTY[k] * (b.skill?.[KNOB_DIAL[k]] ?? 1);
+
+/**
+ * MOOD — grudges and comeback mode (docs/DESIGN.md stack rank #4; live-editable: window.__mood).
+ * Same at every skill level: easier bots just react, aim and re-plan slower (the dials above).
+ *   Grudge: each stomp taken raises heat toward the stomper (× def.grudge: Brutus most, Gulp
+ *     least); it fades with time constant grudgeFade (~30 s to under 10%). Past grudgeMin the bot
+ *     picks that frog as its chase target and weighs landing on its pad (a revenge stomp).
+ *   Comeback: far behind the leader (gap scaled by the leader's haul, with hysteresis) the bot
+ *     hunts the leader's pad and takes riskier, longer hops (less safety, less distance penalty).
+ *   No gang-ups: at most maxChasers bots may chase the same frog; the rest play normally.
+ */
+export const MOOD = {
+  grudgePerHit: 1,      // heat per stomp taken
+  grudgePerBug: 0.15,   // + this per bug coughed up by it
+  grudgeRepel: 0.6,     // heat toward a frog whose puff bounced me into the water
+  grudgeMax: 4,
+  grudgeFade: 12,       // s, exponential time constant
+  grudgeMin: 0.8,       // heat at which a bot starts chasing its stomper
+  grudgeW: 2.2,         // pad-score pull per unit of heat toward the grudge frog
+  behindOn: [6, 0.4],   // comeback starts at a gap of max(6 bugs, 40% of the leader's)
+  behindOff: [3, 0.2],  // and ends below max(3, 20%)
+  comebackW: 4,         // pad-score pull toward the leader at full comeback
+  comebackSafety: 0.6,  // safety weight × (1 - this × behind)
+  comebackDist: 0.6,    // distance penalty × (1 - this × behind)
+  maxChasers: 2,        // most bots hunting the same frog at once
+  revengeBarkGap: 8,    // s between revenge barks from one bot
+};
+/** A frog's identity for grudges: the bot itself, or the player's / an online friend's state. */
+const keyOf = (f) => f.self ?? f.state;
 
 const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
@@ -145,7 +174,7 @@ export class Rivals {
       padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
       idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
       thinkT: 1 + index * 0.4, deathX: null, deathZ: null, windupT: 0, launchVel: new THREE.Vector3(),
-      mood: { grudge: new Map(), behind: 0 }, // grudges + comeback (stack rank #4): see _moodPull
+      mood: { grudge: new Map(), behind: 0, chase: null, why: '', revengeT: -99, revenges: 0 }, // see MOOD
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
@@ -289,9 +318,10 @@ export class Rivals {
   }
 
   _think(b, player, frogs) {
-    const { lilyPads } = this.ctx, pads = lilyPads.pads, w = b.def.w;
+    const { lilyPads } = this.ctx, pads = lilyPads.pads, w = this._weights(b);
     const bugs = this.ctx.getBugs()?.bugs;
-    const maxR = this._range(b, 1) * 0.95;
+    const maxR = this._range(b, 1) * (0.95 + 0.05 * b.mood.behind); // comeback: hops to the limit
+    this._pickChase(b, frogs);
     const leader = Rivals.leaderOf(frogs);
     const here = pads[b.padIndex];
     const sp = this._sparkleGoal(b, frogs);
@@ -365,6 +395,11 @@ export class Rivals {
       this.misses = (this.misses ?? 0) + 1;
     }
     this._launchVel(b, Math.sin(a), Math.cos(a), power, b.launchVel);
+    const mood = b.mood;
+    if (mood.why === 'grudge' && mood.chase?.padIndex === best && !mood.chase.isAirborne) { // committed to a revenge stomp
+      mood.revenges++;
+      if (this.t - mood.revengeT > MOOD.revengeBarkGap) { mood.revengeT = this.t; this.onBark?.(b, 'revenge'); }
+    }
     b.targetPad = best;
     b.windupT = WINDUP;
     b.yaw = a;
@@ -372,13 +407,82 @@ export class Rivals {
   }
 
   /**
-   * Extra pull toward frog f (at distance fd from the pad being scored) from this bot's mood.
-   * The slot for grudges (revenge on whoever stomped it) and comeback mode (hunt the leader,
-   * take riskier hops when far behind): docs/DESIGN.md stack rank #4. Mood must work the same at
-   * every skill level, like the rest of the brain. b.mood = { grudge: Map(frog -> heat), behind }.
+   * Extra pull toward frog f (at distance fd from the pad being scored) from this bot's mood:
+   * only its chase target (grudge or comeback, see MOOD) pulls. Same at every skill level.
    */
-  _moodPull(b, f, fd) { // eslint-disable-line no-unused-vars
-    return 0;
+  _moodPull(b, f, fd) {
+    const mood = b.mood;
+    if (!mood.chase || keyOf(f) !== mood.chase) return 0;
+    const heat = mood.why === 'grudge' ? (mood.grudge.get(mood.chase) ?? 0) * MOOD.grudgeW : mood.behind * MOOD.comebackW;
+    // From afar, drift its way; on (or right by) its pad, go for the stomp, unless that pair is on cooldown.
+    const onIt = this._canStomp(b, f) ? 1.5 * Math.max(0, 1 - fd / 6) : 0;
+    return heat * (onIt + 0.35 * Math.max(0, 1 - fd / 40));
+  }
+
+  /** b's personality weights, bent by comeback mode (riskier: less safety, less distance penalty). */
+  _weights(b) {
+    const x = b.mood.behind;
+    if (!(x > 0)) return b.def.w;
+    const o = Object.assign(b._w ??= {}, b.def.w);
+    o.safety *= 1 - MOOD.comebackSafety * x;
+    o.dist *= 1 - MOOD.comebackDist * x;
+    return o;
+  }
+
+  /** How many bots other than `self` are chasing frog `key` right now. */
+  _chasers(key, self) {
+    let n = 0;
+    for (const o of this.bots) if (o !== self && !o.eaten && !o.human && o.mood.chase === key) n++;
+    return n;
+  }
+
+  /** Pick b's chase target: its hottest grudge past grudgeMin, else the leader in comeback mode (capped by maxChasers). */
+  _pickChase(b, frogs) {
+    const mood = b.mood;
+    let best = null, bestH = MOOD.grudgeMin, why = '';
+    for (const f of frogs) {
+      if (f.self === b || f.gone) continue;
+      const k = keyOf(f), h = mood.grudge.get(k) ?? 0;
+      if (h >= bestH && this._chasers(k, b) < MOOD.maxChasers) { best = k; bestH = h; why = 'grudge'; }
+    }
+    if (!best && mood.behind > 0) {
+      const leader = Rivals.leaderOf(frogs);
+      if (leader && leader.self !== b && leader.count > 0 && this._chasers(keyOf(leader), b) < MOOD.maxChasers) { best = keyOf(leader); why = 'comeback'; }
+    }
+    mood.chase = best; mood.why = why;
+  }
+
+  /** Combat hook: `attacker` (a frog state) stomped bot `victim` for n bugs, or bounced it off with a puff. */
+  noteHit(attacker, victim, n, repel = false) {
+    if (attacker === victim || !this.bots.includes(victim) || victim.human) return;
+    const add = (repel ? MOOD.grudgeRepel : MOOD.grudgePerHit + n * MOOD.grudgePerBug) * (victim.def.grudge ?? 1);
+    const g = victim.mood.grudge;
+    g.set(attacker, Math.min(MOOD.grudgeMax, (g.get(attacker) ?? 0) + add));
+  }
+
+  /** Per frame: fade grudges, switch comeback mode on/off from the gap to the leader. */
+  _updateMood(b, dt, frogs) {
+    const mood = b.mood, k = Math.exp(-dt / MOOD.grudgeFade);
+    for (const [f, h] of mood.grudge) { if (h * k < 0.05) mood.grudge.delete(f); else mood.grudge.set(f, h * k); }
+    let lead = 0, mine = 0;
+    for (const f of frogs) { if (f.gone) continue; lead = Math.max(lead, f.count); if (f.self === b) mine = f.count; }
+    const gap = lead - mine;
+    const on = Math.max(MOOD.behindOn[0], MOOD.behindOn[1] * lead), off = Math.max(MOOD.behindOff[0], MOOD.behindOff[1] * lead);
+    const was = mood.behind > 0;
+    if (gap < off || (!was && gap < on)) mood.behind = 0;
+    else mood.behind = THREE.MathUtils.clamp(0.5 + 0.5 * (gap - on) / on, 0.3, 1); // 0.5 at the threshold, 1 at twice it
+    if (!was && mood.behind > 0) this.onBark?.(b, 'comeback');
+    if (mood.chase && (mood.why === 'grudge' ? !mood.grudge.has(mood.chase) : !(mood.behind > 0))) mood.chase = null, mood.why = '';
+  }
+
+  /** Debug readout: one line per bot with its grudges, comeback level and chase target. */
+  moodText() {
+    const name = (k) => this._frogsCache?.find(f => keyOf(f) === k)?.name ?? '?';
+    return this.bots.filter(b => !b.human).map(b => {
+      const m = b.mood;
+      const g = [...m.grudge].map(([k, h]) => `${name(k)} ${h.toFixed(1)}`).join(', ') || '-';
+      return `${b.name.padEnd(7)} grudge[${g}]  behind ${m.behind.toFixed(2)}  chase ${m.chase ? name(m.chase) + ' (' + m.why + ')' : '-'}  revenge×${m.revenges}`;
+    }).join('\n');
   }
 
   /** SPARKLEBUG pull for this bot's personality: { x, z, r, w, exact } or null. */
@@ -442,6 +546,7 @@ export class Rivals {
     const { lilyPads, pond, physics: P } = this.ctx;
     const bugs = this.ctx.getBugs();
     this._frogsCache = frogs;
+    this.t = (this.t ?? 0) + dt;
     for (const c of this.coughSites) c.t -= dt;
     for (const b of this.bots) {
       b.prevPos.copy(b.pos);
@@ -454,6 +559,7 @@ export class Rivals {
         continue;
       }
       if (b.remote && !b.hostHeld) { this._remoteStep(b, dt); continue; }
+      if (!b.human) this._updateMood(b, dt, frogs);
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
@@ -888,6 +994,8 @@ export class Rivals {
       b.fc.resetBugs();
       b.fc.setMass(b.fc.baseMass);
       b.deathX = null; // round start: usual spread-out spawn
+      Object.assign(b.mood, { behind: 0, chase: null, why: '', revengeT: -99, revenges: 0 });
+      b.mood.grudge.clear(); // grudges don't carry into the next round
       this._respawn(b, player);
     }
   }

@@ -33,8 +33,9 @@ import { SparkleEvent, SPARKLE } from './SparkleEvent.js';
 import { announce, clearAnnouncer } from './Announcer.js';
 import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
-import { Rivals, DIFFICULTY, RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
+import { Rivals, DIFFICULTY, MOOD, RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
+window.__mood = MOOD; // live-tune grudges and comeback mode
 import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
@@ -2412,6 +2413,7 @@ function initCombat() {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
       if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.quip('q-puff', { force: true });
+      rivals.noteHit(b.state, a.state, n, true); // bounced into the water by a puff: a small grudge
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
@@ -2422,6 +2424,7 @@ function initCombat() {
       if (a.isPlayer) playerStomped(); else if (b.isPlayer) voices.quip('q-stunned', { force: true });
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
+      rivals.noteHit(a.state, b.state, n);
       window.__lastStomp = { stomper: a.name, victim: b.name, coughed: n, at: performance.now() };
     },
   });
@@ -2711,7 +2714,8 @@ function updateDebugReadout() {
     `Cam FOV        ${camera.fov}°\n` +
     `Sling power    ${debugValues.slingshotPower.toFixed(2)}\n` +
     `Floppiness     ${debugValues.limbFloppiness.toFixed(2)}\n` +
-    `Pads           ${debugValues.padCount}  (seed ${padSeed}, density ${debugValues.padDensity.toFixed(2)})` + frogLine;
+    `Pads           ${debugValues.padCount}  (seed ${padSeed}, density ${debugValues.padDensity.toFixed(2)})` + frogLine +
+    (rivals?.bots.length ? `\n\nBot moods\n${rivals.moodText()}` : '');
 }
 document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
   navigator.clipboard?.writeText(JSON.stringify({ sliders: collectPanelValues(), live: debugValues }, null, 2));
