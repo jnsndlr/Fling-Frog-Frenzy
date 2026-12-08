@@ -115,6 +115,11 @@ export class LilyPads {
       pad.heat = 0;        // stone pads: 0 cold .. 1 crumbles (lava theme only)
       pad.stone = 0;       // per-pad stone (eruption: lava burnt the leaf, a rock regrew); max'd with uPadStone
       pad.lavaT = 0;       // eruption: seconds the lava front has been under this pad
+      // Set later by drift / the bass / the whirlpool. Start them as numbers so V8 keeps them as
+      // unboxed doubles: a field first seen as undefined allocates a heap number on every write.
+      pad.vx = 0; pad.vz = 0; pad.bob = 0; pad.lift = 0; pad.sinkFrom = 0;
+      pad.wy = 0; pad.wtx = 0; pad.wtz = 0;
+      pad.ambRippleT = -1; // PadRipples' ambient-ring timer (-1 = not started)
     }
     this.anyStone = false;
     this.pendingBurn.length = 0;
@@ -149,7 +154,7 @@ export class LilyPads {
     for (let i = 0; i < this.pads.length; i++) {
       const p = this.pads[i];
       if (p.underTimer > 0) continue;
-      const d = Math.hypot(x - p.x, z - p.z);
+      const dx = x - p.x, dz = z - p.z, d = Math.sqrt(dx * dx + dz * dz); // (Math.hypot allocates: hot path)
       if (d <= p.r + margin && d - p.r < bestD) { best = i; bestD = d - p.r; }
     }
     return best;
@@ -200,13 +205,13 @@ export class LilyPads {
     const o = this.opts, pads = this.pads, bumps = [];
     const drag = Math.exp(-o.waterDrag * dt);
     for (const p of pads) {
-      p.vx = (p.vx || 0) * drag; p.vz = (p.vz || 0) * drag;
-      const sp = Math.hypot(p.vx, p.vz);
+      p.vx *= drag; p.vz *= drag;
+      const sp = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
       if (sp > o.maxDrift) { p.vx *= o.maxDrift / sp; p.vz *= o.maxDrift / sp; }
       if (p.swallowed) { p.vx = p.vz = 0; continue; }
       p.x += p.vx * dt; p.z += p.vz * dt;
       // Shore: keep the rim inside the pond, reflect velocity off the bank.
-      const d = Math.hypot(p.x, p.z) || 1e-6, R = this.pond.radiusToward(p.x, p.z) - p.r - 0.3;
+      const d = Math.sqrt(p.x * p.x + p.z * p.z) || 1e-6, R = this.pond.radiusToward(p.x, p.z) - p.r - 0.3;
       if (d > R) {
         const nx = p.x / d, nz = p.z / d;
         p.x = nx * R; p.z = nz * R;
@@ -393,13 +398,14 @@ export class LilyPads {
         const t = time * 0.8 + pad.phase;
         const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
         pad.bob = bob + this.pond.swellAt(pad.x, pad.z);
-        const [sx, sz] = this.pond.swellSlope(pad.x, pad.z, undefined, swellGradient);
-        const lift = pad.swallowed ? pad.lift || 0 : 0;
-        padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + (pad.wy || 0) + lift, pad.z);
+        this.pond.swellSlope(pad.x, pad.z, undefined, swellGradient);
+        const sx = swellGradient[0], sz = swellGradient[1]; // (destructuring allocates an iterator)
+        const lift = pad.swallowed ? pad.lift : 0;
+        padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + pad.wy + lift, pad.z);
         tiltAngles.set(Math.sin(t * 0.7) * 0.012, pad.rot, Math.cos(t * 0.9) * 0.012);
         padRotation.setFromEuler(tiltAngles);
         // Swell slope plus the whirlpool funnel's slope (Whirlpool.js sets wy / wtx / wtz).
-        tiltAngles.set(-Math.atan(sz + (pad.wtz || 0)), 0, Math.atan(sx + (pad.wtx || 0)));
+        tiltAngles.set(-Math.atan(sz + pad.wtz), 0, Math.atan(sx + pad.wtx));
         padRotation.premultiply(swellTilt.setFromEuler(tiltAngles));
         const scale = Math.max(pad.shrink, 1e-3);
         padScale.set(pad.r * scale, scale, pad.r * scale);
@@ -412,7 +418,9 @@ export class LilyPads {
         fold.setXY(i, f * f * (3 - 2 * f), pad.r);
         heat.setX(i, pad.heat);
         stoneA.setX(i, pad.stone);
-        const total = pad.bendPts.reduce((sum, c) => sum + c.mass, 0) || 1;
+        let total = 0;
+        for (let k = 0; k < pad.bendPts.length; k++) total += pad.bendPts[k].mass;
+        total ||= 1;
         for (let k = 0; k < MAX_CONTACTS; k++) {
           const c = pad.bendPts[k];
           if (c) bend[k].setXYZ(i, c.x, c.z, pad.dent * c.mass / total);

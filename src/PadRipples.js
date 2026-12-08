@@ -60,7 +60,6 @@ export class PadRipples {
       return { mesh, mat, alive: false };
     });
     this._next = 0;
-    this.ambient = new Map(); // pad → seconds until next ambient ring
   }
 
   _spawn(o) {
@@ -95,11 +94,13 @@ export class PadRipples {
   update(dt, pads = []) {
     for (const p of pads) {
       if (p.swallowed || p.sinking) continue;
-      let t = this.ambient.get(p);
-      if (t === undefined) t = Math.random() * 5;
+      // Timer lives on the pad (LilyPads starts it at -1 = unset): a Map of numbers boxed a new
+      // heap number per pad per frame.
+      let t = p.ambRippleT;
+      if (!(t >= 0)) t = Math.random() * 5;
       t -= dt;
       if (t <= 0) { this._ambient(p); t = 3.5 + Math.random() * 2; }
-      this.ambient.set(p, t);
+      p.ambRippleT = t;
     }
     const level = this.pond.waterLevel + 0.035;
     for (const r of this.rings) {

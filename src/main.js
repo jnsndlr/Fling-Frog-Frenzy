@@ -718,6 +718,23 @@ function singlePassDoubleSided(root) {
   });
 }
 
+// The shadow pass draws every caster with one shared depth material, so each switch between a
+// skinned, an instanced and a plain caster flips its shader variant and re-runs the lookup
+// (~9 a frame). One depth material per kind keeps each on a single program.
+const casterDepth = {
+  skinned: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }),
+  instanced: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }),
+};
+function splitShadowCasters(root) {
+  root.traverse(o => {
+    if (!o.castShadow || o.customDepthMaterial || !o.material) return;
+    const m = [].concat(o.material)[0];
+    if (m.alphaTest > 0 || m.displacementMap) return; // three gives these their own depth material already
+    if (o.isSkinnedMesh) o.customDepthMaterial = casterDepth.skinned;
+    else if (o.isInstancedMesh) o.customDepthMaterial = casterDepth.instanced;
+  });
+}
+
 // Compile every shader up front (hidden effects included) so nothing compiles mid-game
 // the first time it appears. Debounced: each asset load schedules one pass.
 let warmTimer = 0;
@@ -726,6 +743,7 @@ function warmShaders() {
   warmTimer = setTimeout(async () => {
     bindFrogGlowMaps(scene);
     singlePassDoubleSided(scene);
+    splitShadowCasters(scene);
     const hidden = [];
     scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
@@ -3088,7 +3106,7 @@ function updatePadBubbles() {
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
       if (i === cur || !padUsable(p)) continue;
-      const d = Math.hypot(p.x - fx, p.z - fz) - p.r;
+      const dx = p.x - fx, dz = p.z - fz, d = Math.sqrt(dx * dx + dz * dz) - p.r;
       if (d > reach || (n === PAD_BUBBLES && d >= _pbD[n - 1])) continue;
       let wasShown = false;
       for (const b of padBubbles) if (b.pad === p && b.fade > 0) { wasShown = true; break; }
