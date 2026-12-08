@@ -3184,7 +3184,7 @@ btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
 btnPlayAgain.addEventListener('click', () => {
   if (net.role === 'client') return;
   roundOverEl.hidden = true;
-  // A new match rolls a fresh slot (Round Setup twists, if picked, skip it).
+  // A new match rolls a fresh slot.
   withSlot(() => {
     if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
     newMatch();
@@ -3531,21 +3531,21 @@ document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', ()
 const setupEl = document.getElementById('setup');
 const SETUP_KEY = 'fff.roundSetup';
 const setup = (() => {
-  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal'), twists: [] };
+  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal') };
   try { const v = JSON.parse(localStorage.getItem(SETUP_KEY)); if (v) Object.assign(d, v); } catch {}
   d.count = Math.min(Math.max(d.count | 0, 3), RIVAL_DEFS.length);
-  if (!Array.isArray(d.twists)) d.twists = [];
+  delete d.twists; // older saves picked twists on Round Setup; the slot always rolls them now
   return d;
 })();
 const saveSetup = () => { try { localStorage.setItem(SETUP_KEY, JSON.stringify(setup)); } catch { /* storage blocked */ } };
 /**
- * Twist chips: Round Setup picks the set for the next match (setup.twists); the Debug tab
- * toggles the live set mid-match. Both save to setup.twists. Online, only the host's set counts.
+ * Debug tab modifier chips: toggle the live set mid-match (testing only; a regular match always
+ * rolls its rules on the slot). Online, only the host's set counts.
  */
 const SKY_ICON = { night: '🌙', fog: '🌫️', wind: '💨', storm: '⛈️', goldenHour: '🌅', bloodMoon: '🩸' };
-function renderTwistChips(el, live) {
+function renderTwistChips(el) {
   if (!el) return;
-  const on = live ? twists.ids : setup.twists;
+  const on = twists.ids;
   el.innerHTML = '';
   for (const t of MODIFIERS) {
     const b = document.createElement('button');
@@ -3557,21 +3557,14 @@ function renderTwistChips(el, live) {
     b.classList.toggle('blocked', !isOn && clashes(t.id, on));
     b.onclick = () => {
       if (net.role === 'client') return; // the host picks the twists
-      if (live) {
-        setup.twists = twists.toggle(t.id).slice();
-        if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids });
-      } else {
-        setup.twists = isOn ? setup.twists.filter(o => o !== t.id) : [...setup.twists.filter(o => !clashes(t.id, [o])), t.id];
-        renderTwistPickers();
-      }
-      saveSetup();
+      twists.toggle(t.id);
+      if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids });
     };
     el.appendChild(b);
   }
 }
 function renderTwistPickers() {
-  renderTwistChips(document.getElementById('setupTwists'), false);
-  renderTwistChips(document.getElementById('debugTwists'), true);
+  renderTwistChips(document.getElementById('debugTwists'));
 }
 function renderSetup() {
   const countEl = document.getElementById('setupCount');
@@ -3644,9 +3637,8 @@ function setMatchSlot(result) {
   matchSlot.mul = p ? p.payout : 1;
   matchSlot.label = p ? p.label : null;
 }
-/** Set this match's twists (slot or Round Setup override), then `go()`. */
+/** Roll this match's rules on the slot (every regular match), then `go()`. */
 function withSlot(go) {
-  if (setup.twists.length) { twists.set(setup.twists); setMatchSlot(null); go(); return; }
   slotUI.open({
     state: slotState,
     coins: () => shop.coins,
@@ -3837,7 +3829,7 @@ joinCodeEl.addEventListener('input', () => {
   if (j) { document.getElementById('btnOnline').click(); joinCodeEl.value = j; goOnline(j); }
 }
 
-function startMatch(count, levels, twistIds = setup.twists) {
+function startMatch(count, levels, twistIds = twists.ids) {
   setup.count = count;
   if (levels) setup.levels = levels;
   onlineEl.hidden = true;
