@@ -250,6 +250,13 @@ export function slotWin(level = 0) {
   const t = ctx.currentTime, notes = [523, 659, 784, 1047, 1319].slice(0, 3 + level);
   notes.forEach((f, i) => slotTone('triangle', f, f, t + i * 0.09, 0.22, 0.16));
 }
+/** Achievement unlocked: a bright three-note chime and a sparkle on top. */
+export function achievementChime() {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  [784, 988, 1319].forEach((f, i) => slotTone('triangle', f, f, t + i * 0.11, 0.5, 0.16));
+  for (let i = 0; i < 6; i++) { const f = 2600 + i * 260; slotTone('sine', f, f * 1.02, t + 0.33 + i * 0.045, 0.12, 0.04); }
+}
 /** Named combo: a two-octave run up, a held major chord, and a shower of coin pings. */
 export function slotJackpot() {
   if (!slotReady()) return;

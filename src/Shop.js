@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { EARNED_ITEMS } from './Achievements.js';
 
 // SHOP — coins earned per round (10 per bug, +100/50/25 for 1st/2nd/3rd) buy hats and skins
 // for the player's frog. Wallet, owned items and what's equipped are saved per browser.
+// Some items can't be bought: an achievement unlocks them (EARNED_ITEMS in Achievements.js).
 
 export const COINS_PER_BUG = 10;
 export const PLACE_COINS = [100, 50, 25];
@@ -75,8 +77,12 @@ export const shop = {
   earn(n) { if (n > 0) { state.coins += n; changed(); } },
   /** Pay `n` coins (slot respin...). False, and nothing taken, if the wallet is short. */
   spend(n) { if (n <= 0 || state.coins < n) return false; state.coins -= n; changed(); return true; },
+  /** Achievement reward: own `id` for free. */
+  grant(id) { if (!id || shop.owns(id)) return; state.owned.push(id); changed(); },
+  /** The achievement an item needs (not owned yet and only earnable), or null. */
+  earnFor: (id) => (id && !shop.owns(id) && EARNED_ITEMS.get(id)) || null,
   buy(item) {
-    if (shop.owns(item.id) || state.coins < item.price) return false;
+    if (shop.owns(item.id) || shop.earnFor(item.id) || state.coins < item.price) return false;
     state.coins -= item.price; state.owned.push(item.id); changed(); return true;
   },
   equipHat(id) { if (id && !shop.owns(id)) return; state.hat = id; changed(); },
@@ -180,11 +186,12 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose, preview }) {
     for (const it of items) {
       const owned = it.id === null || shop.owns(it.id);
       const worn = tab === 'hats' ? shop.hat === it.id : shop.skin === it.id;
+      const earn = shop.earnFor(it.id);
       const b = document.createElement('button');
-      b.className = 'shop-item' + (worn ? ' worn' : '') + (owned ? ' owned' : state.coins < it.price ? ' poor' : '');
+      b.className = 'shop-item' + (worn ? ' worn' : '') + (owned ? ' owned' : earn ? ' earn' : state.coins < it.price ? ' poor' : '');
       const icon = tab === 'hats' ? (it.id ? `<img class="shop-hat" src="./hats/${it.id}.png" alt="">` : '<span class="shop-ico">🚫</span>')
         : `<span class="shop-swatch" style="background:${it.swatch ?? it.tint}"></span>`;
-      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : '<span class="coin price-coin"></span>' + it.price}</small>`;
+      b.innerHTML = `${icon}<b>${it.name}</b><small>${worn ? 'Selected' : owned ? 'Wear' : earn ? '🏆 Earn' : '<span class="coin price-coin"></span>' + it.price}</small>`;
       b.addEventListener('click', () => {
         // Owned items still get the close-up, with Wear in place of Buy; "No hat" and the worn item just apply.
         if (it.id !== null && !worn) { openBuy(it, owned); return; }
@@ -201,12 +208,15 @@ export function initShopUI({ el, grid, coinEls, tabs, onClose, preview }) {
     pending = { it, tab, owned };
     preview?.open(buyEl.querySelector('.shop-buy-art canvas'), tab === 'hats' ? { hat: it.id, skin: state.skin } : { hat: state.hat, skin: it.id });
     buyEl.querySelector('.shop-buy-name').textContent = it.name;
-    buyEl.querySelector('.shop-buy-price span:last-child').textContent = it.price.toLocaleString();
-    const poor = !owned && state.coins < it.price;
+    const earn = !owned && shop.earnFor(it.id);
+    buyEl.querySelector('.shop-buy-price span:last-child').textContent = earn ? `Earn: ${earn.name}` : it.price.toLocaleString();
+    buyEl.querySelector('.shop-buy-short').textContent = earn ? `Unlocked by the ${earn.name} trophy: ${earn.hint ?? earn.desc}` : 'Not enough coins yet';
+    const poor = !owned && (!!earn || state.coins < it.price);
     buyEl.classList.toggle('poor', poor);
+    buyEl.classList.toggle('earn', !!earn);
     buyEl.classList.toggle('owned', owned);
     const go = buyEl.querySelector('[data-buy]');
-    go.disabled = poor; go.textContent = owned ? 'Wear' : 'Buy';
+    go.disabled = poor; go.textContent = owned ? 'Wear' : earn ? 'Locked' : 'Buy';
     buyEl.hidden = false;
   };
   buyEl.querySelector('[data-cancel]').addEventListener('click', closeBuy);
