@@ -2949,7 +2949,7 @@ function endRound() {
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (youWon && champs.length > 1) res = 'result-tie';
-  else if (youWon && ate >= 10 && Math.random() < 0.5) res = `result-haul${Math.floor(ate / 10) * 10}`; // "Ten/Twenty/Thirty/Forty bugs…"
+  else if (youWon && ate >= 10 && Math.random() < 0.5) res = `result-haul${Math.floor(ate / 10) * 10}`; // a different line per ten bugs
   else if (youWon && margin >= 10 && Math.random() < 0.5) res = 'result-blowout';
   else if (Math.abs(margin) === 1 && Math.random() < 0.6) res = 'result-squeaker';
   else if (roundDeaths === 0 && Math.random() < 0.4) res = 'result-nodeaths';
