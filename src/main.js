@@ -3203,6 +3203,7 @@ window.__addEdgeTarget = addEdgeTarget; // e.g. sparkle bug: { pos, color: '#7df
 // --- Rival barks (voiced one-liners + speech bubble) ---
 const barks = new Barks(camera);
 const voices = new Voices();
+window.__voices = voices; // debug: __voices.cur.key is the line playing
 barks.voices = voices;
 window.__voices = voices;
 const rivalSpeakers = [];
@@ -3239,9 +3240,18 @@ function menuVoiceKey() {
   }
   return null;
 }
+// The first line on landing is a welcome (sometimes a "welcome back" once you've been greeted before).
+let welcomed = false;
+function welcomeKey() {
+  welcomed = true;
+  let back = false;
+  try { back = localStorage.getItem('welcomed') === '1'; localStorage.setItem('welcomed', '1'); } catch { /* storage blocked */ }
+  return back && Math.random() < 0.5 ? 'welcomeback' : 'welcome'; // only 2 "back" takes: mix in the rest
+}
 function titleVoiceTick() {
   titleVoiceT = setTimeout(titleVoiceTick, 20000 + Math.random() * 8000);
-  const key = menuVoiceKey();
+  let key = menuVoiceKey();
+  if (key === 'title' && !welcomed) key = welcomeKey();
   if (key && !voices.talking()) voices.quip(key, { force: true });
 }
 function startTitleVoice() {

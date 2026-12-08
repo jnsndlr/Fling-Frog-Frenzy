@@ -4,7 +4,7 @@
 
 /** Line key → number of takes. */
 export const LINES = {
-  title: 14, titlewait: 6, settings: 5, lobby: 6, finish: 6,
+  title: 14, titlewait: 6, welcome: 9, welcomeback: 2, settings: 5, lobby: 6, finish: 6,
   'intro-match': 3, 'intro-match5': 1, 'intro-match6': 1, 'intro-r2': 2, 'intro-r3': 2, 'intro-exhib': 2, 'intro-leading': 1, 'intro-trailing': 1,
   'call-round1': 1, 'call-round2': 1, 'call-final': 1, 'call-exhib': 1, 'call-go': 2, 'call-marks': 1, 'call-set': 1, 'call-fling': 1,
   'call-roundover': 1, 'call-matchover': 1,
