@@ -707,6 +707,17 @@ function uploadTextures(root) {
   });
 }
 
+// three.js draws a transparent double-sided material in two passes (back faces, then front) and
+// flags it needsUpdate for each, so every wing/tongue/hawk ghost re-ran the shader lookup twice a
+// frame: ~400 KB of garbage per frame. Thin wings and faint ghosts look the same in one pass.
+function singlePassDoubleSided(root) {
+  root.traverse(o => {
+    for (const m of o.material ? [].concat(o.material) : []) {
+      if (m.transparent && m.side === THREE.DoubleSide) m.forceSinglePass = true;
+    }
+  });
+}
+
 // Compile every shader up front (hidden effects included) so nothing compiles mid-game
 // the first time it appears. Debounced: each asset load schedules one pass.
 let warmTimer = 0;
@@ -714,6 +725,7 @@ function warmShaders() {
   clearTimeout(warmTimer);
   warmTimer = setTimeout(async () => {
     bindFrogGlowMaps(scene);
+    singlePassDoubleSided(scene);
     const hidden = [];
     scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
@@ -1302,8 +1314,8 @@ function takeCarryClone(bug) {
   return c;
 }
 
-function eatBugTarget(bug) {
-  if (!frogController || !bug || tongueBusy()) return false;
+function eatBugTarget(bug, dartOpts) {
+  if (!frogController || !bug || (!dartOpts && tongueBusy())) return false;
   bug.targeted = true;
   if (!frogState.isAirborne) {
     frogState.yaw = Math.atan2(bug.mesh.position.x - frogState.pos.x, bug.mesh.position.z - frogState.pos.z);
@@ -1322,7 +1334,7 @@ function eatBugTarget(bug) {
     gulpPulse = 1;
     updateBugCounter();
     eatJuice(n);
-  }, () => { bug.targeted = false; drainSnatch(false); }); // interrupted dart: let the bugs fly on
+  }, () => { bug.targeted = false; drainSnatch(false); }, dartOpts); // interrupted dart: let the bugs fly on
 
   return true;
 }
@@ -1371,14 +1383,28 @@ function updateBugCounter() {
 /** Tongue radius for Space; mid-flight the tongue may stretch to 2x this before letting go. */
 const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul;
 
-/** Spacebar: snatch every bug within the tongue radius in one lash (rides an auto-dart already flying). */
+/** Manual Space lash: reaches further than the auto-dart, lands ~3x faster and may stretch
+ *  further in flight, so it can catch bugs you're zinging past. */
+const MANUAL_TONGUE = { reachMul: 1.7, lead: 0.12, lashSpeed: 3, leashMul: 1.6 };
+const _lashTo = new THREE.Vector3();
+
+/** Spacebar: snatch every bug within the (manual) tongue radius in one fast lash. Fires even
+ *  while an earlier tongue is still reeling in or snapping back from a fling. */
 function dartAtFly() {
   if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogState.eaten || frogBusy()) return;
-  if (frogController.tonguePin.active || frogController.tonguePin.retracting) return;
-  const list = bugs.allInReach(frogState.pos, tongueRadius(), _inReach);
+  const snapping = frogState.slingshotSnapTimer > 0; // just launched: the tongue is still taut on the fling anchor
+  if (frogController.tonguePin.active && !snapping) return; // holding a pad / mid-pull
+  // In flight, reach from anywhere along the next stretch of the path (where the frog will be
+  // when the tip lands), so a fast zing past a bug doesn't overshoot it.
+  _lashTo.copy(frogState.pos);
+  if (frogState.isAirborne) _lashTo.addScaledVector(frogState.vel, MANUAL_TONGUE.lead);
+  const list = bugs.allInReach(frogState.pos, tongueRadius() * MANUAL_TONGUE.reachMul, _inReach, _lashTo);
   if (!list.length) return;
+  if (snapping) { frogState.slingshotSnapTimer = 0; frogController.releaseTongue(); anchorRing.visible = false; }
+  const a = frogController.tongueAnim;
   let i = 0;
-  if (!frogController.tongueAnim.active) { eatBugTarget(list[0]); i = 1; }
+  if (a.active && !a.hitFired) a.lashSpeed = Math.max(a.lashSpeed, MANUAL_TONGUE.lashSpeed); // hurry the dart already flying
+  else { eatBugTarget(list[0], MANUAL_TONGUE); i = 1; }
   for (; i < list.length; i++) { list[i].targeted = true; snatchQueue.push(list[i]); }
 }
 
@@ -2029,7 +2055,9 @@ function updatePadCapture(dt) {
     frogController.releaseTongue();
     return;
   }
-  frogController.pinTongueTo(captureTargetOn(fs.capturePad, _captureTarget));
+  // A lash still on its way out lands first (the grab's pin would cancel it); the pull below runs regardless.
+  const lash = frogController.tongueAnim;
+  if (!(lash.active && !lash.hitFired)) frogController.pinTongueTo(captureTargetOn(fs.capturePad, _captureTarget));
   // Spring toward the pad's center (horizontal); gravity + yank handle the drop.
   fs.vel.x += (CAPTURE.steer * dx - CAPTURE.damp * fs.vel.x) * dt;
   fs.vel.z += (CAPTURE.steer * dz - CAPTURE.damp * fs.vel.z) * dt;

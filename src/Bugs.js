@@ -4,7 +4,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { BugTrail } from './BugTrail.js';
 
 const previousPosition = new THREE.Vector3();
-const _toward = new THREE.Vector3();
+const _toward = new THREE.Vector3(), _seg = new THREE.Vector3();
 const PILE_TIME = 6;      // s a death pile-up hovers at the death spot before scattering
 const PILE_BURST = 0.45;  // s to burst out from the pop to its hover slot
 export const pileUps = []; // live piles: { x, z, y, t, n } (reused slots)
@@ -225,6 +225,14 @@ export class Bugs {
     return Math.hypot(p.x - pos.x, p.z - pos.z, dy);
   }
 
+  _reachDistSeg(b, a, c) {
+    const p = b.mesh.position, dx = c.x - a.x, dy = c.y - a.y, dz = c.z - a.z;
+    const len2 = dx * dx + dy * dy + dz * dz;
+    const t = len2 > 1e-6 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / len2)) : 0;
+    _seg.set(a.x + dx * t, a.y + dy * t, a.z + dz * t);
+    return this._reachDist(b, _seg);
+  }
+
   /** Nearest live, untargeted bug within `range` of `pos`, or null. */
   /** Is `bug` in someone else's pile-up that `who` (a bot) may not touch yet? */
   dibbed(bug, who) {
@@ -242,12 +250,13 @@ export class Bugs {
     return best;
   }
 
-  /** Every live, untargeted bug within `range` of `pos`, nearest first, into `out` (reused). */
-  allInReach(pos, range, out) {
+  /** Every live, untargeted bug within `range` of `pos`, nearest first, into `out` (reused).
+   *  With `to`, measures from the nearest point on the segment pos..to (a fast frog's path). */
+  allInReach(pos, range, out, to = null) {
     out.length = 0;
     for (const b of this.bugs) {
       if (!b.alive || b.targeted) continue;
-      b._rd = this._reachDist(b, pos);
+      b._rd = to ? this._reachDistSeg(b, pos, to) : this._reachDist(b, pos);
       if (b._rd < range) out.push(b);
     }
     out.sort((a, c) => a._rd - c._rd);

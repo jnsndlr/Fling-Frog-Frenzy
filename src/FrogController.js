@@ -422,6 +422,8 @@ export class FrogController {
       active: false,
       t: 0,
       duration: 0.72,
+      lashSpeed: 1,  // time multiplier until the tip lands (manual Space lashes run fast)
+      leashMul: 1,   // scales maxAirTongueLen for this dart
       worldTarget: new THREE.Vector3(),
       onHit: null,
       hitFired: false,
@@ -506,8 +508,11 @@ export class FrogController {
     a.onCancel = null;
   }
 
-  dartTongue(worldTarget, onHit = null, onCancel = null) {
+  /** `opts.lashSpeed` speeds up the open + lash-out (until the hit); `opts.leashMul` lets it stretch further in the air. */
+  dartTongue(worldTarget, onHit = null, onCancel = null, opts = {}) {
     this._cancelDart();
+    this.tongueAnim.lashSpeed = opts.lashSpeed ?? 1;
+    this.tongueAnim.leashMul = opts.leashMul ?? 1;
     this.tongueAnim.onCancel = onCancel;
     this.tonguePin.active = false;
     this.tonguePin.retracting = false;
@@ -662,7 +667,8 @@ export class FrogController {
     if (isAirborne && Number.isFinite(this.maxAirTongueLen)) {
       const target = this.tonguePin.active || this.tonguePin.retracting ? this.tonguePin.worldAnchor
         : this.tongueAnim.active ? this.tongueAnim.worldTarget : null;
-      if (target && this.bones.Jaw.getWorldPosition(_v2).distanceTo(target) > this.maxAirTongueLen) {
+      const leash = this.maxAirTongueLen * (this.tongueAnim.active ? this.tongueAnim.leashMul : 1);
+      if (target && this.bones.Jaw.getWorldPosition(_v2).distanceTo(target) > leash) {
         this._cancelDart();
         this.tongueAnim.active = false;
         this.tonguePin.active = false;
@@ -695,7 +701,7 @@ export class FrogController {
         this.tonguePin.extend = 0.0;
       }
     } else if (this.tongueAnim.active) {
-      this.tongueAnim.t += dt;
+      this.tongueAnim.t += dt * (this.tongueAnim.hitFired ? 1 : this.tongueAnim.lashSpeed);
       const u = this.tongueAnim.t / this.tongueAnim.duration;
       activeWorldTarget = this.tongueAnim.worldTarget;
 
