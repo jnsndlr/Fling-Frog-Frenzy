@@ -73,6 +73,8 @@ export const shop = {
   owns: (id) => state.owned.includes(id),
   onChange: (fn) => listeners.push(fn),
   earn(n) { if (n > 0) { state.coins += n; changed(); } },
+  /** Pay `n` coins (slot respin...). False, and nothing taken, if the wallet is short. */
+  spend(n) { if (n <= 0 || state.coins < n) return false; state.coins -= n; changed(); return true; },
   buy(item) {
     if (shop.owns(item.id) || state.coins < item.price) return false;
     state.coins -= item.price; state.owned.push(item.id); changed(); return true;

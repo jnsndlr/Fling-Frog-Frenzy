@@ -216,3 +216,37 @@ export function eatGulp(streak = 0) {
   tone('triangle', 880 * p, 1320 * p, t + 0.05, 0.11, 0.16); // blip
   tone('sine', 1760 * p, 1760 * p, t + 0.09, 0.09, 0.07);    // sparkle
 }
+
+// --- Slot machine (SlotUI.js): synthesised so there's nothing to load. ---
+function slotTone(type, f0, f1, at, dur, vol) {
+  const c = ctx, g = c.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(vol, at + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  g.connect(bus('sfx'));
+  const o = c.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, at);
+  o.frequency.exponentialRampToValueAtTime(f1, at + dur * 0.9);
+  o.connect(g);
+  o.start(at);
+  o.stop(at + dur + 0.02);
+}
+const slotReady = () => ctx && ctx.state === 'running';
+/** A reel face ticking past the window. */
+export function slotTick() { if (slotReady()) slotTone('square', 1900, 1500, ctx.currentTime, 0.025, 0.04); }
+/** A reel slamming to a stop. */
+export function slotClunk() {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  slotTone('sine', 150, 55, t, 0.22, 0.5);
+  slotTone('square', 420, 180, t, 0.06, 0.09);
+}
+/** The lever pull. */
+export function slotLever() { if (slotReady()) slotTone('sawtooth', 90, 240, ctx.currentTime, 0.28, 0.12); }
+/** Result fanfare, brighter for rarer results (0 common, 1 spicy, 2 nasty). */
+export function slotWin(level = 0) {
+  if (!slotReady()) return;
+  const t = ctx.currentTime, notes = [523, 659, 784, 1047, 1319].slice(0, 3 + level);
+  notes.forEach((f, i) => slotTone('triangle', f, f, t + i * 0.09, 0.22, 0.16));
+}
