@@ -8,7 +8,7 @@ import { Server, routePartykitRequest, type Connection, type ConnectionContext }
 
 type Env = { Room: DurableObjectNamespace; ALLOWED_ORIGINS?: string };
 
-const MAX_PLAYERS = 5; // host + 4 friends (one per rival slot)
+const MAX_PLAYERS = 6; // host + 5 friends (one per rival slot)
 
 type Meta = { seat: number; name: string };
 

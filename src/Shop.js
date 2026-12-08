@@ -90,8 +90,13 @@ export function roundPayout(bugs, place) {
 
 /** Dresses the player's frog in the equipped hat and skin, and keeps it in step with the shop. */
 export class FrogOutfit {
-  constructor(root, headBone, pond) {
-    this.head = headBone; this.pond = pond; this.kit = null; this.hatObj = null;
+  /**
+   * opts (online friends' frogs, worn by a rival's body): `classic` is the player's FrogOutfit, whose
+   * own maps are the plain frog skin; `ownHat()` is the rival's hat, hidden while a friend's look is on.
+   * With no preview set such an outfit shows the rival's own look.
+   */
+  constructor(root, headBone, pond, opts = null) {
+    this.head = headBone; this.pond = pond; this.kit = null; this.hatObj = null; this.opts = opts;
     // Construct after FrogBurn.attach: it gives each frog its own materials, which are edited here in place.
     this.mats = [];
     const seen = new Set();
@@ -109,8 +114,10 @@ export class FrogOutfit {
   // Texture skins swap the skin + eyelid maps; null restores the frog's own. Keeps the lava self-light map in step.
   _setMaps(set) {
     let changed = false;
+    const classic = set === 'classic' ? this.opts?.classic?.mats : null;
     for (const { m, maps } of this.mats) {
       const want = !set ? maps
+        : classic ? (m.name === 'Mat_Frog_Skin' || m.name === 'Mat_Frog_Eyelid' ? classic.find(c => c.m.name === m.name)?.maps ?? maps : maps)
         : m.name === 'Mat_Frog_Skin' ? set
         : m.name === 'Mat_Frog_Eyelid' ? { ...maps, map: set.eyelid } : maps;
       if (m.map === want.map && m.normalMap === want.normalMap && m.roughnessMap === want.roughnessMap) continue;
@@ -126,11 +133,22 @@ export class FrogOutfit {
   preview(outfit) { this.override = outfit; this.apply(); }
   apply() {
     const o = this.override;
+    if (this.opts) { // a rival's body: its own look unless a friend's is set
+      const own = this.opts.ownHat?.();
+      if (own) own.visible = !o;
+      if (!o) {
+        this.skinId = null;
+        this._setMaps(null);
+        for (const { m, base } of this.mats) m.color.copy(base);
+        if (this.hatObj) { this.hatObj.removeFromParent(); this.hatObj = null; this.onChange?.(); }
+        return;
+      }
+    }
     const skin = SKINS.find(s => s.id === (o ? o.skin : shop.skin)) ?? SKINS[0];
     const tint = skin.tint ? new THREE.Color(skin.tint) : null;
     const tex = skin.tex ? loadSkinTextures(skin.tex) : null;
     this.skinId = skin.id;
-    if (!tex) this._setMaps(null);
+    if (!tex) this._setMaps(this.opts ? 'classic' : null);
     else tex.then(set => { if (this.skinId === skin.id) this._setMaps(set); }).catch(err => console.error('Skin textures failed', err));
     for (const { m, base } of this.mats) { m.color.copy(base); if (tint) m.color.lerp(tint, 0.6); }
     const want = o ? o.hat : shop.hat;

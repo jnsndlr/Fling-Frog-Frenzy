@@ -169,8 +169,9 @@ export class Rivals {
   }
 
   equipHats(kit) {
-    for (const { def, fc } of this.bots) {
-      const hat = kit.getObjectByName(def.hat).clone();
+    for (const b of this.bots) {
+      const { def, fc } = b;
+      const hat = b.ownHat = kit.getObjectByName(def.hat).clone();
       // The child mesh is fitted in Head space. Its parent is posed for the kit display.
       hat.position.set(0, 0, 0);
       hat.quaternion.identity();
@@ -178,6 +179,7 @@ export class Rivals {
       hat.traverse(o => { if (o.isMesh) o.castShadow = true; });
       fc.bones.Head.add(hat);
       this.ctx.pond.addSubmersible?.(hat);
+      b.outfit?.apply(); // a friend's look was put on before the hats arrived
     }
   }
 
@@ -538,8 +540,10 @@ export class Rivals {
       b.isPulling = true;
       b.fc.pinTongueTo(_capT.set(m.ax, lilyPads.surfaceY(b.launchPad), m.az));
       b.fc.setPullStrength(m.pw ?? 0);
+      b.pullAim = [m.ax, _capT.y, m.az, m.pw ?? 0]; // drawn as power arrows (main.js)
     } else if (r.pull) {
       b.isPulling = false;
+      b.pullAim = null;
       b.fc.setPullStrength(0);
       b.fc.releaseTongue();
     }

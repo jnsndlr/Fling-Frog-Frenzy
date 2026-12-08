@@ -272,7 +272,8 @@ export class Combat {
       if (s.stunT > 0) {
         s.stunT = Math.max(0, s.stunT - dt);
         s.postStun = 0;
-        if (s.eaten || s.inWater) s.stunT = 0, s.postStun = -1; // death clears the stun
+        if (s.netPuppet) s.postStun = -1; // online friend's view: the host's snapshots say when it ends
+        else if (s.eaten || s.inWater) s.stunT = 0, s.postStun = -1; // death clears the stun
       } else if (s.postStun >= 0) {
         // Seconds since the stun ended (the bass's window); dropped after POST_STUN_HUNT.
         s.postStun += dt;

@@ -5,6 +5,7 @@ import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
 import { initShopCoin, bakeCoinSprite } from './ShopCoin.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
+import { randomFrogName, savedFrogName, rememberFrogName } from './netNames.js';
 import { encodeFields, applyFields, stepEase } from './NetSync.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -515,11 +516,11 @@ makeLoader().loadAsync('./lily-leaf-arrow.glb').then(gltf => {
   warmShaders();
 }).catch(err => console.warn('lily-leaf-arrow.glb failed to load', err));
 
-function updatePowerArrows(origin, dir, power01, baseY) {
-  const n = Math.max(1, Math.ceil(power01 * 7)) + Math.ceil(firePower(power01) * 2);
+function updatePowerArrows(origin, dir, power01, baseY, group = powerArrows) {
+  const n = Math.max(1, Math.ceil(power01 * 7)) + (group === powerArrows ? Math.ceil(firePower(power01) * 2) : 0);
   const yaw = Math.atan2(dir.x, dir.z);
   const t = performance.now() / 1000;
-  powerArrows.children.forEach((a, i) => {
+  group.children.forEach((a, i) => {
     a.visible = i < n;
     if (!a.visible) return;
     const d = POWER_ARROW_START + i * POWER_ARROW_SPACING;
@@ -529,7 +530,24 @@ function updatePowerArrows(origin, dir, power01, baseY) {
     const s = (i === n - 1 ? 1.15 : 1) * (1 + 0.05 * Math.sin(t * 9 - i * 0.7));
     a.scale.setScalar(s);
   });
-  powerArrows.visible = true;
+  group.visible = true;
+}
+// Online: other players' power arrows, one set per frog slot (copies of the player's).
+const otherArrows = [];
+window.__otherArrows = otherArrows;
+const _oaO = new THREE.Vector3(), _oaD = new THREE.Vector3();
+/** Slot li's arrows: aim = [anchor x, surface y, anchor z, power 0..1] while pulling, else null. */
+function showOtherArrows(li, aim, from) {
+  let g = otherArrows[li];
+  if (!aim) { if (g) g.visible = false; return; }
+  if (!g) {
+    if (powerArrows.children.length < 7) return; // the arrow model is still loading
+    g = otherArrows[li] = powerArrows.clone(true);
+    scene.add(g);
+  }
+  _oaD.set(aim[0] - from.x, 0, aim[2] - from.z);
+  if (_oaD.length() < 0.12) { g.visible = false; return; }
+  updatePowerArrows(_oaO.set(aim[0], aim[1], aim[2]), _oaD.normalize(), Math.min(1, Math.max(0, aim[3])), aim[1], g);
 }
 
 // Burning arrows (Fling Frog's ladybug/fire power): while `fire` is active, the last
@@ -913,7 +931,7 @@ loader.load(
       onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
     loader.loadAsync('./frog-hat-kit.glb')
-      .then(({ scene: kit }) => { rivals.equipHats(kit); playerOutfit?.setKit(kit); })
+      .then(({ scene: kit }) => { hatKit = kit; rivals.equipHats(kit); playerOutfit?.setKit(kit); for (const b of rivals.bots) b.outfit?.setKit(kit); })
       .catch(err => console.error('Failed to equip rival hats', err));
     rivals.spawnAll(frogState);
     initCombat();
@@ -929,7 +947,7 @@ loader.load(
     playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
     playerOutfit.onChange = warmShaders;
     for (const b of rivals.bots) frogBurn.attach(b, b.root);
-    rivals.applySkins().then(warmShaders);
+    rivalSkinsReady = rivals.applySkins().then(warmShaders);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
@@ -1252,7 +1270,7 @@ function sparkleCaught(f) {
   if (!fc) return;
   for (let k = 0; k < SPARKLE.reward; k++) fc.eatBug(fc.bugMass * (bot ? (bot.remote ? 1 : bot.def.bugMassMul) : powerUps.mods.massMul));
   if (bot) { bot.gulpPulse = 1; rivals?.onBark?.(bot, 'haul'); }
-  sparkleCatchFx(bot ? bot.def.name : null);
+  sparkleCatchFx(bot ? scoreFrogs.find(f => f.self === bot)?.name ?? bot.def.name : null);
   // Online: friends see who got it (frog index in host order: 0 = host, then each rival).
   if (net.role === 'host') net.send({ t: 'fx', k: 'spk', f: bot ? rivals.bots.indexOf(bot) + 1 : 0 });
 }
@@ -2303,7 +2321,7 @@ function initCombat() {
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
-      if (b.state.remote) net.send({ t: 'you', s: rivals.bots.indexOf(b.state) + 1, k: 'stun' });
+      if (b.state.remote) youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2925,11 +2943,11 @@ function endRound() {
   const champs = decided ? matchChamps : winners;
   const youWon = champs.some(f => !f.self);
   const solo = champs.length === 1 ? champs[0] : null;
-  if (!decided && solo) voices.call(`call-roundwin-${solo.self ? solo.name.toLowerCase() : 'player'}`, { stale: 9 });
+  if (!decided && solo) voices.call(`call-roundwin-${solo.self ? solo.self.def.name.toLowerCase() : 'player'}`, { stale: 9 });
   const margin = (me?.count ?? 0) - Math.max(0, ...standings.filter(f => f !== me).map(f => f.count));
   let res;
   if (winners.length === 0) res = 'result-nobody';
-  else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${solo.name.toLowerCase()}` : 'result-roundlose';
+  else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (youWon && champs.length > 1) res = 'result-tie';
   else if (youWon && me.count >= 30 && Math.random() < 0.5) res = 'result-bighaul';
   else if (youWon && margin >= 10 && Math.random() < 0.5) res = 'result-blowout';
@@ -3048,7 +3066,7 @@ function addEdgeTarget(t) {
   return t;
 }
 function initEdgeArrows() {
-  for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && !b.eaten });
+  for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && (!b.eaten || b.netPuppet) });
 }
 let hawkArrowAdded = false;
 function updateEdgeArrows() {
@@ -3235,6 +3253,7 @@ function stopTitleVoice() { clearTimeout(titleVoiceT); titleVoiceT = null; }
 if (!titleEl.hidden) for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, startTitleVoice, { once: true });
 // --- Shop (title screen) ---
 let playerOutfit = null;
+let hatKit = null, rivalSkinsReady = null; // online friends' looks go on rival bodies once these are in
 const shopEl = document.getElementById('shop');
 initShopCoin(document.getElementById('shopCoin')); bakeCoinSprite();
 initShopUI({
@@ -3396,25 +3415,115 @@ function showLobby() {
     ? 'Share the code. Empty seats are filled by rival bots.' : 'Waiting for the host to start…';
   renderLobbyPlayers();
 }
+// Names and looks: each player sends theirs ('prof': name, skin, hat) to the host, which keeps
+// the list and sends it to everyone ('profs', with how many frogs the match will have).
+let myName = savedFrogName();
+const profiles = {}; // host seat -> { name, skin, hat }
+let netCount = Math.min(Math.max(setup.count, 3), RIVAL_DEFS.length); // rivals (bots + friends) the host picked
+const myProfile = () => ({ name: myName, skin: shop.skin, hat: shop.hat });
+const cleanProf = (m) => ({ name: String(m?.name ?? '').slice(0, 16) || 'Frog',
+  skin: typeof m?.skin === 'string' ? m.skin : 'classic', hat: typeof m?.hat === 'string' ? m.hat : null });
+function sendProfile() {
+  if (net.role === 'host') sendProfiles();
+  else if (net.role === 'client') net.send({ t: 'prof', ...myProfile() });
+}
+function sendProfiles() {
+  if (net.role !== 'host') return;
+  const seats = new Set(net.players.map(p => p.seat));
+  for (const k of Object.keys(profiles)) if (!seats.has(+k)) delete profiles[k]; // they left
+  profiles[0] = myProfile();
+  netCount = Math.min(RIVAL_DEFS.length, Math.max(netCount, net.players.length - 1));
+  net.send({ t: 'profs', p: profiles, n: netCount });
+  profilesChanged();
+}
+net.on('prof', (m, seat) => {
+  if (net.role !== 'host' || !(seat > 0)) return;
+  profiles[seat] = cleanProf(m);
+  sendProfiles();
+});
+net.on('profs', (m) => {
+  if (net.role !== 'client') return;
+  for (const k of Object.keys(profiles)) delete profiles[k];
+  for (const [k, v] of Object.entries(m.p ?? {})) profiles[k] = cleanProf(v);
+  if (Number.isFinite(m.n)) netCount = m.n;
+  profilesChanged();
+});
+function profilesChanged() {
+  if (!onlineLobbyEl.hidden) renderLobbyPlayers();
+  if (netMatchStarted) dressFriends();
+}
+shop.onChange(() => sendProfile());
+const DICE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5" fill="none" stroke="currentColor" stroke-width="2"/>'
+  + '<g fill="currentColor"><circle cx="8.2" cy="8.2" r="1.7"/><circle cx="15.8" cy="8.2" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="8.2" cy="15.8" r="1.7"/><circle cx="15.8" cy="15.8" r="1.7"/></g></svg>';
 function renderLobbyPlayers() {
   const ul = document.getElementById('onlinePlayers');
   ul.innerHTML = '';
   const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
   const players = [...net.players].sort((a, b) => a.seat - b.seat);
+  // How many frogs: the host picks 4, 5 or 6 (never fewer than the people here).
+  const countEl = document.getElementById('onlineCount');
+  countEl.innerHTML = '';
+  countEl.classList.toggle('view', net.role !== 'host');
+  for (let n = 4; n <= RIVAL_DEFS.length + 1; n++) {
+    const b = el('button', n === netCount + 1 ? 'on' : '', `${n} frogs`);
+    b.disabled = net.role === 'host' ? n < players.length : n !== netCount + 1;
+    if (net.role === 'host') b.onclick = () => { netCount = n - 1; sendProfiles(); };
+    countEl.appendChild(b);
+  }
   for (const p of players) {
-    const li = el('li', p.seat === net.seat ? 'me' : '');
-    li.append(el('span', 'dot'), el('b', '', p.name + (p.seat === net.seat ? ' (you)' : '')),
-      el('span', 'tag', p.seat === 0 ? 'host' : `plays ${RIVAL_DEFS[p.seat - 1]?.name ?? '?'}`));
-    if (p.seat === 0) li.append(el('span', 'crown', '👑'));
+    const me = p.seat === net.seat;
+    const li = el('li', me ? 'me' : '');
+    const name = (me ? myName : profiles[p.seat]?.name) ?? '…';
+    li.append(el('span', 'dot'), el('b', '', name + (me ? ' (you)' : '')));
+    if (me) {
+      const dice = el('button', 'dice');
+      dice.title = 'New name';
+      dice.innerHTML = DICE_SVG;
+      dice.onclick = () => {
+        myName = rememberFrogName(randomFrogName(myName));
+        sendProfile();
+        renderLobbyPlayers();
+        ul.querySelector('.dice')?.classList.add('roll');
+      };
+      li.append(dice);
+    }
+    if (p.seat === 0) li.append(el('span', 'tag', 'host'), el('span', 'crown', '👑'));
     ul.appendChild(li);
   }
-  // Open seats up to the usual table size (host + 3), so there's always something to fill.
-  for (let i = players.length; i < Math.max(4, players.length); i++) {
-    const li = el('li', 'empty');
+  // The rest of the frogs are bots until a friend joins (each joiner takes the next bot's seat).
+  const taken = new Set(players.map(p => p.seat));
+  for (let seat = 1; seat <= netCount; seat++) {
+    if (taken.has(seat)) continue;
+    const li = el('li', 'bot');
     li.innerHTML = '<svg class="seat-ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c0-4.7 3.8-7.5 8.5-7.5s8.5 2.8 8.5 7.5z"/></svg>';
-    li.append(document.createTextNode('Waiting for player…'));
+    li.append(document.createTextNode(`${RIVAL_DEFS[seat - 1].name} (bot) – open for a friend`));
     ul.appendChild(li);
   }
+}
+/** In a match: friends' frogs wear their names, skins and hats; open seats are the rival bots. */
+function dressFriends() {
+  if (!net.online || !rivals || !playerOutfit) return;
+  rivals.bots.forEach((b, i) => {
+    const prof = profiles[hostIndex(i + 1)] ?? null;
+    b.wantLook = prof ? { skin: prof.skin, hat: prof.hat } : null;
+    if (b.wantLook || b.outfit) (rivalSkinsReady ?? Promise.resolve()).then(() => {
+      if (!b.outfit) {
+        b.outfit = new FrogOutfit(b.root, b.fc.bones.Head, pond, { classic: playerOutfit, ownHat: () => b.ownHat });
+        b.outfit.onChange = warmShaders;
+        if (hatKit) b.outfit.setKit(hatKit);
+      }
+      b.outfit.preview(b.wantLook);
+    });
+    const name = prof?.name ?? b.def.name;
+    const f = scoreFrogs.find(f => f.self === b);
+    if (f && f.name !== name) {
+      f.name = name;
+      const txt = f.row?.firstChild?.childNodes[1];
+      if (txt) txt.nodeValue = name;
+    }
+    const t = edgeTargets.find(t => t.bot === b);
+    if (t && t.label !== name[0]) { t.label = name[0]; t.shownD = -1; }
+  });
 }
 async function goOnline(code) {
   onlineMsg('Connecting…');
@@ -3426,6 +3535,7 @@ async function goOnline(code) {
   }
   onlineMsg('');
   showLobby();
+  sendProfile();
 }
 document.getElementById('btnOnline').addEventListener('click', () => {
   unlockAudio();
@@ -3468,6 +3578,7 @@ function startMatch(count, levels) {
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
   voiceRoundStart();
   netMatchStarted = true;
+  dressFriends();
 }
 
 // Host: which bot each friend steers. Friends who leave hand their frog back to the AI.
@@ -3491,13 +3602,14 @@ function syncHumanSeats() {
 onlineStartBtn.addEventListener('click', () => {
   if (!rivals) { onlineMsg('Frogs still loading…'); return; }
   const maxSeat = Math.max(0, ...net.players.map(p => p.seat));
-  const count = Math.min(RIVAL_DEFS.length, Math.max(setup.count, maxSeat));
+  const count = Math.min(RIVAL_DEFS.length, Math.max(netCount, maxSeat));
   startMatch(count);
   syncHumanSeats();
   net.send({ t: 'start', count, levels: setup.levels });
 });
 net.on('roster', () => {
   renderLobbyPlayers();
+  sendProfiles(); // new friends get everyone's names; leavers' go
   if (net.role === 'host' && netMatchStarted) {
     syncHumanSeats();
     net.send({ t: 'start', count: setup.count, levels: setup.levels }); // late joiners hop in
@@ -3559,6 +3671,7 @@ function hostNetTick(dt) {
   if (!netMatchStarted || !rivals || !frogRoot) return;
   hostHoldTick();
   rivals.onRemoteDunk ??= (b) => youForce(b, 'dunk');
+  rivals.bots.forEach((b, i) => showOtherArrows(i + 1, b.remote && b.isPulling ? b.pullAim : null, b.pos));
   if ((snapTimer -= dt) > 0) return;
   snapTimer = Math.max(0, snapTimer + SNAP_INTERVAL); // keep the remainder so it really runs at 20 Hz
   const frogs = [frogState, ...rivals.bots];
@@ -3580,14 +3693,25 @@ function hostNetTick(dt) {
       ? [r2(g.mesh.position.x), r2(g.mesh.position.y), r2(g.mesh.position.z), r2(g.mesh.rotation.y), g.flying ? 1 : 0] : 0) : [],
     f: frogs.map((st, i) => [r2(st.pos.x), r2(st.pos.y), r2(st.pos.z), r2(st.yaw),
       (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0)
-        | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0) | (st.burning ? 128 : 0),
+        | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0) | (st.burning ? 128 : 0)
+        | (st.stunT > 0 ? 256 : 0),
       fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10,
-      ...tongueEntry(fcs[i]), Math.round((fcs[i]?.mass ?? 1) * 1000) / 1000]),
+      ...tongueEntry(fcs[i]), Math.round((fcs[i]?.mass ?? 1) * 1000) / 1000, pullEntry(st)]),
     hz: hazardSnapshot(frogs, preys),
     sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
   });
 }
 
+// Power arrows of a human's pull: [anchor x, surface y, anchor z, power], or 0 (bots don't show theirs).
+function pullEntry(st) {
+  if (st === frogState) {
+    if (!st.isPulling) return 0;
+    const y = st.launchPad >= 0 ? lilyPads.surfaceY(st.launchPad) : dragAnchorWorld.y - 0.035;
+    const pw = Math.min(1, Math.hypot(st.pos.x - dragAnchorWorld.x, st.pos.z - dragAnchorWorld.z) / MAX_PULL);
+    return [r2(dragAnchorWorld.x), r2(y), r2(dragAnchorWorld.z), r2(pw)];
+  }
+  return st.remote && st.isPulling && st.pullAim ? st.pullAim.map(r2) : 0;
+}
 // Tongue: 0 in, 1 stuck (slingshot / pad catch), 2 darting at a bug; plus where it's stuck.
 function tongueEntry(fc) {
   if (!fc) return [0, 0, 0, 0];
@@ -3725,7 +3849,14 @@ function applyPuppet(dt = 0) {
       st.yaw = p.yaw;
       st.puffT = p.flags & 8 ? 0.5 : 0;
       st.netPad = p.e[6];
+      st.netPuppet = true; // keeps its stun stars although parked as eaten (Combat.update)
+      if (!(p.flags & 256)) st.stunT = 0;
+      else if (st.stunT > 0) st.stunT = Math.max(st.stunT, 0.35); // held until the host says it's over
+      else { st.stunT = STUN_TIME; combat?._wear(st); }
+      showOtherArrows(li, p.e[13] || null, _pv);
     } else {
+      st.netPuppet = false;
+      showOtherArrows(li, null);
       // Puffs go through the host (pad loads, stomps): show yours when it says so.
       const puffing = !!(p.flags & 8);
       if (puffing && !ownPuffWas && !(st.puffT > 0)) st.puffT = PUFF_TIME;
@@ -3826,9 +3957,16 @@ net.on('you', (m) => {
       frogRoot.visible = true;
       meFlags = -1; // report straight away
       break;
-    case 'stun':
+    case 'stun': // stomped on the host's screen: back on that pad, dazed (undoes a hop made meanwhile)
       if (ownHeld) break;
       dropOwnDrag();
+      if (Number.isFinite(m.x) && !st.inWater && m.pad >= 0) {
+        st.pos.set(m.x, m.y, m.z); st.prevPos.copy(st.pos); st.vel.set(0, 0, 0);
+        st.isAirborne = false; st.centerSlide = false; st.onShore = false;
+        st.padIndex = st.landPad = m.pad;
+        if (st.capturePad >= 0) { st.capturePad = -1; frogController.releaseTongue(); }
+      }
+      meFlags = -1;
       st.stunT = STUN_TIME; st.windupT = 0; st.squashY = 0.55;
       combat?._wear(st);
       camShake = Math.max(camShake, 0.3);
