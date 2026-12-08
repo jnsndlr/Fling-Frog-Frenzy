@@ -225,7 +225,8 @@ export class Rivals {
     }
     b.deathX = b.deathZ = null;
     const p = pads[Math.max(0, best)];
-    b.inWater = b.eaten = b.carried = b.onShore = false;
+    b.inWater = b.eaten = b.carried = b.onShore = b.rebounding = false;
+    b.carrier = b.eatenBy = null;
     this.ctx.burn?.reset(b);
     b.root.visible = true;
     b.isAirborne = true;
@@ -262,16 +263,18 @@ export class Rivals {
   /** Horizontal distance a fling of `power` covers for this bot. */
   _range(b, power) {
     const P = this.ctx.physics, F = P.FLING;
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale();
-    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
+    const m = P.airMul?.() ?? 1; // gravity twists: longer/shorter airtime, same distance
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() / m;
+    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale() * m;
     return avg * air;
   }
 
   /** Same impulse as computeLaunchVelocity in main.js, written into `out`. */
   _launchVel(b, dx, dz, power, out) {
     const P = this.ctx.physics, F = P.FLING;
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale();
-    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale();
+    const m = P.airMul?.() ?? 1; // gravity twists: longer/shorter airtime, same distance
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() / m;
+    const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale() * m;
     const h = avg * air / P.dragDistanceFactor(air);
     const len = Math.hypot(dx, dz) || 1;
     return out.set(dx / len * h, P.GRAVITY * air / 2, dz / len * h);
@@ -644,6 +647,7 @@ export class Rivals {
   }
 
   _launch(b) {
+    b.rebounding = false;
     b.launchPad = b.padIndex;
     b.vel.copy(b.launchVel);
     b.isAirborne = true;
@@ -699,12 +703,15 @@ export class Rivals {
     lilyPads.push(landPad, b.fc.mass, b.vel.x, b.vel.z);
     this.ctx.onLand?.(lp, Math.min(0.35, 0.05 + b.fc.mass * b.vel.length() * 0.004));
     const impact = Math.min(Math.abs(b.vel.y) / 10, 1);
+    const fallVy = b.vel.y, rebound = b.rebounding;
     b.vel.set(0, 0, 0);
     b.isAirborne = false;
     b.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
     b.thinkT = Math.max(b.thinkT, b.def.think[0]);
     // Shared pad: landing hits every frog already on it (combat resolves puffs/stuns).
-    this.onLandShared?.(b);
+    // A Bouncy Pads rebound comes down on the same pad: no second stomp.
+    if (!rebound) this.onLandShared?.(b);
+    this.ctx.padBounce?.(b, fallVy);
   }
 
   /** Airborne pad auto-grab, the player's CAPTURE spring (free pads only). */
@@ -840,7 +847,7 @@ export class Rivals {
         else if (!b.carried) this._enterWater(b, 0.3); // stranded (pad gone from under it)
         b.pitch = THREE.MathUtils.lerp(b.pitch, 0, 1 - Math.exp(-14 * dt));
       }
-      if (b.carried) { this.ctx.hawkTalons?.(b.pos); b.pos.y -= 0.3; b.prevPos.copy(b.pos); }
+      if (b.carried) { this.ctx.hawkTalons?.(b.pos, b); b.pos.y -= 0.3; b.prevPos.copy(b.pos); }
       this._pose(b, dt, rawDt);
     }
   }

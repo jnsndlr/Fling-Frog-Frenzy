@@ -12,14 +12,17 @@ if (typeof window !== 'undefined') window.__fairness = FAIRNESS;
 
 /**
  * How many bugs a hit takes from frog controller `fc` with loss-state `state`; 0 during the cooldown.
+ * `minShare` raises the take to at least that share of the mouthful (Glass Jaw).
  * Only undigested bugs (still in the mouth) can be lost; the freshest go first. The tier still
  * reads the total haul. Removes the lost bugs from the mouth and starts the cooldown.
  */
-export function takeLoss(state, fc) {
+export function takeLoss(state, fc, minShare = 0) {
   const bugs = fc.bugsEaten, inMouth = fc.mouth?.length ?? bugs;
   if (inMouth <= 0 || state.lossSafeT > 0) return 0;
   state.lossSafeT = FAIRNESS.lossCooldown;
-  const n = Math.min(inMouth, bugs < FAIRNESS.lossBigAt ? FAIRNESS.lossSmall : FAIRNESS.lossBig);
+  // minShare (Glass Jaw twist): take at least this share of the mouthful, rounded up.
+  const tier = bugs < FAIRNESS.lossBigAt ? FAIRNESS.lossSmall : FAIRNESS.lossBig;
+  const n = Math.min(inMouth, Math.max(tier, Math.ceil(inMouth * minShare)));
   fc.mouth?.splice(fc.mouth.length - n, n);
   return n;
 }

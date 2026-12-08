@@ -89,14 +89,27 @@ export class LilyPads {
     this.tethered = []; // pad indices a frog is pulling back from (tongue still attached): they keep heating
     this.pendingBurn = []; // queued by burnPad(); applied in the next step()
     this.anyStone = false;
+    this.sizeMul = 1;   // twists: × every pad's radius (Tiny Pads)
+    this.weightMul = 1; // twists: × how hard frogs press on pads (Fat Frogs)
     this.regenerate();
+  }
+
+  /** Twists: scale every pad's radius by k (buoyancy scales linearly, so smaller pads are touchier). */
+  setSizeMul(k) {
+    this.sizeMul = k;
+    for (const pad of this.pads) {
+      pad.r = pad.baseR * k;
+      pad.capacity = this.opts.capacityPerArea * pad.baseR * pad.baseR * k;
+    }
   }
 
   regenerate(overrides = {}) {
     Object.assign(this.opts, overrides);
     this.pads = generatePadLayout(this.pond, this.opts);
     for (const pad of this.pads) {
-      pad.capacity = this.opts.capacityPerArea * pad.r * pad.r;
+      pad.baseR = pad.r;   // layout radius; pad.r = baseR × sizeMul (Tiny Pads)
+      pad.r = pad.baseR * this.sizeMul;
+      pad.capacity = this.opts.capacityPerArea * pad.baseR * pad.baseR * this.sizeMul;
       pad.load = 0;        // total mass resting on the pad this frame
       pad.loadRatio = 0;   // load / capacity  (>1 = overloaded, will sink)
       pad.contacts = [];   // [{ x, z, mass }] in pad-local space (for bending later)
@@ -172,7 +185,7 @@ export class LilyPads {
       const i = this.padAt(b.x, b.z);
       if (i < 0) return -1;
       const pad = this.pads[i];
-      pad.load += b.mass;
+      pad.load += b.mass * this.weightMul;
       const dx = b.x - pad.x, dz = b.z - pad.z;
       const c = Math.cos(pad.rot), s = Math.sin(pad.rot);
       pad.contacts.push({ x: (dx * c - dz * s) / pad.r, z: (dx * s + dz * c) / pad.r, mass: b.mass });
@@ -186,7 +199,7 @@ export class LilyPads {
   impact(i, mass, downSpeed) {
     const pad = this.pads[i];
     if (!pad || pad.sinking) return;
-    const j = mass * Math.abs(downSpeed) / pad.capacity;
+    const j = mass * this.weightMul * Math.abs(downSpeed) / pad.capacity;
     pad.sinkVel += j * this.opts.impactScale * 10;
     pad.dentVel += j * this.opts.bendImpact * 10;
   }

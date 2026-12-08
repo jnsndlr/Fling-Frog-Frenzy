@@ -41,6 +41,7 @@ import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
+import { twists, TWISTS, RARITY, clashes } from './Modifiers.js';
 import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
@@ -641,7 +642,9 @@ const FLING = {
   airtimeMin: 0.45,  // s of hop at the lightest pull
   airtimeMax: 0.95,  // s of hop at full pull
 };
-const GRAVITY = 26.0;
+const GRAVITY_BASE = 26.0;
+/** Gravity in flight, scaled by the active twists (Low / Heavy Gravity). */
+const gravity = () => GRAVITY_BASE * twists.k.gravity;
 // Landing forgiveness: touching down this far outside a pad's rim still counts, and the
 // frog is pulled onto the pad so it doesn't clip off the edge.
 const LAND_MARGIN = 0.4;
@@ -767,7 +770,7 @@ function warmShaders() {
     scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
       await renderer.compileAsync(scene, camera);
-      if (hawk) renderer.compile(hawk.silScene, hawk.silCam);
+      for (const h of hawks) renderer.compile(h.silScene, h.silCam);
       uploadTextures(scene);
     } catch (err) {
       console.warn('Shader warm-up failed', err);
@@ -780,11 +783,16 @@ warmShaders();
 Promise.all(['./pond-stones.glb', './eelgrass-kit.glb'].map(u => loader.loadAsync(u).catch(err => {
   console.error('Failed to load ' + u, err); return null;
 }))).then(([rocks, grass]) => { pond.populateBed({ rocks, grass }); warmShaders(); });
+// Bass: one per twists.k.bassCount (Double Bass = 2). Each keeps its own prey in b.prey.
+// `bass` is the first one (debug handle; it also drives the lava fish-churn shader).
 let bass = null;
+const basses = [];
+let bassModels = null;
 // Each enemy loads its marsh and lava models together; the lava one shows past lavaMix 0.5.
 const loadLava = u => loader.loadAsync(u).catch(err => { console.warn('Failed to load ' + u, err); return null; });
-Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(([gltf, lavaGltf]) => {
-  bass = new Bass(gltf, pond, lavaGltf);
+function makeBass(gltf, lavaGltf) {
+  const bass = new Bass(gltf, pond, lavaGltf);
+  bass.prey = null; bass.on = true;
   scene.add(bass.root);
   bass.viewer = camera;
   bass.onWarn = (pad, x, z, secs) => {
@@ -810,14 +818,14 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
   };
   bass.onClose = (pad, x, z) => {
     if (net.role === 'client') { if (pad >= 0) lilyPads.hide(pad); return; } // the host decides who's eaten
-    const bot = bassPrey?.bot;
+    const bot = bass.prey?.bot;
     if (bot) {
       const onIt = pad >= 0 && bot.padIndex === pad && !bot.isAirborne && !bot.inWater;
       const inMouth = bot.inWater && Math.hypot(bot.pos.x - x, bot.pos.z - z) < 3;
       if (pad >= 0) lilyPads.hide(pad);
       if (!onIt && !inMouth) return;
       if (!bot.coughed) rivals.coughUp(bot);
-      bot.eaten = true; bot.inWater = false; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.root.visible = false;
+      bot.eaten = true; bot.eatenBy = bass; bot.inWater = false; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.root.visible = false;
       return;
     }
     // Jaw shut on the dumpling: the pad's gone; the frog goes with it if it was still aboard.
@@ -829,6 +837,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     abortSlingshotPull();
     playerDied('bass');
     frogState.eaten = true;
+    frogState.eatenBy = bass;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
     frogRoot.visible = false;
@@ -837,18 +846,61 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     // Bass is back under: regrow the pad, then drop the frog back in once it's there.
     if (pad >= 0) lilyPads.release(pad, 0.6);
     if (net.role === 'client') return;
-    if (frogState.eaten) frogState.respawnT = 1.4;
-    for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.4;
+    // Only the frogs this bass swallowed (with Double Bass the other one may still hold its catch).
+    const mine = st => !st.eatenBy || st.eatenBy === bass;
+    if (frogState.eaten && mine(frogState)) { frogState.respawnT = 1.4; frogState.eatenBy = null; }
+    for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity && mine(b)) { b.respawnT = 1.4; b.eatenBy = null; }
   };
-  window.__bass = bass; window.__pads = lilyPads; // debug handles
+  basses.push(bass);
+  return bass;
+}
+Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(([gltf, lavaGltf]) => {
+  bassModels = { gltf, lavaGltf };
+  bass = makeBass(gltf, lavaGltf);
+  window.__bass = bass; window.__basses = basses; window.__pads = lilyPads; // debug handles
+  syncHunters();
   warmShaders();
 }).catch(err => console.error('Failed to load bass.glb', err));
+// Hawk: one per twists.k.hawkCount (Hawk Season = 2), each with its own prey in h.prey.
 let hawk = null;
+const hawks = [];
+let hawkModels = null;
+// --- Twists (Modifiers.js): push the active set's knobs into the systems that read them ---
+const cloneModel = g => g && { ...g, scene: cloneSkinned(g.scene) };
+/** Turn one bass/hawk on or off (off = hidden, idle, no prey). */
+function setHunter(h, on) {
+  if (h.on === on) return;
+  h.on = on; h.prey = null;
+  h.root.visible = on;
+  if (h.path) { h._go('soar'); h.shadow.visible = false; h.path.hide(); } // hawk: drop any dive telegraph
+  else h._go('lurk');
+}
+/** Match the number of bass and hawks (and the snake) to twists.k; extra hunters are built once, on demand. */
+function syncHunters() {
+  const k = twists.k;
+  if (bassModels) while (basses.length < k.bassCount) makeBass(cloneModel(bassModels.gltf), cloneModel(bassModels.lavaGltf));
+  if (hawkModels) while (hawks.length < k.hawkCount) makeHawk(cloneModel(hawkModels.gltf), cloneModel(hawkModels.lavaGltf));
+  basses.forEach((b, i) => setHunter(b, i < k.bassCount));
+  hawks.forEach((h, i) => setHunter(h, i < k.hawkCount));
+  if (snake) { snake.on = k.predators; if (!k.predators) snake.root.visible = false; }
+}
+function applyTwists() {
+  const k = twists.k;
+  lilyPads.setSizeMul(k.padSize);
+  lilyPads.weightMul = k.weight;
+  bugs?.setMul(k.bugMul);
+  syncHunters();
+  renderTwistPickers();
+  window.__twistSet = twists.ids.join(',') || 'none';
+}
+twists.onChange = applyTwists;
+
 // Snake: lurks in the bank grass, eats a frog that stands on the shore too long.
 let snake = null;
 const snakeFrogs = []; // [{ st, safe }] player + rivals, refilled in place each frame
 Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).then(([gltf, lavaGltf]) => {
   snake = new Snake(gltf, pond, reeds, lavaGltf);
+  snake.on = twists.k.predators;
   scene.add(snake.root);
   snake.onEat = (st) => {
     if (net.role === 'client') return; // the host decides who's eaten
@@ -874,8 +926,9 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
   window.__snake = snake;
   warmShaders();
 }).catch(err => console.error('Failed to load snake.glb', err));
-Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
-  hawk = new Hawk(gltf, pond, lavaGltf);
+function makeHawk(gltf, lavaGltf) {
+  const hawk = new Hawk(gltf, pond, lavaGltf);
+  hawk.prey = null; hawk.on = true;
   hawk.viewer = camera;
   hawk.onScreech = () => { hawkScreech(); rivalsShout('hawk'); };
   hawk.light = keyLight;
@@ -887,10 +940,10 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
   };
   hawk.onGrab = () => {
     if (net.role === 'client') return; // the host decides who's carried off
-    const bot = hawkPrey?.bot;
+    const bot = hawk.prey?.bot;
     if (bot) {
       if (!bot.coughed) rivals.coughUp(bot);
-      bot.eaten = bot.carried = true; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
+      bot.eaten = bot.carried = true; bot.carrier = hawk; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
       return;
     }
     // Snatched: ceil(25%) of the bugs burst out; the frog rides in the talons until the hawk is off-screen.
@@ -899,16 +952,25 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
     playerDied('hawk');
     frogState.eaten = true;
     frogState.carried = true;
+    frogState.carrier = hawk;
     frogState.camHold = true; // camera freezes in place and watches the hawk leave, until respawn
     frogState.respawnT = Infinity;
     frogState.vel.set(0, 0, 0);
   };
   hawk.onDone = (caught) => {
     if (net.role === 'client') return;
-    for (const b of rivals?.bots ?? []) if (b.carried) { b.carried = false; b.root.visible = false; b.respawnT = 0.8; }
-    if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
+    for (const b of rivals?.bots ?? []) if (b.carried && (b.carrier ?? hawk) === hawk) { b.carried = false; b.carrier = null; b.root.visible = false; b.respawnT = 0.8; }
+    if (caught && frogState.carried && (frogState.carrier ?? hawk) === hawk) { frogState.carried = false; frogState.carrier = null; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
-  window.__hawk = hawk;
+  hawks.push(hawk);
+  addEdgeTarget({ pos: hawk.root.position, color: '#e8e2d0', label: '🦅', active: () => hawk.on && hawk.root.visible });
+  return hawk;
+}
+Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(([gltf, lavaGltf]) => {
+  hawkModels = { gltf, lavaGltf };
+  hawk = makeHawk(gltf, lavaGltf);
+  window.__hawk = hawk; window.__hawks = hawks;
+  syncHunters();
   warmShaders();
 }).catch(err => console.error('Failed to load hawk.glb', err));
 loader.load(
@@ -917,15 +979,16 @@ loader.load(
     frogRoot = gltf.scene;
     rivals = new Rivals(frogRoot, {
       scene, pond, lilyPads,
-      physics: { FLING, GRAVITY, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor,
+      physics: { FLING, get GRAVITY() { return gravity(); }, airMul: () => twists.k.airtime, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor,
         flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7 },
       getBugs: () => bugs,
       getSparkle: () => sparkle,
       coughBubble: () => coughBubble,
-      hawkTalons: (out) => hawk?.talons(out),
+      hawkTalons: (out, b) => (b?.carrier ?? hawk)?.talons(out),
       onLand: (lp, amp) => { padRipples.land(lp.x, lp.z, lp.r, amp / 0.15); pond.addRipple(lp.x, lp.z, amp * 0.5); },
       onLandShore: (b) => landOnShore(b, b.fc.mass),
+      padBounce: (b, vy) => padBounce(b, vy),
       speedSkip: (b) => speedSkip(b),
       burn: frogBurn, burnFloat: (b, dt) => burnFloat(b, dt),
       onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
@@ -1184,16 +1247,32 @@ function computeLaunchVelocity(pullVec, power) {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   // Each burning arrow showing adds +15% launch power.
   const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
-  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider;
+  // Gravity twists stretch or squash the airtime but keep the hop's distance (speed ÷ the same factor).
+  const air = twists.k.airtime;
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider / air;
   const dir = pullVec.clone().normalize();
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
-  const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft;
+  const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft * air;
   // Cover the original distance over this hop's airtime, with more speed at release.
   const hSpeed = averageSpeed * airtime / dragDistanceFactor(airtime);
-  return new THREE.Vector3(dir.x * hSpeed, GRAVITY * airtime / 2, dir.z * hSpeed);
+  return new THREE.Vector3(dir.x * hSpeed, gravity() * airtime / 2, dir.z * hSpeed);
+}
+
+// Bouncy Pads twist: a hard landing springs the frog straight back up off the same pad, a little
+// lower each time, until the bounce is too small (then it sticks as usual). Shared with the bots.
+const BOUNCE_MIN = 3.2; // m/s of fall below which a pad stops bouncing the frog
+function padBounce(st, fallVy) {
+  const up = -fallVy * twists.k.bounce;
+  st.rebounding = up > BOUNCE_MIN;
+  if (!st.rebounding) return false;
+  st.vel.set(0, up, 0);
+  st.isAirborne = true;
+  st.squashY = 0.6; // deep squash, then the spring flings it up
+  return true;
 }
 
 function launchFrog(vel) {
+  frogState.rebounding = false;
   frogState.launchHSpeed = Math.hypot(vel.x, vel.z);
   frogState.vel.copy(vel);
   frogState.isAirborne = true;
@@ -1238,6 +1317,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   (bugModelCache[def.model] ??= loader.loadAsync(def.model)).then(gltf => ({ key, def, gltf }))
 )).then(kinds => {
   bugs = new Bugs(kinds, lilyPads);
+  bugs.setMul(twists.k.bugMul);
   scene.add(bugs.group);
   initSparkle(kinds.find(k => k.key === 'sparklebug'));
   const templates = new Map();
@@ -1334,11 +1414,16 @@ function tongueBusy() {
   return frogController.tongueAnim.active || frogController.tonguePin.active || frogController.tonguePin.retracting;
 }
 
+// Power-up Frenzy twist: a plain bug grants one of the bug power-ups at random.
+const FRENZY_POOL = Object.values(BUG_TYPES).map(d => d.powerUp).filter(Boolean);
+const frenzyPowerUp = () => FRENZY_POOL[Math.floor(Math.random() * FRENZY_POOL.length)];
+
 // Space snatch: extra bugs in tongue range ride along on the current dart and are eaten when it hits.
 const snatchQueue = [], _inReach = [];
 function swallow(bug) {
   frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
-  if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
+  const pu = bug.def.powerUp ?? (twists.k.frenzy ? frenzyPowerUp() : null); // Power-up Frenzy: plain bugs grant one too
+  if (pu) powerUps.grant(pu, { frogController, frogState, bug });
   if (net.role === 'client') claimBug(bug);
   else bugs.eat(bug, frogState.pos);
   eatenKinds.push(bug.kind);
@@ -1662,7 +1747,7 @@ function animate(now) {
 
     // 3. Airborne Flight & Bouncy Ground Landing Physics
     if (frogState.isAirborne) {
-      frogState.vel.y -= GRAVITY * dt;
+      frogState.vel.y -= gravity() * dt;
       frogState.pos.y += frogState.vel.y * dt;
       const travel = dragDistanceFactor(dt);
       frogState.pos.x += frogState.vel.x * travel;
@@ -1735,10 +1820,13 @@ function animate(now) {
           camShake = Math.max(camShake, parseFloat(camShakeSlider.value) * (0.08 + Math.min(1, Math.abs(frogState.vel.y) / 12) * 0.22)); // landing thump, × camera-tab slider
         }
         const impact = Math.min(Math.abs(frogState.vel.y) / 10, 1);
+        const fallVy = frogState.vel.y, rebound = frogState.rebounding;
         frogState.vel.set(0, 0, 0);
         frogState.isAirborne = false;
         frogState.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
-        if (net.role !== 'client') combat?.landOn(combatFrogs[0], combatFrogs); // shared pad: hit everyone already here
+        // Shared pad: hit everyone already here (a Bouncy Pads rebound lands on the same pad: no second stomp).
+        if (net.role !== 'client' && !rebound) combat?.landOn(combatFrogs[0], combatFrogs);
+        padBounce(frogState, fallVy);
         }
       }
     } else if (!frogState.isPulling) {
@@ -1857,14 +1945,17 @@ function animate(now) {
     else {
       preyView(playerPrey, frogState, safe);
       for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
-      if (bass && (bass.state === 'lurk' || !bassPrey)) bassPrey = pickBassPrey();
-      if (hawk && (hawk.state === 'soar' || !hawkPrey)) hawkPrey = pickHawkPrey();
+      for (const b of basses) if (b.on && (b.state === 'lurk' || !b.prey)) b.prey = pickBassPrey(b);
+      for (const h of hawks) if (h.on && (h.state === 'soar' || !h.prey)) h.prey = pickHawkPrey(h);
     }
     // Never bite a frog that's still dazed: call off a strike already lined up on it.
-    if (bassPrey?.stunned && !bassPrey.bassReady && (bass.state === 'stalk' || bass.state === 'warn')) { bass.onWarnCancel?.(); bass._go('lurk'); }
-    if (bass) bass.setLava(theme.lavaMix > 0.5);
-    if (hawk) hawk.setLava(theme.lavaMix > 0.5);
-    if (snake) {
+    for (const b of basses) {
+      if (!b.on) continue;
+      if (b.prey?.stunned && !b.prey.bassReady && (b.state === 'stalk' || b.state === 'warn')) { b.onWarnCancel?.(); b._go('lurk'); }
+      b.setLava(theme.lavaMix > 0.5);
+    }
+    for (const h of hawks) if (h.on) h.setLava(theme.lavaMix > 0.5);
+    if (snake && snake.on !== false) {
       snake.setLava(theme.lavaMix > 0.5);
       (snakeFrogs[0] ??= { st: frogState }).safe = safe;
       if (rivals) for (let i = 0; i < rivals.bots.length; i++) {
@@ -1874,15 +1965,17 @@ function animate(now) {
       snakeFrogs.length = (rivals ? rivals.bots.length : 0) + 1;
       snake.update(dt, snakeFrogs);
     }
-    if (bassPrey) bass.update(dt, bassPrey, lilyPads);
-    if (bass) {
-      // Lava: the fish churns the surface above it (stronger the shallower it swims).
-      const under = pond.waterLevel - bass.pos.y;
-      pond.setFish(bass.pos.x, bass.pos.z, theme.lavaMix > 0 && under > -0.5 ? 0.75 + 0.25 * Math.max(0, 1 - under / 4) : 0, dt);
+    for (const b of basses) if (b.on && b.prey) b.update(dt, b.prey, lilyPads);
+    { // Lava: the first active fish churns the surface above it (stronger the shallower it swims).
+      const f = basses.find(b => b.on);
+      const under = f ? pond.waterLevel - f.pos.y : 99;
+      pond.setFish(f?.pos.x ?? 0, f?.pos.z ?? 0, f && theme.lavaMix > 0 && under > -0.5 ? 0.75 + 0.25 * Math.max(0, 1 - under / 4) : 0, dt);
     }
-    if (hawkPrey) hawk.update(dt, hawkPrey, lilyPads, bass ? bass.state !== 'lurk' : false, timeScale);
-    if (frogState.carried && hawk) {
-      hawk.talons(frogState.pos);
+    const bassBusy = basses.some(b => b.on && b.state !== 'lurk');
+    for (const h of hawks) if (h.on && h.prey) h.update(dt, h.prey, lilyPads, bassBusy, timeScale);
+    const carrier = frogState.carrier ?? hawk;
+    if (frogState.carried && carrier) {
+      carrier.talons(frogState.pos);
       frogState.pos.y -= 0.3;
       frogState.prevPos.copy(frogState.pos);
     }
@@ -2056,7 +2149,7 @@ function animate(now) {
     camera.position.z += (dz / d * 1.4 + dx / d * sway) * whirlTug;
     camera.position.y -= 1.2 * whirlTug;
   }
-  hawk?.renderShadow(renderer);
+  for (const h of hawks) if (h.on) h.renderShadow(renderer);
   renderShopPreview();
   if (net.role === 'host') hostNetTick(rawDt);
   else if (net.role === 'client') { poseFromPuppet(); clientNetTick(rawDt); }
@@ -2244,7 +2337,6 @@ let rivals = null;
 const playerBody = { x: 0, z: 0, mass: 1, grounded: false };
 const loadBodies = [playerBody];
 const playerPrey = { pos: frogState.pos, bot: null };
-let bassPrey = null, hawkPrey = null;
 // Hazard priorities: holding a pull-back too long, or just stomped, makes you the target.
 const PULL_HUNT = 1.0;      // s of pull-back before hazards prefer you
 const BASS_AFTER_STUN = 0.5; // s after a stun before the bass commits (+0.5 s warn → bite ≥ 1 s after)
@@ -2262,9 +2354,11 @@ function preyView(v, f, safe) {
   v.available = !f.eaten && !f.inWater && !safe;
   v.count = (f.fc ?? frogController)?.bugsEaten ?? 0;
 }
-/** Bass: whoever is splashing in the water, else whoever has loitered longest. */
-function pickBassPrey() {
-  const score = p => p.inWater ? 1e6 : p.padIndex < 0 ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
+/** Is prey p already another active hunter's in `list`? (Double Bass / Hawk Season split up.) */
+const takenBy = (list, self, p) => list.some(o => o !== self && o.on && o.prey === p);
+/** Bass: whoever is splashing in the water, else whoever has loitered longest (not another bass's). */
+function pickBassPrey(self) {
+  const score = p => takenBy(basses, self, p) ? -2 : p.inWater ? 1e6 : p.padIndex < 0 ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
   let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
     const s = score(b.prey);
@@ -2272,9 +2366,9 @@ function pickBassPrey() {
   }
   return best;
 }
-/** Hawk: the leader (most bugs) among frogs it can actually grab; ties keep the player. */
-function pickHawkPrey() {
-  const score = p => !p.available ? -1 : p.pullHunt ? 1e6 : p.count;
+/** Hawk: the leader (most bugs) among frogs it can actually grab (not another hawk's); ties keep the player. */
+function pickHawkPrey(self) {
+  const score = p => takenBy(hawks, self, p) ? -2 : !p.available ? -1 : p.pullHunt ? 1e6 : p.count;
   let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
     const p = b.prey, s = score(p);
@@ -2415,7 +2509,8 @@ function respawnFrog() {
   frogState.inWater = false;
   frogBurn.reset(frogState);
   frogState.eaten = false;
-  frogState.carried = false;
+  frogState.carried = false; frogState.carrier = null; frogState.eatenBy = null;
+  frogState.rebounding = false;
   frogState.stunT = frogState.puffT = 0;
   frogState.puffSaved = frogState.puffedOff = false;
   frogState.camHold = false;
@@ -3068,12 +3163,7 @@ function addEdgeTarget(t) {
 function initEdgeArrows() {
   for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && (!b.eaten || b.netPuppet) });
 }
-let hawkArrowAdded = false;
-function updateEdgeArrows() {
-  if (!hawkArrowAdded && hawk) {
-    hawkArrowAdded = true;
-    addEdgeTarget({ pos: hawk.root.position, color: '#e8e2d0', label: '🦅', active: () => hawk.root.visible });
-  }
+function updateEdgeArrows() { // (each hawk adds its own arrow in makeHawk)
   const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
   for (const t of edgeTargets) {
     let show = !roundFrozen && (!t.active || t.active());
@@ -3337,11 +3427,47 @@ document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', ()
 const setupEl = document.getElementById('setup');
 const SETUP_KEY = 'fff.roundSetup';
 const setup = (() => {
-  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal') };
+  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal'), twists: [] };
   try { const v = JSON.parse(localStorage.getItem(SETUP_KEY)); if (v) Object.assign(d, v); } catch {}
   d.count = Math.min(Math.max(d.count | 0, 3), RIVAL_DEFS.length);
+  if (!Array.isArray(d.twists)) d.twists = [];
   return d;
 })();
+const saveSetup = () => { try { localStorage.setItem(SETUP_KEY, JSON.stringify(setup)); } catch { /* storage blocked */ } };
+/**
+ * Twist chips: Round Setup picks the set for the next match (setup.twists); the Debug tab
+ * toggles the live set mid-match. Both save to setup.twists. Online, only the host's set counts.
+ */
+function renderTwistChips(el, live) {
+  if (!el) return;
+  const on = live ? twists.ids : setup.twists;
+  el.innerHTML = '';
+  for (const t of TWISTS) {
+    const b = document.createElement('button');
+    const isOn = on.includes(t.id);
+    b.textContent = t.name;
+    b.title = `${t.blurb} (${RARITY[t.rarity].label})`;
+    b.className = t.rarity;
+    b.classList.toggle('on', isOn);
+    b.classList.toggle('blocked', !isOn && clashes(t.id, on));
+    b.onclick = () => {
+      if (net.role === 'client') return; // the host picks the twists
+      if (live) {
+        setup.twists = twists.toggle(t.id).slice();
+        if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids });
+      } else {
+        setup.twists = isOn ? setup.twists.filter(o => o !== t.id) : [...setup.twists.filter(o => !clashes(t.id, [o])), t.id];
+        renderTwistPickers();
+      }
+      saveSetup();
+    };
+    el.appendChild(b);
+  }
+}
+function renderTwistPickers() {
+  renderTwistChips(document.getElementById('setupTwists'), false);
+  renderTwistChips(document.getElementById('debugTwists'), true);
+}
 function renderSetup() {
   const countEl = document.getElementById('setupCount');
   countEl.innerHTML = '';
@@ -3366,6 +3492,7 @@ function renderSetup() {
     }
     botsEl.appendChild(row);
   });
+  renderTwistPickers();
 }
 /** Drop the unused rivals from every per-frog list (once per page: Quit reloads). */
 function applyRoster() {
@@ -3388,8 +3515,9 @@ document.getElementById('btnPlay').addEventListener('click', () => {
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
 document.getElementById('btnSetupStart').addEventListener('click', () => {
   if (!rivals) return; // frogs still loading
-  localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+  saveSetup();
   setupEl.hidden = true;
+  twists.set(setup.twists); // before the reset, so pads/bugs/hunters start the match twisted
   applyRoster();
   rivals.reset(frogState);
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
@@ -3577,12 +3705,13 @@ joinCodeEl.addEventListener('input', () => {
   if (j) { document.getElementById('btnOnline').click(); joinCodeEl.value = j; goOnline(j); }
 }
 
-function startMatch(count, levels) {
+function startMatch(count, levels, twistIds = setup.twists) {
   setup.count = count;
   if (levels) setup.levels = levels;
   onlineEl.hidden = true;
   setupEl.hidden = true;
   titleEl.hidden = true;
+  twists.set(twistIds); // the host's twists (friends get them with 'start')
   applyRoster();
   rivals.reset(frogState);
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
@@ -3615,14 +3744,14 @@ onlineStartBtn.addEventListener('click', () => {
   const count = Math.min(RIVAL_DEFS.length, Math.max(netCount, maxSeat));
   startMatch(count);
   syncHumanSeats();
-  net.send({ t: 'start', count, levels: setup.levels });
+  net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids });
 });
 net.on('roster', () => {
   renderLobbyPlayers();
   sendProfiles(); // new friends get everyone's names; leavers' go
   if (net.role === 'host' && netMatchStarted) {
     syncHumanSeats();
-    net.send({ t: 'start', count: setup.count, levels: setup.levels }); // late joiners hop in
+    net.send({ t: 'start', count: setup.count, levels: setup.levels, twists: twists.ids }); // late joiners hop in
   }
 });
 const fin = (...v) => v.every(Number.isFinite);
@@ -3746,10 +3875,12 @@ let clockOff = null; // local ms - host ms, from the fastest-arriving snapshots
 let lastSnapAt = 0, hostAway = false;
 net.on('start', (m) => {
   if (net.role !== 'client' || netMatchStarted || !rivals) return;
-  startMatch(m.count, m.levels);
+  startMatch(m.count, m.levels, Array.isArray(m.twists) ? m.twists : []);
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
   frogBurn.start = () => {}; // fire follows the host's burning flag (see applyPuppet)
 });
+// The host flipped a twist mid-match (Debug tab): play by the same rules.
+net.on('twists', (m) => { if (net.role === 'client' && Array.isArray(m.ids)) twists.set(m.ids); });
 const padTarget = [];
 let bugTarget = [];
 net.on('snap', (m) => {
@@ -4064,8 +4195,10 @@ function puppetBugs(dt) {
 const preyIndex = (prey, preys) => { const i = preys.indexOf(prey); return i; };
 function hazardSnapshot(frogs, preys) {
   const hz = {};
-  if (hawk) { hz.hk = encodeFields(hawk); hz.hp = preyIndex(hawkPrey, preys); }
-  if (bass) { hz.bs = encodeFields(bass); hz.bp = preyIndex(bassPrey, preys); }
+  // One entry per hunter that's on (Double Bass / Hawk Season send two).
+  hz.hk = []; hz.hp = []; hz.bs = []; hz.bp = [];
+  for (const h of hawks) if (h.on) { hz.hk.push(encodeFields(h)); hz.hp.push(preyIndex(h.prey, preys)); }
+  for (const b of basses) if (b.on) { hz.bs.push(encodeFields(b)); hz.bp.push(preyIndex(b.prey, preys)); }
   if (snake) { hz.sn = encodeFields(snake); hz.sv = snake.root.visible; hz.sp = snake.prey ? frogs.indexOf(snake.prey) : -1; }
   hz.wp = encodeFields(whirlpool);
   hz.er = encodeFields(eruption);
@@ -4094,17 +4227,20 @@ function proxyFor(li) {
 }
 let lastHz = null;
 function mirrorPrey() {
-  if (!lastHz) { bassPrey = hawkPrey = null; return; }
-  bassPrey = lastHz.bp >= 0 ? proxyFor(hostIndex(lastHz.bp)) : null;
-  hawkPrey = lastHz.hp >= 0 ? proxyFor(hostIndex(lastHz.hp)) : null;
+  const on = list => list.filter(h => h.on);
+  on(basses).forEach((b, i) => { const k = lastHz?.bp?.[i] ?? -1; b.prey = k >= 0 ? proxyFor(hostIndex(k)) : null; });
+  on(hawks).forEach((h, i) => { const k = lastHz?.hp?.[i] ?? -1; h.prey = k >= 0 ? proxyFor(hostIndex(k)) : null; });
+  if (!lastHz) return;
   if (snake && lastHz.sp >= 0) snake.prey = proxyFor(hostIndex(lastHz.sp));
 }
 function applyHazards(hz) {
   lastHz = hz;
   if (!netMatchStarted) return;
-  if (hawk && hz.hk) {
+  hawks.filter(h => h.on).forEach((hawk, i) => {
+    const d = hz.hk?.[i];
+    if (!d) return;
     const was = hawk.state;
-    applyFields(hawk, hz.hk, hazardEase);
+    applyFields(hawk, d, hazardEase);
     // The dive telegraph (pad shadow + path) is drawn when the hawk enters 'mark'; copied state skips that.
     if (hawk.state === 'mark' && was !== 'mark' && hawk.target) {
       hawk.shadow.visible = true;
@@ -4113,8 +4249,8 @@ function applyHazards(hz) {
       else hawk.entry = null; // its own update places the path next frame
     }
     else if (hawk.state === 'soar' && was !== 'soar') { hawk.shadow.visible = false; hawk.path.hide(); }
-  }
-  if (bass && hz.bs) applyFields(bass, hz.bs, hazardEase);
+  });
+  basses.filter(b => b.on).forEach((b, i) => { if (hz.bs?.[i]) applyFields(b, hz.bs[i], hazardEase); });
   if (snake && hz.sn) {
     applyFields(snake, hz.sn, hazardEase);
     snake.root.visible = !!hz.sv;

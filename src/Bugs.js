@@ -24,8 +24,36 @@ export class Bugs {
     };
     this.group = new THREE.Group();
     this.bugs = [];
+    this.kinds = kinds;
+    this.mul = 1;
     for (const k of kinds) {
       for (let i = 0; i < (k.def.count ?? 1); i++) this.bugs.push(this._make(k));
+    }
+  }
+
+  /**
+   * Twists (Swarm): keep round(count × mul) of each kind in play (the sparklebug stays single).
+   * Extra bugs are cloned once, appended in kind order (so host and friends index them alike),
+   * and parked as `dormant` when the multiplier drops again.
+   */
+  setMul(mul) {
+    this.mul = mul;
+    for (const k of this.kinds) {
+      const want = k.key === 'sparklebug' ? (k.def.count ?? 1) : Math.max(1, Math.round((k.def.count ?? 1) * mul));
+      let have = 0;
+      for (const b of this.bugs) if (b.kind === k.key) have++;
+      for (; have < want; have++) this.bugs.push(this._make(k));
+      let n = 0;
+      for (const b of this.bugs) {
+        if (b.kind !== k.key) continue;
+        const sleep = n++ >= want;
+        if (sleep && !b.dormant) {
+          b.alive = b.mesh.visible = false; b.targeted = false; b.hover = null; b.drawn = false;
+          b.pad = null; b.padIndex = -1; b.flying = false;
+        }
+        if (!sleep && b.dormant) b.respawnT = Math.random() * 2; // wake up staggered
+        b.dormant = sleep;
+      }
     }
   }
 
@@ -129,6 +157,7 @@ export class Bugs {
   /** `magnet`: optional { pos, radius } — live bugs inside it are drawn straight to `pos`. */
   update(dt, frogPad = -1, magnet = null) {
     for (const b of this.bugs) {
+      if (b.dormant) continue; // parked extra (Swarm off)
       // Pads with a frog on them at round start (blockPads + blockAt): any bug there, in any state, re-perches elsewhere.
       if (b.alive && this.blockPads?.size && (this.blockPads.has(b.padIndex) || this._nearBlock(b.mesh.position))) {
         b.alive = b.mesh.visible = false; b.pad = null; b.padIndex = -1; b.respawnT = 0;
@@ -289,7 +318,7 @@ export class Bugs {
     for (let k = 0; k < n; k++) {
       let pick = null, far = -1;
       for (const b of this.bugs) {
-        if (b.targeted || b.released) continue;
+        if (b.targeted || b.released || b.dormant) continue;
         if (!b.alive) { pick = b; break; }
         const d = b.mesh.position.distanceToSquared(pos);
         if (d > far) { far = d; pick = b; }
