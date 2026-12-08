@@ -33,6 +33,7 @@ export const KNOB_DEFAULTS = Object.freeze({
   predators: true, // false: no bass, hawk or snake at all
   hitShare: 0,    // a stomp takes at least this share of the bugs still in the mouth
   weight: 1,      // × how heavily frogs press on pads (sinking)
+  lava: false,    // the final round boils over into lava (Eruption.js); without it round 3 only boils
   // Sky (weather and light). At most one Sky modifier is live; it also overlays the theme (Sky.js).
   sky: 'clear',   // which Sky look is on
   wind: 0,        // m/s of mean crosswind drift on frogs in flight (gusts add more)
@@ -66,6 +67,8 @@ export const TWISTS = [
     apply: k => { k.hitShare = 0.5; } },
   { id: 'fatFrogs', name: 'Fat Frogs', rarity: 'spicy', blurb: 'Frogs weigh double on pads',
     apply: k => { k.weight *= 2; } },
+  { id: 'eruption', name: 'Eruption', rarity: 'nasty', blurb: 'The final round boils over into lava',
+    apply: k => { k.lava = true; } },
 ];
 
 /**

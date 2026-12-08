@@ -945,6 +945,10 @@ document.body.appendChild(flashEl);
 let flashShown = 0;
 function applyTwists() {
   const k = twists.k;
+  if (eruption.lava !== k.lava) { // the Eruption twist; turned off mid-eruption, the pond goes back to water
+    eruption.lava = k.lava;
+    if (!k.lava && (eruption.p > 0 || eruption.done)) resetEruption(eruption.round);
+  }
   sky.set(k.sky);
   storm.set(k.storm);
   if (!k.storm) rivals && (rivals.dangerPad = -1);

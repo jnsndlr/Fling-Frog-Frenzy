@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { fxSkip } from './fxQuality.js';
 import { BILLBOARD_VS, FIRE_FS, BURN_NOISE } from './FrogBurn.js';
 
-// ERUPTION — the marsh boiling over into lava, one stage per round of the 3-round match:
+// ERUPTION — the marsh heating up over the 3-round match, and boiling over into lava only when
+// the slot rolls the Eruption twist (Modifiers.js, `lava`):
 //   Round 1: plain pond.
 //   Round 2: the water starts boiling at 2:00 (steam, bubbles round ridden pads). No lava.
-//   Round 3: starts boiling; 5 s in, a vent opens every 5 s (6 in all) with a screen shake,
+//   Round 3: starts boiling. Without the twist that's all (a hot, boiling final round).
+//            With it: 5 s in, a vent opens every 5 s (6 in all) with a screen shake,
 //            each pouring lava that spreads from it; a fire sweeps round the shore and burns
 //            the reeds. By 35 s the whole pond is lava (exactly the tuned lava theme) and stays so.
 // Leaves the lava front reaches go up in flames after 1.5 s and a stone pad grows back.
@@ -178,6 +180,7 @@ export class Eruption {
     this.burning = []; // { i, t } leaves on fire (reused objects)
     for (let k = 0; k < 48; k++) this.burning.push({ i: -1, t: 9 });
     this.onVent = null; // (vent) => {} — main.js shakes the camera
+    this.lava = false;  // the Eruption twist: round 3 opens vents and turns to lava
     this.reset(1);
   }
 
@@ -238,7 +241,7 @@ export class Eruption {
       this.boil = target > this.boil ? Math.min(1, this.boil + dt / E.boilFade) : target;
       if (this.round === 3 && elapsed >= boilAt) this.boil = Math.max(this.boil, 0.6); // round 3 starts on the boil
     }
-    if (this.round >= 3 && !this.done) {
+    if (this.round >= 3 && this.lava && !this.done) {
       this.p = Math.min(1, Math.max(0, (elapsed - E.ventStart) / E.transition));
       for (let i = 0; i < MAX_VENTS && i < E.vents; i++) {
         const v = this.vents[i];
