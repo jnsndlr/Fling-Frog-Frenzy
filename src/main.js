@@ -1592,7 +1592,8 @@ function animate(now) {
     if (intro) blockIntroPads();
     if (net.role === 'client') puppetBugs(dt);
     else bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
-    if (frogController && !intro && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
+    // Auto-eat only once settled (on a pad or the shore); in the air it's Space's job.
+    if (frogController && !intro && !frogState.isAirborne && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
     }
   }
