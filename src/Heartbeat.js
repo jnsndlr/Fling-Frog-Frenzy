@@ -19,7 +19,7 @@ function context() {
 
 // --- Volume buses (Settings > Audio): every sound routes through one of these.
 const VOL_KEY = 'fff-volumes';
-const volumes = { music: 1, announcer: 1, enemies: 1, sfx: 1 };
+const volumes = { music: 0.3, announcer: 1, enemies: 1, sfx: 0.5 };
 try { Object.assign(volumes, JSON.parse(localStorage.getItem(VOL_KEY)) || {}); } catch { /* defaults */ }
 const buses = { announcer: null, enemies: null, sfx: null };
 const MUSIC_BASE = 0.55;
