@@ -44,14 +44,19 @@ export const RIVAL_DEFS = [
 ];
 
 /**
- * Per-bot skill levels (picked on the round setup screen). Each multiplies the matching
- * DIFFICULTY knob for that bot; 'normal' is the classic tuning (all 1).
+ * Per-bot skill levels (picked on the round setup screen). Every level runs the SAME brain:
+ * the same pad scoring, stomps, puffs, sparkle chases and personality weights. A level only
+ * turns three dials, each a multiplier on the matching DIFFICULTY knobs ('normal' = all 1):
+ *   react — how fast it responds: tongue snap delay, time between snaps, puff reaction.
+ *   aim   — how accurate it is: everyday aim error, botched-fling chance, pad-choice noise.
+ *   plan  — how fast it re-plans: think time between hops.
+ * Don't add a per-level switch that turns a behaviour on or off; scale one of these instead.
  */
 export const SKILL_LEVELS = {
-  easy:   { label: 'Easy',   missChance: 1.5,  aimErrMul: 1.4,  thinkMul: 1.3,  reachMul: 0.9,  snapDelay: 1.4,  eatCooldown: 1.3, choiceNoise: 1.5 },
-  normal: { label: 'Normal', missChance: 1,    aimErrMul: 1,    thinkMul: 1,    reachMul: 1,    snapDelay: 1,    eatCooldown: 1,   choiceNoise: 1 },
-  hard:   { label: 'Hard',   missChance: 0.6,  aimErrMul: 0.7,  thinkMul: 0.8,  reachMul: 1.12, snapDelay: 0.7,  eatCooldown: 0.8, choiceNoise: 0.6 },
-  brutal: { label: 'Brutal', missChance: 0.3,  aimErrMul: 0.45, thinkMul: 0.62, reachMul: 1.25, snapDelay: 0.45, eatCooldown: 0.6, choiceNoise: 0.3 },
+  easy:   { label: 'Easy',   react: 1.4,  aim: 1.5,  plan: 1.3 },
+  normal: { label: 'Normal', react: 1,    aim: 1,    plan: 1 },
+  hard:   { label: 'Hard',   react: 0.75, aim: 0.65, plan: 0.8 },
+  brutal: { label: 'Brutal', react: 0.5,  aim: 0.35, plan: 0.62 },
 };
 
 /**
@@ -65,14 +70,22 @@ export const DIFFICULTY = {
   missAngle: 0.25,   // botched fling: up to this many radians sideways
   aimErrMul: 1.5,    // scales each bot's everyday aimErr
   thinkMul: 1.7,     // scales think/hesitation time between hops
-  reachMul: 0.75,    // tongue reach vs the player's
+  reachMul: 0.75,    // tongue reach vs the player's (same at every level)
   snapDelay: 0.45,   // s a bot waits after a bug comes into reach before snapping
   eatCooldown: 0.5,  // s between bot tongue snaps
+  puffDelay: 0.12,   // s from spotting a falling stomper to deciding whether to puff
   choiceNoise: 2.2,  // random noise in pad choice (higher = less optimal picks)
 };
 
+/** Which skill dial scales each DIFFICULTY knob (knobs not listed are the same at every level). */
+const KNOB_DIAL = {
+  snapDelay: 'react', eatCooldown: 'react', puffDelay: 'react',
+  aimErrMul: 'aim', missChance: 'aim', choiceNoise: 'aim',
+  thinkMul: 'plan',
+};
+
 /** DIFFICULTY knob k scaled by bot b's skill level. */
-const dk = (b, k) => DIFFICULTY[k] * (b.skill?.[k] ?? 1);
+const dk = (b, k) => DIFFICULTY[k] * (b.skill?.[KNOB_DIAL[k]] ?? 1);
 
 const WATER_RESPAWN_TIME = 2.5;
 const COUGH_TIME = 0.5;
@@ -132,6 +145,7 @@ export class Rivals {
       padIndex: -1, landPad: -1, launchPad: -1, capturePad: -1, targetPad: -1, centerSlide: false,
       idlePad: -1, idleT: 0, graceT: 0, respawnT: 0,
       thinkT: 1 + index * 0.4, deathX: null, deathZ: null, windupT: 0, launchVel: new THREE.Vector3(),
+      mood: { grudge: new Map(), behind: 0 }, // grudges + comeback (stack rank #4): see _moodPull
       eatenKinds: [], shownSize: 1, gulpPulse: 0, rideX: 0, rideZ: 0,
       body: { x: 0, z: 0, mass: 1, grounded: false },
     };
@@ -324,6 +338,7 @@ export class Rivals {
         // Stompers hunt from afar: drift toward frogs worth stomping.
         if (w.stomp > 0 && f.count > 0 && this._canStomp(b, f)) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
         if (f === leader && leader.count > 0) s += w.leader * near;
+        s += this._moodPull(b, f, fd);
       }
       if (s > bestS) { bestS = s; best = i; }
     }
@@ -351,6 +366,16 @@ export class Rivals {
     b.windupT = WINDUP;
     b.yaw = a;
     return true;
+  }
+
+  /**
+   * Extra pull toward frog f (at distance fd from the pad being scored) from this bot's mood.
+   * The slot for grudges (revenge on whoever stomped it) and comeback mode (hunt the leader,
+   * take riskier hops when far behind): docs/DESIGN.md stack rank #4. Mood must work the same at
+   * every skill level, like the rest of the brain. b.mood = { grudge: Map(frog -> heat), behind }.
+   */
+  _moodPull(b, f, fd) { // eslint-disable-line no-unused-vars
+    return 0;
   }
 
   /** SPARKLEBUG pull for this bot's personality: { x, z, r, w, exact } or null. */
@@ -598,7 +623,10 @@ export class Rivals {
       if (!s || s === b || !s.isAirborne || s.vel.y >= 0) continue;
       if (Math.hypot(s.pos.x - b.pos.x, s.pos.z - b.pos.z) < 3 && s.pos.y - b.pos.y < 3.5) { threat = true; break; }
     }
-    if (!threat && !sinking) return;
+    if (!threat && !sinking) { b.threatT = 0; return; }
+    // Reaction time: easier bots notice later (sometimes too late, the stomper has landed).
+    if ((b.threatT = (b.threatT ?? 0) + dt) < dk(b, 'puffDelay')) return;
+    b.threatT = 0;
     b.puffRollT = 0.6; // one roll per threat window
     if (Math.random() < b.def.puff) this.onPuff(b, sinking && !threat);
   }
