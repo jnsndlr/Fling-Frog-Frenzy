@@ -2741,9 +2741,6 @@ function firePhaseEvents(elapsed) {
   }
 }
 const roundEndListeners = [];
-phaseListeners.push((phase) => {
-  if (phase.id === 'lava') voices.call('q-eruption', { cut: true });
-});
 /** Round-start callouts: "ROUND TWO!" / "FINAL ROUND!" / "EXHIBITION ROUND!", "FLING!", then the Documentarian. */
 // --- Player bookkeeping for the narrator ---
 let roundDeaths = 0, roundStomps = 0, lastStompAt = -99, skippedThisRound = false, lastDeathCause = null, trailedBy = 0;
