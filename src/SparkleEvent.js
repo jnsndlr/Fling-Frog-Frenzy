@@ -52,6 +52,7 @@ export class SparkleEvent {
     // BugTrail reads these fields off a "bug".
     this.alive = false; this.targeted = false; this.vel = new THREE.Vector3();
     this.padIndex = -1; this.flying = false; this.t = 0; this.pending = -1;
+    this.prevPad = -1; this.leftAt = -1e9; // last perch and when it left (online catch grace)
     this.wasAir = new Map(); // frog -> airborne last frame (a fresh nearby landing spooks it)
     this.onCatch = null; // (frog) => {} with frog = a scoreFrogs entry
   }
@@ -66,7 +67,37 @@ export class SparkleEvent {
   reset() {
     this.alive = this.mesh.visible = false;
     this.pending = -1; this.padIndex = -1; this.flying = false;
+    this.prevPad = -1; this.leftAt = -1e9;
     this.light.intensity = 0;
+  }
+
+  /** Did it sit on pad i just now (still there, or left within `graceMs`)? Online catches arrive late. */
+  perchedOn(i, graceMs) {
+    if (!this.alive) return false;
+    if (!this.flying && this.padIndex === i) return true;
+    return this.prevPad === i && performance.now() - this.leftAt < graceMs;
+  }
+
+  /** Online friend: draw the host's sparklebug. `e` = [x, y, z, flying, padIndex, yaw] or 0 when gone. */
+  puppet(dt, time, e) {
+    this.trail.update(dt, this);
+    if (!e) {
+      if (this.alive) { this.alive = this.mesh.visible = false; this.light.intensity = 0; this.padIndex = -1; }
+      return;
+    }
+    const pos = this.mesh.position;
+    if (!this.alive) { pos.set(e[0], e[1], e[2]); this.alive = this.mesh.visible = true; }
+    _prev.copy(pos);
+    const k = 1 - Math.exp(-20 * dt);
+    pos.x += (e[0] - pos.x) * k; pos.y += (e[1] - pos.y) * k; pos.z += (e[2] - pos.z) * k;
+    this.flying = !!e[3];
+    this.padIndex = e[4];
+    this.mesh.rotation.y = e[5];
+    this.mixer?.update(dt * (this.flying ? 2.2 : 1));
+    this._shimmer(time);
+    if (dt > 0) this.vel.subVectors(pos, _prev).divideScalar(dt);
+    if (this.vel.lengthSq() < 0.01) this.vel.set(0, 0.2, 0);
+    this.light.position.copy(pos);
   }
 
   _spawn(frogs) {
@@ -109,6 +140,7 @@ export class SparkleEvent {
 
   _zip(i) {
     const p = this.pads.pads[i];
+    if (!this.flying && this.padIndex >= 0) { this.prevPad = this.padIndex; this.leftAt = performance.now(); }
     this.padIndex = i;
     this.from = this.mesh.position.clone();
     const d = Math.hypot(p.x - this.from.x, p.z - this.from.z);

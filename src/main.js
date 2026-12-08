@@ -34,7 +34,7 @@ import { Bubbles } from './Bubbles.js';
 import { CoughBubble } from './CoughBubble.js';
 import { Rivals, DIFFICULTY, RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
-import { Combat, puffAmount, PUFF_LOAD } from './Combat.js';
+import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
 import { Snake } from './Snake.js';
@@ -401,6 +401,7 @@ whirlpool.onSwallow = (i, x, z) => {
   pond.addRipple(x, z, 0.25);
   if (theme.lavaMix < 0.5) { splash.emit(x, z, 2.5); waterSplash(); }
   else camShake = Math.max(camShake, 0.2);
+  if (net.role === 'client') return; // the host decides who goes down the drain
   const aboard = (st) => !st.isAirborne && !st.eaten && (st.padIndex === i || st.isPulling && st.launchPad === i || st.inWater && Math.hypot(st.pos.x - x, st.pos.z - z) < 3);
   for (const b of rivals?.bots ?? []) {
     if (!aboard(b)) continue;
@@ -790,6 +791,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
     rivalsShout('bass');
   };
   bass.onClose = (pad, x, z) => {
+    if (net.role === 'client') { if (pad >= 0) lilyPads.hide(pad); return; } // the host decides who's eaten
     const bot = bassPrey?.bot;
     if (bot) {
       const onIt = pad >= 0 && bot.padIndex === pad && !bot.isAirborne && !bot.inWater;
@@ -816,6 +818,7 @@ Promise.all([loader.loadAsync('./bass.glb'), loadLava('./lava-bass.glb')]).then(
   bass.onDone = (pad) => {
     // Bass is back under: regrow the pad, then drop the frog back in once it's there.
     if (pad >= 0) lilyPads.release(pad, 0.6);
+    if (net.role === 'client') return;
     if (frogState.eaten) frogState.respawnT = 1.4;
     for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.4;
   };
@@ -830,6 +833,7 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
   snake = new Snake(gltf, pond, reeds, lavaGltf);
   scene.add(snake.root);
   snake.onEat = (st) => {
+    if (net.role === 'client') return; // the host decides who's eaten
     st.onShore = false;
     if (st !== frogState) {
       if (!st.coughed) rivals.coughUp(st);
@@ -845,6 +849,7 @@ Promise.all([loader.loadAsync('./snake.glb'), loadLava('./lava-snake.glb')]).the
   };
   snake.onWarn = () => rivalsShout('snake');
   snake.onDone = () => {
+    if (net.role === 'client') return;
     if (frogState.eaten && frogState.respawnT === Infinity && !frogState.carried) frogState.respawnT = 1.0;
     for (const b of rivals?.bots ?? []) if (b.eaten && !b.carried && b.respawnT === Infinity) b.respawnT = 1.0;
   };
@@ -863,6 +868,7 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
     camShake = 0.25;
   };
   hawk.onGrab = () => {
+    if (net.role === 'client') return; // the host decides who's carried off
     const bot = hawkPrey?.bot;
     if (bot) {
       if (!bot.coughed) rivals.coughUp(bot);
@@ -880,6 +886,7 @@ Promise.all([loader.loadAsync('./hawk.glb'), loadLava('./lava-hawk.glb')]).then(
     frogState.vel.set(0, 0, 0);
   };
   hawk.onDone = (caught) => {
+    if (net.role === 'client') return;
     for (const b of rivals?.bots ?? []) if (b.carried) { b.carried = false; b.root.visible = false; b.respawnT = 0.8; }
     if (caught && frogState.carried) { frogState.carried = false; frogRoot.visible = false; frogState.respawnT = 0.8; }
   };
@@ -1096,7 +1103,7 @@ const GRAB_RADIUS = 2.8;
 
 canvas.addEventListener('pointerdown', (e) => {
   if (intro) return; // countdown: hands off
-  if (net.role === 'client') { clientPointerDown(e); return; }
+  if (net.role === 'client' && (!netMatchStarted || ownHeld)) return; // the host has your frog (eaten, respawning)
   if (e.button === 2) { puffPlayer(); return; }
   if (isDragging || e.button !== 0 || !frogRoot || !frogController || frogState.inWater || frogBusy()) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
@@ -1124,7 +1131,6 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (net.role === 'client') { clientPointerMove(e); return; }
   if (!isDragging || e.pointerId !== dragPointerId) return;
   const hit = screenToGround(e.clientX, e.clientY, new THREE.Vector3());
   if (!hit) return;
@@ -1142,7 +1148,6 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function endDrag(e) {
-  if (net.role === 'client') { clientPointerUp(e); return; }
   if (!isDragging || e.pointerId !== dragPointerId) return;
   isDragging = false;
   useAimCamera = false;
@@ -1245,12 +1250,17 @@ function sparkleCaught(f) {
   const bot = f.self;
   const fc = bot ? bot.fc : frogController;
   if (!fc) return;
-  for (let k = 0; k < SPARKLE.reward; k++) fc.eatBug(fc.bugMass * (bot ? bot.def.bugMassMul : powerUps.mods.massMul));
+  for (let k = 0; k < SPARKLE.reward; k++) fc.eatBug(fc.bugMass * (bot ? (bot.remote ? 1 : bot.def.bugMassMul) : powerUps.mods.massMul));
+  if (bot) { bot.gulpPulse = 1; rivals?.onBark?.(bot, 'haul'); }
+  sparkleCatchFx(bot ? bot.def.name : null);
+  // Online: friends see who got it (frog index in host order: 0 = host, then each rival).
+  if (net.role === 'host') net.send({ t: 'fx', k: 'spk', f: bot ? rivals.bots.indexOf(bot) + 1 : 0 });
+}
+/** Splash and call for a sparklebug catch; `who` = the catcher's name, or null when it's you. */
+function sparkleCatchFx(who) {
   splash.emit(sparkle.pos.x, sparkle.pos.z, 2.5);
-  if (bot) {
-    bot.gulpPulse = 1;
-    rivals?.onBark?.(bot, 'haul');
-    announce(`${bot.def.name.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true });
+  if (who) {
+    announce(`${who.toUpperCase()} GOT IT!`, `+${SPARKLE.reward} bugs`, { rainbow: true });
     voices.call('call-sparkleeaten', { stale: 1.5 });
   } else {
     for (const p of SPARKLE.powerUps) powerUps.grant(p, { frogController, frogState });
@@ -1311,7 +1321,8 @@ const snatchQueue = [], _inReach = [];
 function swallow(bug) {
   frogController.eatBug((bug.def.mass ?? frogController.bugMass) * powerUps.mods.massMul);
   if (bug.def.powerUp) powerUps.grant(bug.def.powerUp, { frogController, frogState, bug });
-  bugs.eat(bug, frogState.pos);
+  if (net.role === 'client') claimBug(bug);
+  else bugs.eat(bug, frogState.pos);
   eatenKinds.push(bug.kind);
   if (frogController.bugsEaten > 0 && frogController.bugsEaten % 5 === 0 && Math.random() < 0.5) voices.quip('q-haul');
 }
@@ -1587,7 +1598,8 @@ function animate(now) {
     for (const f of fireArrows) if (f.visible) f.children[0].material.uniforms.uTime.value = (performance.now() / 1000) % 300;
     if (frogController) frogController.maxAirTongueLen = tongueRadius() * 2;
     const magnetR = powerUps.mods.magnetRadius;
-    sparkle?.update(dt, scoreFrogs, performance.now() / 1000);
+    if (net.role === 'client') sparkle?.puppet(dt, performance.now() / 1000, snapNext?.sk);
+    else sparkle?.update(dt, scoreFrogs, performance.now() / 1000);
     if (sparkleArrow?.tri && sparkle.alive) sparkleArrow.tri.style.background = sparkle.cssColor();
     if (intro) blockIntroPads();
     if (net.role === 'client') puppetBugs(dt);
@@ -1628,7 +1640,7 @@ function animate(now) {
     }
 
     // 2b. Stomps: a frog dropping onto another frog (before anyone lands this frame).
-    if (combat) combat.check(combatFrogs);
+    if (combat && net.role !== 'client') combat.check(combatFrogs);
 
     // 3. Airborne Flight & Bouncy Ground Landing Physics
     if (frogState.isAirborne) {
@@ -1708,7 +1720,7 @@ function animate(now) {
         frogState.vel.set(0, 0, 0);
         frogState.isAirborne = false;
         frogState.squashY = THREE.MathUtils.lerp(0.82, 0.66, impact);
-        combat?.landOn(combatFrogs[0], combatFrogs); // shared pad: hit everyone already here
+        if (net.role !== 'client') combat?.landOn(combatFrogs[0], combatFrogs); // shared pad: hit everyone already here
         }
       }
     } else if (!frogState.isPulling) {
@@ -1759,8 +1771,10 @@ function animate(now) {
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
     whirlpool.update(dt, lilyPads, !roundFrozen && (eruption.done || (theme.lavaMix < 0.05 && !(eruption.p > 0))), pond.waterLevel);
-    whirlSwallowSwimmers();
-    if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
+    if (net.role !== 'client') {
+      whirlSwallowSwimmers();
+      if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
+    }
     if (rideFrom && !frogState.isAirborne && !frogState.inWater) {
       // Ride the drifting pad.
       frogState.pos.x += lilyPads.pads[onPad].x - rideFrom.x;
@@ -1782,7 +1796,7 @@ function animate(now) {
       splash.emit(p.x, p.z, p.r * 0.45);
       pond.addRipple(p.x, p.z, 0.08);
     }
-    if (sunkPads.includes(onPad)) {
+    if (sunkPads.includes(onPad) && net.role !== 'client') { // friends: the host says when your pad sank ('you' dunk)
       frogState.padIndex = -1;
       enterWater(0.5, false);
     }
@@ -2027,7 +2041,7 @@ function animate(now) {
   hawk?.renderShadow(renderer);
   renderShopPreview();
   if (net.role === 'host') hostNetTick(rawDt);
-  else if (net.role === 'client') poseFromPuppet();
+  else if (net.role === 'client') { poseFromPuppet(); clientNetTick(rawDt); }
   renderer.render(scene, camera);
   if (shook) camera.position.copy(shook);
 }
@@ -2101,6 +2115,7 @@ const COUGH_TIME = 0.5; // seconds underwater before the frog coughs up its bugs
 function coughUpBugs(share = 0.25) {
   frogState.coughed = true;
   frogState.deathX = frogState.pos.x; frogState.deathZ = frogState.pos.z; // respawn near here
+  if (net.role === 'client') return; // the host coughs your bugs up (it sees you in the water)
   if (!frogController || !coughBubble) return;
   const n = takeLoss(frogState, frogController);
   if (n <= 0) return;
@@ -2280,12 +2295,15 @@ function initCombat() {
       if (f.isPlayer) camShake = Math.max(camShake, 0.08);
     },
     onRepel: (a, b, n) => {
+      if (a.state.remote) youForce(a.state, 'repel', { x: r2(a.state.pos.x), y: r2(a.state.pos.y), z: r2(a.state.pos.z),
+        v: [r2(a.state.vel.x), r2(a.state.vel.y), r2(a.state.vel.z)], pad: a.state.launchPad });
       splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
       if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.quip('q-puff', { force: true });
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
     },
     onStomp: (a, b, n) => {
+      if (b.state.remote) net.send({ t: 'you', s: rivals.bots.indexOf(b.state) + 1, k: 'stun' });
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2363,7 +2381,7 @@ function nearestRespawnPad(x, z) {
   for (let i = 0; i < lilyPads.pads.length; i++) {
     const p = lilyPads.pads[i];
     if (p.underTimer > 0 || p.ripT > 0 || p.swallowed || p.sinking || p.capacity < frogController?.baseMass * 1.5) continue;
-    if (rivals?.bots.some(b => b.padIndex === i || b.targetPad === i)) continue; // don't drop onto a rival
+    if (rivals?.bots.some(b => b.padIndex === i || b.targetPad === i || b.netPad === i)) continue; // don't drop onto a rival
     const d = Math.hypot(p.x - x, p.z - z);
     if (d < bestD) { bestD = d; best = p; }
   }
@@ -2372,6 +2390,7 @@ function nearestRespawnPad(x, z) {
 
 function respawnFrog() {
   voiceRespawn();
+  ownRs++; // online friend: tells the host your frog dropped back in
   // Back in near where you died, so you can go after the bugs you coughed up.
   const spawn = (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
   frogState.deathX = frogState.deathZ = null;
@@ -3000,13 +3019,16 @@ let sparkleAt = 0, sparkleFired = false;
 function rollSparkle() { sparkleAt = SPARKLE_WINDOW[0] + Math.random() * (SPARKLE_WINDOW[1] - SPARKLE_WINDOW[0]); sparkleFired = false; }
 rollSparkle();
 function sparkleClock(elapsed) {
-  if (sparkleFired || !sparkle || elapsed < sparkleAt) return;
+  if (net.role === 'client' || sparkleFired || !sparkle || elapsed < sparkleAt) return; // friends hear the host's call
   sparkleFired = true;
+  sparkleCall();
+  sparkle.schedule();
+  if (net.role === 'host') net.send({ t: 'fx', k: 'spc' });
+}
+function sparkleCall() {
   announce('SPARKLEBUG!', 'Land on its pad while it perches!', { rainbow: true, hold: 2.6 });
   voices.call('call-sparkle', { cut: true });
-  sparkle.schedule();
   voices.later(2.2, () => rivalsShout('sparkle', true)); // after his line
-
 }
 
 // --- Off-screen edge arrows: rivals, the hawk, and anything registered later (sparkle bugs) ---
@@ -3346,9 +3368,13 @@ document.getElementById('btnSetupStart').addEventListener('click', () => {
 });
 
 // --- Online play (Play with friends) ---
-// The host runs the whole game. Each friend takes a rival's seat (seat 1 = first rival...):
-// they send flings/puffs, the host sends frog snapshots ~15x a second, and friends draw them.
-// Not synced yet: pads sinking, bugs, hazards and effects (friends see their own local copies).
+// The host runs the game. Each friend takes a rival's seat (seat 1 = first rival...) and moves
+// that frog on their own screen, so flings never wait on the network: their game reports the
+// frog's state ~30x a second ('me') and the host follows it (Rivals.remoteState). The host
+// still decides everything shared: pads, bugs (friends send 'eat' claims), the sparklebug
+// ('spk' claims), stomps and hazards. When a hazard takes a friend's frog the host holds it
+// ('you' held) until it has respawned and landed ('you' free), then hands it back.
+// The host sends snapshots 20x a second; friends draw everyone else from them.
 const net = new Net();
 window.__net = net;
 const onlineEl = document.getElementById('online');
@@ -3448,7 +3474,19 @@ function startMatch(count, levels) {
 function syncHumanSeats() {
   if (!rivals) return;
   const seats = new Set(net.players.map(p => p.seat));
-  rivals.bots.forEach((b, i) => { b.human = seats.has(i + 1); });
+  rivals.bots.forEach((b, i) => {
+    const human = seats.has(i + 1);
+    if (human && !b.remote) { // a friend takes this frog: held until it's standing somewhere
+      b.remote = b.hostHeld = true;
+      b.heldSent = null;
+      b.net = null;
+    } else if (!human && b.remote) { // they left: back to the AI
+      b.remote = b.hostHeld = b.isPulling = false;
+      b.net = null;
+      b.fc.setPullStrength(0); b.fc.releaseTongue();
+    }
+    b.human = human;
+  });
 }
 onlineStartBtn.addEventListener('click', () => {
   if (!rivals) { onlineMsg('Frogs still loading…'); return; }
@@ -3465,21 +3503,62 @@ net.on('roster', () => {
     net.send({ t: 'start', count: setup.count, levels: setup.levels }); // late joiners hop in
   }
 });
-net.on('fling', (m, seat) => {
-  if (net.role !== 'host' || !rivals) return;
-  const b = rivals.bots[seat - 1];
-  if (b?.human && Number.isFinite(m.dx) && Number.isFinite(m.dz) && Number.isFinite(m.p)) rivals.humanFling(b, m.dx, m.dz, m.p);
+const fin = (...v) => v.every(Number.isFinite);
+const remoteBot = (seat) => { const b = rivals?.bots[seat - 1]; return net.role === 'host' && b?.remote ? b : null; };
+net.on('me', (m, seat) => {
+  const b = remoteBot(seat);
+  if (b && fin(m.x, m.y, m.z, m.vx, m.vy, m.vz, m.yaw, m.pitch, m.f, m.pad)) rivals.remoteState(b, m);
 });
+// A friend's tongue caught bug i on their screen: theirs, if nobody beat them to it and it's in reach.
+net.on('eat', (m, seat) => {
+  const b = remoteBot(seat);
+  if (!b || b.hostHeld || b.eaten || !bugs) return;
+  const bug = bugs.bugs[m.i];
+  if (!bug?.alive || bug.targeted) return;
+  const p = bug.mesh.position;
+  if (Math.hypot(p.x - b.pos.x, p.z - b.pos.z) > bugs.opts.reach * 3 + 3) return; // generous: the views are a moment apart
+  b.fc.eatBug(bug.def.mass ?? b.fc.bugMass);
+  bugs.eat(bug, b.pos);
+  b.eatenKinds.push(bug.kind);
+  b.gulpPulse = 1;
+});
+// A friend landed on the sparklebug's pad on their screen (it may have just hopped off here).
+net.on('spk', (m, seat) => {
+  const b = remoteBot(seat);
+  if (!b || b.hostHeld || b.eaten || !sparkle?.perchedOn(m.pad, 700)) return;
+  const f = scoreFrogs.find(f => f.self === b);
+  if (f) sparkle._caught(f);
+});
+/** Host overrides a friend's frog (dunk, repel): reports sent before they hear about it are ignored. */
+function youForce(b, k, extra) {
+  b.fs = (b.fs ?? 0) + 1;
+  b.net = null;
+  net.send({ t: 'you', s: rivals.bots.indexOf(b) + 1, k, fs: b.fs, ...extra });
+}
+/** Host, every frame: take a friend's frog while a hazard has it, hand it back once it's standing. */
+function hostHoldTick() {
+  rivals.bots.forEach((b) => {
+    if (!b.remote) return;
+    if (!b.hostHeld && (b.eaten || b.carried)) { b.hostHeld = true; b.isPulling = false; }
+    else if (b.hostHeld && !b.eaten && !b.carried && !b.isAirborne && !b.inWater && (b.padIndex >= 0 || b.onShore)) b.hostHeld = false;
+    if (b.heldSent === b.hostHeld) return;
+    b.heldSent = b.hostHeld;
+    youForce(b, b.hostHeld ? 'held' : 'free', b.hostHeld ? {} : {
+      x: r2(b.pos.x), y: r2(b.pos.y), z: r2(b.pos.z), yaw: r2(b.yaw), pad: b.padIndex, shore: b.onShore ? 1 : 0,
+    });
+  });
+}
 net.on('puff', (m, seat) => {
-  if (net.role !== 'host' || !rivals) return;
-  const b = rivals.bots[seat - 1];
-  if (b?.human) rivals.humanPuff(b);
+  const b = remoteBot(seat);
+  if (b && !b.hostHeld) rivals.humanPuff(b);
 });
 
 // Host: frogs in host order (host's frog, then each rival), ~15 snapshots a second.
 const r2 = (v) => Math.round(v * 100) / 100;
 function hostNetTick(dt) {
   if (!netMatchStarted || !rivals || !frogRoot) return;
+  hostHoldTick();
+  rivals.onRemoteDunk ??= (b) => youForce(b, 'dunk');
   if ((snapTimer -= dt) > 0) return;
   snapTimer = Math.max(0, snapTimer + SNAP_INTERVAL); // keep the remainder so it really runs at 20 Hz
   const frogs = [frogState, ...rivals.bots];
@@ -3503,8 +3582,9 @@ function hostNetTick(dt) {
       (roots[i].visible ? 1 : 0) | (st.isAirborne ? 2 : 0) | (st.inWater ? 4 : 0) | (st.puffT > 0 ? 8 : 0)
         | (preys[i]?.available ? 16 : 0) | (st.onShore ? 32 : 0) | (st.eaten ? 64 : 0) | (st.burning ? 128 : 0),
       fcs[i]?.bugsEaten ?? 0, preys[i]?.padIndex ?? st.padIndex, Math.round((st.idleT ?? 0) * 10) / 10,
-      ...tongueEntry(fcs[i])]),
+      ...tongueEntry(fcs[i]), Math.round((fcs[i]?.mass ?? 1) * 1000) / 1000]),
     hz: hazardSnapshot(frogs, preys),
+    sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
   });
 }
 
@@ -3560,7 +3640,7 @@ net.on('snap', (m) => {
 });
 // This frame's view of the host: snapshots a and b around the render time, blend k, and d, the
 // latest snapshot that has "happened" by then (for on/off things like flags and tongues).
-// Your own frog runs closer to live (SELF_DELAY), so your fling hands over to the host sooner.
+// While the host holds your frog it is drawn closer to live (SELF_DELAY).
 const SELF_DELAY = 50;
 const view = { a: null, b: null, k: 1, d: null }, selfView = { a: null, b: null, k: 1, d: null };
 function updateViews() { fillView(view, INTERP_DELAY); fillView(selfView, SELF_DELAY); }
@@ -3586,6 +3666,8 @@ net.on('fx', (m) => {
   if (net.role !== 'client' || !netMatchStarted) return;
   if (m.k === 'bw') { bubbles.boil(m.x, m.z, m.r, m.s); heartbeat(m.s); }
   else if (m.k === 'bc') { bubbles.stop(); stopHeartbeat(); }
+  else if (m.k === 'spc') sparkleCall();
+  else if (m.k === 'spk' && sparkle) { const li = hostIndex(m.f); sparkleCatchFx(li === 0 ? null : scoreFrogs[li]?.name ?? '?'); }
 });
 // The host's game only runs while its tab is in front (and not paused): friends wait meanwhile.
 function hostAwayNow() { return document.hidden || gamePaused; }
@@ -3610,18 +3692,14 @@ net.on('disconnect', () => { if (netMatchStarted) { alert('Lost connection to th
 // Friend view slot li shows host frog hostIndex(li): you see yourself as "the player".
 const hostIndex = (li) => li === 0 ? net.seat : li === net.seat ? 0 : li;
 const _pv = new THREE.Vector3();
-function puppetFrog(li, out, raw = false) {
+function puppetFrog(li, out) {
   const v = li === 0 ? selfView : view, hi = hostIndex(li);
   const b = v.b?.f[hi];
   if (!b) return null;
   const A = v.a?.f[hi] ?? b, k = v.k;
   out.set(A[0] + (b[0] - A[0]) * k, A[1] + (b[1] - A[1]) * k, A[2] + (b[2] - A[2]) * k);
   let dy = b[3] - A[3]; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-  let yaw = A[3] + dy * Math.min(k, 1);
-  if (li === 0 && pred && !raw) {
-    if (pred.flying) { out.copy(pred.pos); yaw = Math.atan2(pred.vel.x, pred.vel.z); }
-    else out.add(pred.off);
-  }
+  const yaw = A[3] + dy * Math.min(k, 1);
   const d = v.d?.f[hi] ?? b; // on/off state as of the moment being drawn
   return { yaw, flags: d[4], bugs: d[5], e: d };
 }
@@ -3634,23 +3712,38 @@ function applyPuppet(dt = 0) {
   updateViews();
   if (view.d && view.d !== hzShown && view.d.hz) { hzShown = view.d; applyHazards(view.d.hz); }
   stepEase(hazardEase, dt);
-  stepPrediction(dt);
   const frogs = [frogState, ...rivals.bots];
   frogs.forEach((st, li) => {
-    // Parked as "eaten" so local physics, hazards and bugs leave it alone.
-    st.eaten = true; st.respawnT = Infinity; st.isAirborne = false; st.inWater = false;
+    const live = li === 0 && !ownHeld; // your own frog runs here, not from snapshots
     const p = puppetFrog(li, _pv);
     if (!p) return;
-    st.prevPos.copy(st.pos);
-    st.pos.copy(_pv);
-    st.yaw = p.yaw;
-    if (li === 0 && dragPose(st.pos, _pv)) st.yaw = Math.atan2(clientDrag.dx, clientDrag.dz);
-    st.puffT = p.flags & 8 ? 0.5 : 0;
-    if (p.flags & 128) { if (!st.burning) FrogBurn.prototype.start.call(frogBurn, st); }
+    if (!live) {
+      // Parked as "eaten" so local physics, hazards and bugs leave it alone.
+      st.eaten = true; st.respawnT = Infinity; st.isAirborne = false; st.inWater = false;
+      st.prevPos.copy(st.pos);
+      st.pos.copy(_pv);
+      st.yaw = p.yaw;
+      st.puffT = p.flags & 8 ? 0.5 : 0;
+      st.netPad = p.e[6];
+    } else {
+      // Puffs go through the host (pad loads, stomps): show yours when it says so.
+      const puffing = !!(p.flags & 8);
+      if (puffing && !ownPuffWas && !(st.puffT > 0)) st.puffT = PUFF_TIME;
+      ownPuffWas = puffing;
+    }
+    if (p.flags & 128) { if (!st.burning && (!live || st.inWater)) FrogBurn.prototype.start.call(frogBurn, st); }
     else if (st.burning) frogBurn.reset(st);
     const fc = li === 0 ? frogController : st.fc;
-    if (fc) { fc.bugsEaten = p.bugs; if (fc.mouth.length > p.bugs) fc.mouth.splice(0, fc.mouth.length - p.bugs); }
-    if (fc && !(li === 0 && clientDrag)) puppetTongue(fc, li, p.e);
+    if (!fc) return;
+    // Bug counts are the host's; your own catches show at once and the host's word follows.
+    if (!live || performance.now() > ownCountHold || p.bugs > fc.bugsEaten) {
+      if (live && p.bugs !== fc.bugsEaten) bugCountEl.textContent = p.bugs;
+      fc.bugsEaten = p.bugs;
+      const mass = p.e[12];
+      if (Number.isFinite(mass) && Math.abs(fc.mass - mass) > 0.005) fc.setMass(mass);
+    }
+    if (fc.mouth.length > fc.bugsEaten) fc.mouth.splice(0, fc.mouth.length - fc.bugsEaten);
+    if (!live) puppetTongue(fc, li, p.e);
   });
 }
 // Tongues follow the host: stuck to a pad / slingshot anchor, or a dart at a bug.
@@ -3664,118 +3757,131 @@ function puppetTongue(fc, li, e) {
   else if (mode !== 1 && fc.tonguePin.active) fc.releaseTongue();
 }
 
-// Your own fling flies right away on your screen (same launch maths as the host), then
-// hands over to the host's frog once its snapshots show it in the air.
-let pred = null;
-const PRED_MAX = 0.9; // s to wait for the host's frog to take off before giving up on the guess
-function startPrediction(dx, dz, p) {
-  const h = puppetFrog(0, _predH, true); // launch from where your frog is drawn
-  if (!h || (h.flags & (2 | 4 | 64)) || !rivals) return;
-  const vel = rivals._launchVel(null, dx, dz, Math.min(p, 1), new THREE.Vector3());
-  pred = { pos: _predH.clone(), vel, floorY: _predH.y, t: 0, flying: true, off: new THREE.Vector3() };
-}
-function stepPrediction(dt) {
-  if (!pred) return;
-  pred.t += dt;
-  if (pred.flying) {
-    const h = puppetFrog(0, _predH, true); // the host's frog, without the guess
-    const confirmed = h && (h.flags & 2);
-    if (confirmed || pred.t > PRED_MAX) {
-      const guess = pred;
-      pred = null;
-      if (!h) return;
-      guess.off.copy(guess.pos).sub(_predH);
-      guess.flying = false;
-      pred = guess;
-      return;
-    }
-    const P = rivals.ctx.physics;
-    pred.vel.y -= P.GRAVITY * dt;
-    pred.pos.y = Math.max(pred.floorY, pred.pos.y + pred.vel.y * dt);
-    const travel = P.dragDistanceFactor(dt);
-    pred.pos.x += pred.vel.x * travel; pred.pos.z += pred.vel.z * travel;
-    const drag = Math.exp(-P.FLING.drag * dt);
-    pred.vel.x *= drag; pred.vel.z *= drag;
-    return;
+// --- Friend: your own frog ---
+// It flings, flies, lands and drowns right here (the same code as single player) and reports
+// to the host ~30x a second, at once when it launches, lands or splashes.
+let ownHeld = true;      // the host has your frog (start of a round, eaten, carried off)
+let ownFs = 0;           // the host's override count, echoed so it can skip stale reports
+let ownRs = 0;           // respawn count (the host sees you drop back in)
+let ownCountHold = 0;    // until then your predicted bug count wins over the host's
+let ownPuffWas = false;
+let meT = 0, meFlags = -1, spkClaimAt = 0;
+const lastAirVel = new THREE.Vector3();
+const r3 = (v) => Math.round(v * 1000) / 1000;
+function clientNetTick(dt) {
+  if (!netMatchStarted || ownHeld || !frogController) return;
+  const st = frogState;
+  // Landed on the sparklebug's pad while it sits there (as drawn here): claim it.
+  if (sparkle?.alive && !sparkle.flying && !st.isAirborne && !st.inWater && st.padIndex >= 0
+    && st.padIndex === sparkle.padIndex && performance.now() > spkClaimAt) {
+    net.send({ t: 'spk', pad: st.padIndex });
+    spkClaimAt = performance.now() + 400;
   }
-  pred.off.multiplyScalar(Math.exp(-7 * dt)); // ease the guess into the host's frog
-  if (pred.off.lengthSq() < 1e-4) pred = null;
+  const f = (st.isAirborne ? 1 : 0) | (st.inWater ? 2 : 0) | (st.onShore ? 4 : 0) | (st.isPulling ? 8 : 0);
+  const was = meFlags;
+  if ((meT -= dt) > 0 && f === was) { if (st.isAirborne) lastAirVel.copy(st.vel); return; }
+  meT = 1 / 30;
+  meFlags = f;
+  const m = {
+    t: 'me', fs: ownFs, rs: ownRs, f, pad: st.padIndex,
+    x: r3(st.pos.x), y: r3(st.pos.y), z: r3(st.pos.z), yaw: r2(st.yaw), pitch: r2(st.pitch),
+    vx: r2(st.vel.x), vy: r2(st.vel.y), vz: r2(st.vel.z),
+  };
+  if ((was & 1) && !(f & 1)) m.lv = [r2(lastAirVel.x), r2(lastAirVel.y), r2(lastAirVel.z)]; // touchdown speed
+  if (st.isPulling) {
+    m.ax = r2(dragAnchorWorld.x); m.az = r2(dragAnchorWorld.z);
+    m.pw = r2(Math.min(1, Math.hypot(st.pos.x - dragAnchorWorld.x, st.pos.z - dragAnchorWorld.z) / MAX_PULL));
+  }
+  net.send(m);
+  if (st.isAirborne) lastAirVel.copy(st.vel);
 }
-const _predH = new THREE.Vector3();
+/** Your tongue caught bug `bug` here: hide it and tell the host (it confirms and counts it). */
+function claimBug(bug) {
+  net.send({ t: 'eat', i: bugs.bugs.indexOf(bug) });
+  bug.claimUntil = performance.now() + 900;
+  bug.alive = bug.mesh.visible = bug.targeted = false;
+  ownCountHold = performance.now() + 1200;
+}
+function dropOwnDrag() {
+  abortSlingshotPull();
+  dragPointerId = -1;
+  if (frogController && frogState.slingshotSnapTimer > 0) { frogState.slingshotSnapTimer = 0; frogController.releaseTongue(); anchorRing.visible = false; }
+}
+// The host overrides your frog: { s: seat, k, fs, ... }.
+net.on('you', (m) => {
+  if (net.role !== 'client' || m.s !== net.seat || !netMatchStarted || !frogController) return;
+  if (Number.isFinite(m.fs)) ownFs = m.fs;
+  const st = frogState;
+  switch (m.k) {
+    case 'held': ownHeld = true; dropOwnDrag(); break;
+    case 'free': // standing again on the host's screen: yours from here
+      ownHeld = false;
+      Object.assign(st, { eaten: false, carried: false, whirled: false, isAirborne: false, inWater: false, isPulling: false,
+        centerSlide: false, capturePad: -1, respawnDrop: false, camHold: false, puffedOff: false, coughed: false,
+        stunT: 0, respawnT: 0, onShore: !!m.shore, padIndex: m.pad, landPad: m.pad, yaw: m.yaw,
+        sinkSafeT: SINK_IMMUNE_TIME, graceT: RESPAWN_GRACE });
+      st.pos.set(m.x, m.y, m.z); st.prevPos.copy(st.pos); st.vel.set(0, 0, 0);
+      frogBurn.reset(st);
+      frogController.releaseTongue();
+      frogRoot.visible = true;
+      meFlags = -1; // report straight away
+      break;
+    case 'stun':
+      if (ownHeld) break;
+      dropOwnDrag();
+      st.stunT = STUN_TIME; st.windupT = 0; st.squashY = 0.55;
+      combat?._wear(st);
+      camShake = Math.max(camShake, 0.3);
+      voices.quip('q-stunned', { force: true });
+      break;
+    case 'repel': // landed on a puffed frog: bounced off into the water
+      if (ownHeld) break;
+      dropOwnDrag();
+      st.pos.set(m.x, m.y, m.z); st.vel.set(m.v[0], m.v[1], m.v[2]);
+      st.isAirborne = true; st.centerSlide = false; st.puffedOff = true; st.squashY = 0.6;
+      st.launchPad = m.pad; st.padIndex = -1;
+      if (st.capturePad >= 0) { st.capturePad = -1; frogController.releaseTongue(); }
+      camShake = Math.max(camShake, 0.3);
+      meFlags = -1;
+      break;
+    case 'dunk': // your pad sank on the host's screen
+      if (ownHeld) break;
+      dropOwnDrag();
+      st.padIndex = -1; st.isAirborne = false;
+      enterWater(0.5, false);
+      meFlags = -1;
+      break;
+  }
+});
 function poseFromPuppet() {
   if (!netMatchStarted || !rivals || !frogRoot || !snapNext) return;
   const frogs = [frogState, ...rivals.bots];
   const roots = [frogRoot, ...rivals.bots.map(b => b.root)];
   frogs.forEach((st, li) => {
+    if (li === 0 && !ownHeld) return; // your frog posed itself
     const p = puppetFrog(li, _pv);
     if (!p) return;
     roots[li].visible = !!(p.flags & 1);
     roots[li].position.copy(_pv);
     roots[li].rotation.set(0, p.yaw, 0, 'YXZ');
   });
-  if (puppetFrog(0, _pv) && dragPose(frogRoot.position, _pv)) frogRoot.rotation.set(0, Math.atan2(clientDrag.dx, clientDrag.dz), 0, 'YXZ');
-}
-// Your own drag shows right away: body pulled back, tongue stuck where you grabbed.
-function dragPose(out, base) {
-  if (!clientDrag || Math.hypot(clientDrag.dx, clientDrag.dz) <= 0.08) return false;
-  const d = Math.hypot(clientDrag.dx, clientDrag.dz), c = Math.min(d, MAX_PULL) / d;
-  out.set(clientDrag.ox - clientDrag.dx * c, base.y + 0.04 + (Math.min(d, MAX_PULL) / MAX_PULL) * 0.14, clientDrag.oz - clientDrag.dz * c);
-  _cAnchor.set(clientDrag.ox, base.y, clientDrag.oz);
-  frogController?.pinTongueTo(_cAnchor);
-  frogController?.setPullStrength(Math.min(d / MAX_PULL, 1));
-  return true;
-}
-const _cAnchor = new THREE.Vector3();
-
-// Friend input: drag back from your frog and let go; the host does the fling.
-let clientDrag = null;
-Object.defineProperty(window, "__clientDrag", { get: () => clientDrag });
-const _cHit = new THREE.Vector3();
-function clientPointerDown(e) {
-  if (e.button === 2) { net.send({ t: 'puff' }); return; }
-  if (clientDrag || e.button !== 0 || !netMatchStarted || !screenToGround(e.clientX, e.clientY, _cHit)) return;
-  if (Math.hypot(_cHit.x - frogState.pos.x, _cHit.z - frogState.pos.z) > GRAB_RADIUS) return;
-  clientDrag = { id: e.pointerId, ox: _cHit.x, oz: _cHit.z, dx: 0, dz: 0, p: 0 };
-  try { canvas.setPointerCapture(e.pointerId); } catch {}
-  controls.enabled = false;
-  userOrbiting = false;
-}
-function clientPointerMove(e) {
-  if (!clientDrag || e.pointerId !== clientDrag.id || !screenToGround(e.clientX, e.clientY, _cHit)) return;
-  const px = clientDrag.ox - _cHit.x, pz = clientDrag.oz - _cHit.z; // pull back = fling forward
-  const d = Math.hypot(px, pz);
-  clientDrag.dx = px; clientDrag.dz = pz; clientDrag.p = Math.min(d / MAX_PULL, 1);
-  if (d > 0.18) {
-    powerArrows.visible = true;
-    const pad = snapNext?.f[net.seat]?.[6] ?? -1;
-    const baseY = pad >= 0 && lilyPads.pads[pad] ? lilyPads.surfaceY(pad) : frogState.pos.y - 0.04;
-    _cAnchor.set(clientDrag.ox, baseY, clientDrag.oz);
-    _pv.set(px / d, 0, pz / d);
-    updatePowerArrows(_cAnchor, _pv, clientDrag.p, baseY);
-    updateFireArrows(_cAnchor, _pv, clientDrag.p, baseY);
-  } else { powerArrows.visible = false; updateFireArrows(null, null, null, 0); }
-}
-function clientPointerUp(e) {
-  if (!clientDrag || e.pointerId !== clientDrag.id) return;
-  const { dx, dz, p } = clientDrag;
-  clientDrag = null;
-  controls.enabled = true;
-  frogController?.releaseTongue();
-  frogController?.setPullStrength(0);
-  powerArrows.visible = false;
-  updateFireArrows(null, null, null, 0);
-  if (Math.hypot(dx, dz) > 0.18) { net.send({ t: 'fling', dx, dz, p }); launchSwish(p); startPrediction(dx, dz, p); }
 }
 
 // Friend: pads and bugs ease toward the host's latest values (no local pad or bug simulation).
 function puppetPads(dt) {
   if (!netMatchStarted) return;
   const k = 1 - Math.exp(-15 * dt), pads = lilyPads.pads;
+  const st = frogState, ride = !ownHeld && !st.isAirborne && !st.inWater && !st.isPulling ? st.padIndex : -1;
   for (let i = 0; i < pads.length; i++) {
     const e = padTarget[i], pad = pads[i];
     if (!e) continue;
+    const ox = pad.x, oz = pad.z;
     if (Math.hypot(e[1] - pad.x, e[2] - pad.z) > 3) { pad.x = e[1]; pad.z = e[2]; } // big jump: snap
     pad.x += (e[1] - pad.x) * k; pad.z += (e[2] - pad.z) * k;
+    if (i === ride) { // your frog stays put on its pad while the pad is pulled into line
+      st.pos.x += pad.x - ox; st.pos.z += pad.z - oz;
+      frogRoot.position.x += pad.x - ox; frogRoot.position.z += pad.z - oz;
+    }
     pad.sink += (e[3] - pad.sink) * k;
     pad.shrink += (e[4] - pad.shrink) * k;
     pad.fold += (e[5] - pad.fold) * k;
@@ -3786,9 +3892,11 @@ function puppetPads(dt) {
 function puppetBugs(dt) {
   if (!netMatchStarted) return;
   const k = 1 - Math.exp(-18 * dt);
+  const now = performance.now();
   bugs.bugs.forEach((g, i) => {
     const e = bugTarget[i];
-    if (!e) { g.mesh.visible = g.alive = false; g.trail?.update(dt, g); return; }
+    // Gone, or just eaten by you (hidden until the host's snapshots catch up).
+    if (!e || g.claimUntil > now) { g.mesh.visible = g.alive = false; g.trail?.update(dt, g); return; }
     const pos = g.mesh.position;
     if (!g.mesh.visible || pos.distanceTo(_pv.set(e[0], e[1], e[2])) > 6) pos.set(e[0], e[1], e[2]);
     g.vel.set(e[0] - pos.x, e[1] - pos.y, e[2] - pos.z).multiplyScalar(k / Math.max(dt, 1e-3));
@@ -3876,6 +3984,7 @@ function applyHazards(hz) {
 // Friend: the host decides when rounds start (Next round, Play again, debug jumps).
 function followRound(n, ex, fresh) {
   if (net.role !== 'client' || !netMatchStarted) return;
+  ownHeld = true; dropOwnDrag(); // the host drops your frog in ('you' free once it lands)
   roundNumber = n; exhibition = !!ex;
   if (fresh) { matchDone = false; matchChamps = []; matchShown = false; for (const f of scoreFrogs) f.points = 0; setPips(); }
   startRound();

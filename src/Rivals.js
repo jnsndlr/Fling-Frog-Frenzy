@@ -226,6 +226,7 @@ export class Rivals {
     b.sinkSafeT = SINK_IMMUNE_TIME;
     b.thinkT = 0.8;
     b.windupT = 0;
+    if (b.remote) b.hostHeld = true; // an online friend's frog is the host's until it lands
   }
 
   /** Leader among all frogs by bug count (for Brutus and the hawk). */
@@ -422,6 +423,7 @@ export class Rivals {
         if (b.respawnT <= 0) this._respawn(b, player);
         continue;
       }
+      if (b.remote && !b.hostHeld) { this._remoteStep(b, dt); continue; }
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
@@ -454,7 +456,7 @@ export class Rivals {
       // Tongue auto-snap, same reach as the player's base reach.
       // Bots get a shorter reach, a reaction delay and a cooldown between snaps.
       b.eatCd = Math.max(0, (b.eatCd ?? 0) - dt);
-      if (bugs && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
+      if (bugs && !b.remote && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
           const bug = bugs.nearest(b.pos, bugs.opts.reach * dk(b,'reachMul'), b);
@@ -471,14 +473,106 @@ export class Rivals {
     }
   }
 
-  /** An online friend's fling (direction dx,dz and power 0..1, as the player's drag gives). */
-  humanFling(b, dx, dz, power) {
-    if (!b || b.eaten || b.isAirborne || b.inWater || b.stunT > 0 || b.puffT > 0 || b.windupT > 0) return false;
-    if (!(Math.hypot(dx, dz) > 1e-4) || !(power > 0)) return false;
-    this._launchVel(b, dx, dz, Math.min(power, 1), b.launchVel);
-    b.yaw = Math.atan2(-dx, -dz);
-    b.windupT = WINDUP * 0.15; // near-instant: the friend already pulled back on their screen
-    return true;
+  // ---------------------------------------------------------------- online friends
+  // A friend's frog moves on the friend's own screen; their game reports its state ~30x a
+  // second (main.js 'me' messages) and the host follows it here. The host still decides
+  // everything that touches others: pad loads and sinking, stomps, hazards, bugs, coughs.
+  // b.fs is bumped whenever the host overrides the frog (hold, dunk, repel); reports made
+  // before the friend heard about it carry the old number and are ignored.
+
+  /** Apply one state report `m` from the friend steering bot b. */
+  remoteState(b, m) {
+    if (!b.remote || b.hostHeld || b.eaten || m.fs !== b.fs) return;
+    const { lilyPads } = this.ctx;
+    const air = !!(m.f & 1), water = !!(m.f & 2), shore = !!(m.f & 4), pull = !!(m.f & 8);
+    let r = b.net;
+    const first = !r;
+    if (first) r = b.net = { rs: m.rs, pull: false, vx: 0, vy: 0, vz: 0 };
+    if (!first && m.rs !== r.rs) { // the friend's frog drowned and dropped back in
+      b.inWater = b.coughed = false;
+      this.ctx.burn?.reset(b);
+      b.root.visible = true;
+      b.graceT = RESPAWN_GRACE;
+      b.sinkSafeT = SINK_IMMUNE_TIME;
+      b.stunT = b.puffT = 0;
+      b.puffSaved = b.puffedOff = false;
+      b.pos.set(m.x, m.y, m.z);
+      b.prevPos.copy(b.pos);
+    }
+    if (air && !b.isAirborne && !water) { // launched
+      b.launchPad = b.padIndex;
+      b.centerSlide = false;
+      b.squashY = 1.18; b.stretchZ = 1.12; b.squashVel = 0;
+    }
+    const lv = m.lv ?? [r.vx, r.vy, r.vz]; // velocity just before touching down
+    if (!air && b.isAirborne && !water) { // touched down: land it on the host's pads
+      b.pos.set(m.x, m.y, m.z);
+      b.vel.set(lv[0], lv[1], lv[2]);
+      b.isAirborne = false;
+      if (shore) this.ctx.onLandShore?.(b);
+      else if (m.pad >= 0 && lilyPads.pads[m.pad]) {
+        const lp = lilyPads.pads[m.pad];
+        b.padIndex = m.pad;
+        b.landPad = m.pad;
+        Combat.landed(b);
+        if (!(b.sinkSafeT > 0)) lilyPads.impact(m.pad, b.fc.mass, lv[1]);
+        lilyPads.push(m.pad, b.fc.mass, lv[0], lv[2]);
+        this.ctx.onLand?.(lp, Math.min(0.35, 0.05 + b.fc.mass * b.vel.length() * 0.004));
+        b.squashY = THREE.MathUtils.lerp(0.82, 0.66, Math.min(Math.abs(lv[1]) / 10, 1));
+        b.vel.set(0, 0, 0);
+        // Landed on a pad that's already gone on the host: into the water after all.
+        if (lp.underTimer > 0 || lp.swallowed) { this._enterWater(b, 0.5, false); this.onRemoteDunk?.(b); return; }
+        this.onLandShared?.(b); // shared pad: stomp whoever is there
+      }
+    }
+    if (water && !b.inWater) {
+      b.vel.set(lv[0], lv[1], lv[2]);
+      this._enterWater(b, b.fc.mass * b.vel.length() / 9);
+    }
+    b.isAirborne = air;
+    b.inWater = water;
+    b.onShore = shore && !air && !water;
+    r.pad = !air && !water ? m.pad : -1;
+    if (pull) {
+      if (!r.pull) b.launchPad = b.padIndex; // hazards see a pulling frog on its launch pad
+      b.isPulling = true;
+      b.fc.pinTongueTo(_capT.set(m.ax, lilyPads.surfaceY(b.launchPad), m.az));
+      b.fc.setPullStrength(m.pw ?? 0);
+    } else if (r.pull) {
+      b.isPulling = false;
+      b.fc.setPullStrength(0);
+      b.fc.releaseTongue();
+    }
+    r.pull = pull;
+    r.x = m.x; r.y = m.y; r.z = m.z; r.vx = m.vx; r.vy = m.vy; r.vz = m.vz;
+    r.yaw = m.yaw; r.pitch = m.pitch; r.rs = m.rs;
+    r.at = performance.now();
+    if (air) b.vel.set(m.vx, m.vy, m.vz);
+  }
+
+  /** Per frame for a friend's frog: glide toward its last report (carried forward along its arc). */
+  _remoteStep(b, dt) {
+    if (b.inWater) {
+      b.waterT += dt;
+      if (!b.coughed && b.waterT > COUGH_TIME) this.coughUp(b, DROWN_SHARE);
+    }
+    const r = b.net;
+    if (r?.at !== undefined) {
+      const P = this.ctx.physics, age = Math.min((performance.now() - r.at) / 1000, 0.15);
+      let x = r.x, y = r.y, z = r.z;
+      if (b.isAirborne) {
+        const t = P.dragDistanceFactor(age);
+        x += r.vx * t; z += r.vz * t;
+        y += r.vy * age - 0.5 * P.GRAVITY * age * age;
+      }
+      const k = 1 - Math.exp(-18 * dt);
+      b.pos.x += (x - b.pos.x) * k; b.pos.y += (y - b.pos.y) * k; b.pos.z += (z - b.pos.z) * k;
+      let dy = r.yaw - b.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      b.yaw += dy * k;
+      b.pitch += (r.pitch - b.pitch) * k;
+    }
+    if (b.padIndex >= 0 && b.padIndex === b.idlePad && !b.isAirborne) b.idleT += dt;
+    else { b.idlePad = b.padIndex; b.idleT = 0; }
   }
 
   /** An online friend's puff (same cooldown rules as the bots). */
@@ -677,7 +771,7 @@ export class Rivals {
     const pads = this.ctx.lilyPads.pads;
     for (let i = 0; i < this.bots.length; i++) {
       const b = this.bots[i];
-      b.padIndex = b.eaten ? -1 : hits[offset + i];
+      b.padIndex = b.eaten ? -1 : b.remote && !b.hostHeld && b.net ? b.net.pad ?? -1 : hits[offset + i];
       if (b.padIndex >= 0) { b.rideX = pads[b.padIndex].x; b.rideZ = pads[b.padIndex].z; }
     }
   }
@@ -688,6 +782,13 @@ export class Rivals {
     for (const b of this.bots) {
       const on = b.padIndex;
       const grounded = !b.isAirborne && !b.inWater && !b.eaten;
+      if (b.remote && !b.hostHeld) {
+        // The friend's game rides the drift and centres the frog; the host only sinks pads under it.
+        if (on >= 0 && grounded && sunkPads.includes(on)) { b.padIndex = -1; this._enterWater(b, 0.5, false); this.onRemoteDunk?.(b); }
+        else if (on >= 0 && grounded) b.pos.y = lilyPads.surfaceAt(on, b.pos.x, b.pos.z);
+        this._pose(b, dt, rawDt);
+        continue;
+      }
       if (on >= 0 && grounded) {
         b.pos.x += lilyPads.pads[on].x - b.rideX;
         b.pos.z += lilyPads.pads[on].z - b.rideZ;
