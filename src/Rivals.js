@@ -74,12 +74,13 @@ export const DIFFICULTY = {
   snapDelay: 0.45,   // s a bot waits after a bug comes into reach before snapping
   eatCooldown: 0.5,  // s between bot tongue snaps
   puffDelay: 0.12,   // s from spotting a falling stomper to deciding whether to puff
+  dodgeDelay: 0.55,  // s from a lightning warning on its pad to deciding to hop off (Thunderstorm)
   choiceNoise: 2.2,  // random noise in pad choice (higher = less optimal picks)
 };
 
 /** Which skill dial scales each DIFFICULTY knob (knobs not listed are the same at every level). */
 const KNOB_DIAL = {
-  snapDelay: 'react', eatCooldown: 'react', puffDelay: 'react',
+  snapDelay: 'react', eatCooldown: 'react', puffDelay: 'react', dodgeDelay: 'react',
   aimErrMul: 'aim', missChance: 'aim', choiceNoise: 'aim',
   thinkMul: 'plan',
 };
@@ -139,6 +140,7 @@ export class Rivals {
     this.ctx = ctx;
     this.bots = [];
     this.coughSites = []; // { x, z, t } recent drown spots (Sly bait)
+    this.dangerPad = -1;     // pad lightning is about to strike (Thunderstorm): bots leave it and stay off
     this.onLandShared = null; // hook for shared-pad landings: (bot) => occupants hit
     this.canStomp = null;    // hook: (attackerState, victimState) => off cooldown?
     this.onPuff = null;      // hook for puffing up: (bot, onSinkingPad) => puffed?
@@ -334,7 +336,7 @@ export class Rivals {
     let best = -1, bestS = -Infinity;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
-      if (i === b.padIndex || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
+      if (i === b.padIndex || i === this.dangerPad || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
       let s = -w.dist * d / maxR + Math.random() * dk(b,'choiceNoise');
@@ -382,7 +384,7 @@ export class Rivals {
       if (s > bestS) { bestS = s; best = i; }
     }
     // Staying put is an option for careful frogs on a healthy pad.
-    const stayS = here && !here.sinking && here.loadRatio < 0.9 ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
+    const stayS = here && !here.sinking && here.loadRatio < 0.9 && b.padIndex !== this.dangerPad ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
     const err = b.def.aimErr * dk(b,'aimErrMul');
@@ -588,6 +590,11 @@ export class Rivals {
       else if (grounded && (b.padIndex >= 0 || b.onShore)) {
         const here = lilyPads.pads[b.padIndex];
         if (here?.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
+        // Lightning is about to hit this pad: once it has noticed (react dial), hop off now.
+        if (b.padIndex === this.dangerPad) {
+          b.dodgeT = (b.dodgeT ?? 0) + dt;
+          if (b.dodgeT >= (b.dodgeAt ??= dk(b, 'dodgeDelay') * (0.7 + Math.random() * 0.6))) b.thinkT = Math.min(b.thinkT, 0);
+        } else b.dodgeT = 0, b.dodgeAt = undefined;
         if (b.windupT > 0) {
           b.windupT -= dt;
           const t = 1 - b.windupT / WINDUP;

@@ -54,6 +54,18 @@ export const SKY_LOOKS = {
       moteColor: '#ffe28a', moteGlow: 1.4,
     },
   },
+  storm: {
+    keys: {
+      skyTop: '#2a3036', skyHorizon: '#5a646a', skyGlow: '#8a949a',
+      fogNear: 45, fogFar: 170, exposure: 1.18,
+      sunColor: '#b8c4cc', sunIntensity: 1.3, sunElevation: 55,
+      hemiSky: '#8a98a4', hemiGround: '#1e2420', hemiIntensity: 0.9,
+      rimColor: '#9cb0c0', rimIntensity: 0.7, underColor: '#3a5058', underIntensity: 0.35,
+      waterShallow: '#82a6ac', waterDeep: '#2c505a', waterReflect: '#8a9aa2', waterFoam: '#d8e2e6',
+      glintGain: 0.04, causticGain: 0.15, capGain: 0.45, capCover: 0.7, waveSpeed: 1.8,
+      windBreeze: 0.6, windGust: 1.2, reedSway: 1.3, moteSize: 0,
+    },
+  },
   wind: {
     keys: { windBreeze: 0.75, windGust: 1.4, reedSway: 1.35 }, // reeds lean and thrash
   },

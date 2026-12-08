@@ -250,3 +250,60 @@ export function slotWin(level = 0) {
   const t = ctx.currentTime, notes = [523, 659, 784, 1047, 1319].slice(0, 3 + level);
   notes.forEach((f, i) => slotTone('triangle', f, f, t + i * 0.09, 0.22, 0.16));
 }
+
+// --- Thunderstorm (Storm.js): synthesised noise, nothing to load. ---
+let _noise = null;
+function noiseBuf() {
+  if (_noise) return _noise;
+  const c = ctx, n = c.sampleRate * 2;
+  _noise = c.createBuffer(1, n, c.sampleRate);
+  const d = _noise.getChannelData(0);
+  let b = 0;
+  for (let i = 0; i < n; i++) { b = 0.97 * b + 0.03 * (Math.random() * 2 - 1); d[i] = b * 6; } // brown-ish
+  return _noise;
+}
+function noiseBurst(at, dur, vol, freq, q = 0.7, attack = 0.01, kind = 'sfx') {
+  const c = ctx, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  src.buffer = noiseBuf();
+  f.type = 'lowpass'; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(vol, at + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  src.connect(f); f.connect(g); g.connect(bus(kind));
+  src.start(at, Math.random()); src.stop(at + dur + 0.05);
+  return src;
+}
+/** Electric build-up on the pad lightning is about to hit (`dur` s, rising). */
+export function zapCrackle(dur = 2) {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  for (let i = 0; i < 14; i++) {
+    const at = t + dur * Math.pow(i / 14, 0.6); // crackles bunch up toward the strike
+    slotTone('square', 2400 + Math.random() * 1800, 600, at, 0.03, 0.03 + 0.05 * i / 14);
+  }
+}
+/** The strike: a sharp crack, then a long rolling rumble. */
+export function thunderClap() {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  noiseBurst(t, 0.25, 0.9, 6000, 0.5, 0.002);
+  noiseBurst(t + 0.05, 2.6, 0.8, 220, 1, 0.08);
+  noiseBurst(t + 0.4, 2.2, 0.45, 120, 1, 0.3);
+}
+/** Far-off thunder between strikes. */
+export function thunderRumble() { if (slotReady()) noiseBurst(ctx.currentTime, 3, 0.25, 140, 1, 0.6); }
+let _rain = null;
+/** Steady rain hiss while a storm is on. */
+export function rainLoop(on) {
+  if (!on) { if (_rain) { try { _rain.src.stop(); } catch { /* ended */ } _rain = null; } return; }
+  if (_rain || !slotReady()) return;
+  const c = ctx, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; // white: rain is hiss
+  src.buffer = buf; src.loop = true;
+  f.type = 'bandpass'; f.frequency.value = 2500; f.Q.value = 0.4;
+  g.gain.value = 0.06;
+  src.connect(f); f.connect(g); g.connect(bus('sfx'));
+  src.start();
+  _rain = { src };
+}

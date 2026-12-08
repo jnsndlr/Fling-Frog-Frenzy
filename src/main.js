@@ -45,8 +45,9 @@ import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
 import { Sky } from './Sky.js';
+import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
-import { heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
+import { zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -902,9 +903,51 @@ function applyFury(f) {
 }
 const sky = new Sky({ scene, camera, knobs: () => twists.k, reapplyTheme: () => applyTheme(theme, themeTargets) });
 window.__sky = sky;
+// Thunderstorm: rain everywhere; lightning warns, then strikes the leader's pad (host decides).
+const storm = new Storm(scene, { pads: () => lilyPads.pads, waterLevel: pond.waterLevel, pickTarget: pickLightningPad });
+window.__storm = storm;
+storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
+window.addEventListener('resize', () => storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800));
+/** The leader's pad, if the leader is standing on one with bugs to lose (else -1: try again soon). */
+function pickLightningPad() {
+  let best = null;
+  for (const f of combatFrogs) {
+    const st = f.state, n = f.fc?.bugsEaten ?? 0;
+    if (n > 0 && (!best || n > best.n)) best = { st, n };
+  }
+  const st = best?.st;
+  return st && st.padIndex >= 0 && !st.isAirborne && !st.inWater && !st.eaten && !st.carried ? st.padIndex : -1;
+}
+storm.onWarn = (pad) => {
+  zapCrackle(STORM.warn);
+  rivals.dangerPad = pad;
+  if (net.role === 'host') net.send({ t: 'fx', k: 'lw', pad });
+};
+storm.onStrike = (pad) => {
+  rivals.dangerPad = -1;
+  if (net.role === 'host') net.send({ t: 'fx', k: 'ls', pad });
+  strikeFx(pad);
+  combat?.zap(combatFrogs, pad);
+};
+/** What everyone sees and hears when lightning hits `pad` (host and friends). */
+function strikeFx(pad) {
+  thunderClap();
+  const p = lilyPads.pads[pad];
+  if (!p) return;
+  splash.emit(p.x, p.z, 1.4);
+  pond.addRipple(p.x, p.z, 0.2, p.r);
+  const d = Math.hypot(p.x - frogState.pos.x, p.z - frogState.pos.z);
+  camShake = Math.max(camShake, d < 30 ? 0.5 : 0.15);
+}
+const flashEl = document.createElement('div');
+flashEl.style.cssText = 'position:fixed;inset:0;background:#eef4ff;opacity:0;pointer-events:none;z-index:5';
+document.body.appendChild(flashEl);
+let flashShown = 0;
 function applyTwists() {
   const k = twists.k;
   sky.set(k.sky);
+  storm.set(k.storm);
+  if (!k.storm) rivals && (rivals.dangerPad = -1);
   applyFury(k.fury);
   FrogController.bugValue = k.bugValue;
   lilyPads.setSizeMul(k.padSize);
@@ -2131,6 +2174,12 @@ function animate(now) {
     if (!wasBoiling && eruption.boil > 0 && roundNumber === 2) voices.call('q-boil'); } // only when the water really starts to boil
   driveEruptionTheme();
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
+  if (storm.on) {
+    storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
+    const f = storm.flash * 0.6;
+    if (Math.abs(f - flashShown) > 0.01) { flashShown = f; flashEl.style.opacity = f.toFixed(2); }
+  } else if (flashShown) { flashShown = 0; flashEl.style.opacity = '0'; }
+  rainLoop(storm.on && titleEl.hidden && !gamePaused);
   frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   drawPadCountdown(dt);
@@ -2437,6 +2486,12 @@ function initCombat() {
       if (!b.isPlayer) barkFor(b.state, 'puff'); else voices.quip('q-puff', { force: true });
       rivals.noteHit(b.state, a.state, n, true); // bounced into the water by a puff: a small grudge
       window.__lastRepel = { stomper: a.name, puffer: b.name, coughed: n, at: performance.now() };
+    },
+    onZap: (f, n) => { // lightning (Thunderstorm): like being stomped, with no stomper
+      const st = f.state;
+      if (st.remote) youForce(st, 'stun', { x: r2(st.pos.x), y: r2(st.pos.y), z: r2(st.pos.z), pad: st.padIndex });
+      if (f.isPlayer) { abortSlingshotPull(); updateBugCounter(); voices.quip('q-stunned', { force: true }); }
+      else barkFor(st, 'stunned');
     },
     onStomp: (a, b, n) => {
       if (b.state.remote) youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
@@ -3099,6 +3154,7 @@ function startRound() {
   roundOverEl.hidden = true; buzzerEl.hidden = true;
   barks.clear(); leadHolder = null;
   sparkle?.reset(); clearAnnouncer(); rollSparkle();
+  storm.reset(); if (rivals) rivals.dangerPad = -1;
   voiceRoundStart();
   roundLabelEl.textContent = exhibition ? 'R3*' : `R${roundNumber}`;
   resetEruption(roundNumber);
@@ -4021,6 +4077,8 @@ net.on('fx', (m) => {
   if (m.k === 'bw') { bubbles.boil(m.x, m.z, m.r, m.s); heartbeat(m.s); }
   else if (m.k === 'bc') { bubbles.stop(); stopHeartbeat(); }
   else if (m.k === 'spc') sparkleCall();
+  else if (m.k === 'lw') { storm.warn(m.pad); zapCrackle(STORM.warn); }
+  else if (m.k === 'ls') { storm.strike(m.pad); strikeFx(m.pad); }
   else if (m.k === 'spk' && sparkle) { const li = hostIndex(m.f); sparkleCatchFx(li === 0 ? null : scoreFrogs[li]?.name ?? '?'); }
 });
 // The host's game only runs while its tab is in front (and not paused): friends wait meanwhile.

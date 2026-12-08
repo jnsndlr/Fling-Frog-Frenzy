@@ -251,6 +251,25 @@ export class Combat {
     this.hooks.onStomp?.(a, b, n);
   }
 
+  /**
+   * Lightning (Thunderstorm sky) hits pad `pad`: every frog standing on it is stunned and coughs
+   * up bugs exactly as if stomped, with no stomper. Puffing doesn't save you. Returns the frogs hit.
+   */
+  zap(frogs, pad, out = []) {
+    out.length = 0;
+    for (const f of frogs) {
+      const S = f.state;
+      if (S.padIndex !== pad || S.isAirborne || S.inWater || S.eaten || S.carried) continue;
+      const n = this._lose(f, STOMP_SHARE);
+      S.stunT = STUN_TIME; S.windupT = 0; S.squashY = 0.5;
+      if (!f.isPlayer) S.isPulling = false; // the player's own pull is dropped by the onZap hook
+      this._wear(S);
+      this.hooks.onZap?.(f, n);
+      out.push(f);
+    }
+    return out;
+  }
+
   _wear(state) {
     if (this.slots.includes(state)) return;
     const i = this.slots.indexOf(null);
