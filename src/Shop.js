@@ -36,12 +36,21 @@ export const SKINS = [
     .map(([id, name, price]) => ({ id, name, price, tint: null, tex: `./skins/${id}/`, swatch: `url(./skins/${id}/swatch.jpg) center/cover` })),
 ];
 
+// Skins decode as ImageBitmaps, off the main thread: a plain <img> texture decodes during the
+// GPU upload, which stalls the frame it first draws in. Bitmaps are never flipped (= flipY false).
+const bitmapLoader = typeof createImageBitmap === 'function'
+  ? new THREE.ImageBitmapLoader().setOptions({ imageOrientation: 'none', premultiplyAlpha: 'none' }) : null;
 const texLoader = new THREE.TextureLoader();
+function loadTexture(url) {
+  if (!bitmapLoader) return texLoader.loadAsync(url).then(t => { t.flipY = false; return t; });
+  return bitmapLoader.loadAsync(url).then(bmp => { const t = new THREE.Texture(bmp); t.flipY = false; t.needsUpdate = true; return t; },
+    () => texLoader.loadAsync(url).then(t => { t.flipY = false; return t; }));
+}
 const texSets = new Map();
 export function loadSkinTextures(dir) {
   if (!texSets.has(dir)) {
-    const load = (f, srgb) => texLoader.loadAsync(dir + f).then(t => {
-      t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+    const load = (f, srgb) => loadTexture(dir + f).then(t => {
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
     });
     texSets.set(dir, Promise.all([load('skin.jpg', true), load('normal.jpg'), load('rough.jpg'), load('eyelid.jpg', true)])
       .then(([map, normalMap, roughnessMap, eyelid]) => ({ map, normalMap, roughnessMap, eyelid })));
@@ -99,6 +108,7 @@ export class FrogOutfit {
   }
   // Texture skins swap the skin + eyelid maps; null restores the frog's own. Keeps the lava self-light map in step.
   _setMaps(set) {
+    let changed = false;
     for (const { m, maps } of this.mats) {
       const want = !set ? maps
         : m.name === 'Mat_Frog_Skin' ? set
@@ -107,7 +117,9 @@ export class FrogOutfit {
       if (m.emissiveMap && m.emissiveMap === m.map) m.emissiveMap = want.map;
       m.map = want.map; m.normalMap = want.normalMap; m.roughnessMap = want.roughnessMap;
       m.needsUpdate = true;
+      changed = true;
     }
+    if (changed) this.onChange?.(); // main re-runs the shader warm-up, so the new maps never compile mid-match
   }
   setKit(kit) { this.kit = kit; this.apply(); }
   // Shop buy preview: wear { hat, skin } for now without owning them; null goes back to what the shop says.
@@ -133,6 +145,7 @@ export class FrogOutfit {
     this.head.add(hat);
     this.pond?.addSubmersible?.(hat);
     this.hatObj = hat;
+    this.onChange?.();
   }
 }
 

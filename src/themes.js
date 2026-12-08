@@ -215,6 +215,19 @@ function _glowObj(o) {
   if (!o.isMesh) return;
   if (Array.isArray(o.material)) o.material.forEach(_glowMat); else _glowMat(o.material);
 }
+/**
+ * Bind each frog material's self-light map up front (the glTF emissive is black, so marsh looks
+ * the same): otherwise the first lava glow changes the shader and every frog recompiles mid-match.
+ */
+export function bindFrogGlowMaps(scene) {
+  scene.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of [].concat(o.material)) {
+      if (!m?.name?.startsWith('Mat_Frog_') || m.name === 'Mat_Frog_Tongue' || !m.emissive || !m.map) continue;
+      if (m.emissiveMap !== m.map) { m.emissiveMap = m.map; m.needsUpdate = true; }
+    }
+  });
+}
 function setFrogGlow(scene, k) {
   _frogGlow = k;
   scene.traverse(_glowObj);

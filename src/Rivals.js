@@ -137,10 +137,13 @@ export class Rivals {
     };
   }
 
-  /** Swap each bot's skin and eyelid maps to its portrait-matched texture set (call after FrogBurn.attach). */
+  /**
+   * Swap each bot's skin and eyelid maps to its portrait-matched texture set (call after FrogBurn.attach).
+   * Resolves once every set is bound: re-run the shader warm-up then, or the changed materials
+   * recompile the first time they draw mid-match.
+   */
   applySkins() {
-    for (const b of this.bots) {
-      if (!b.def.skin) continue;
+    return Promise.all(this.bots.filter(b => b.def.skin).map(b =>
       loadSkinTextures(b.def.skin).then(set => {
         const seen = new Set();
         b.root.traverse(o => {
@@ -156,8 +159,7 @@ export class Rivals {
             m.needsUpdate = true;
           }
         });
-      }).catch(err => console.error(`Rival skin textures failed (${b.name})`, err));
-    }
+      }).catch(err => console.error(`Rival skin textures failed (${b.name})`, err))));
   }
 
   /** Keep only the first `count` bots (the rest leave the scene) and give each a skill level. */

@@ -18,8 +18,63 @@ export class CoughBubble {
     this.group = new THREE.Group();
     this.group.name = 'CoughBubble';
     this.bubbleGeo = new THREE.SphereGeometry(1, 24, 16);
+    // Plain see-through shell on every preset: glass (transmission) compiled ~30 shaders and
+    // froze the game the first time a bubble appeared, then re-rendered the scene every frame.
+    this.bubbleMat = new THREE.MeshStandardMaterial({
+      color: '#d8fff4', roughness: 0.1, transparent: true, opacity: 0.3,
+      depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.25,
+    });
     this.active = [];
-    this.cheap = false; // set by the graphics preset
+    // Pools, so a cough never clones skinned meshes (new skeletons + bone textures) mid-match.
+    this.bubblePool = [];
+    this.bugPool = new Map(); // kind -> [{ mesh, mixer, baseScale }]
+  }
+
+  /** Pre-build a few bubbles and bug clones per kind (call at load, before the shader warm-up). */
+  prewarm(bubbles = 4, perKind = 4) {
+    const made = [];
+    for (let i = 0; i < bubbles; i++) made.push(this._takeBubble());
+    for (const b of made) this._releaseBubble(b);
+    for (const kind of this.templates.keys()) {
+      const made = [];
+      for (let i = 0; i < perKind; i++) made.push(this._takeBug(kind));
+      for (const b of made) if (b) this._releaseBug(b);
+    }
+  }
+
+  _takeBubble() {
+    const b = this.bubblePool.pop() ?? new THREE.Mesh(this.bubbleGeo, this.bubbleMat.clone());
+    b.visible = true;
+    b.renderOrder = 5;
+    this.group.add(b);
+    return b;
+  }
+  _releaseBubble(b) { b.visible = false; this.bubblePool.push(b); }
+
+  _takeBug(kind) {
+    const pool = this.bugPool.get(kind);
+    let b = pool?.pop();
+    if (!b) {
+      const t = this.templates.get(kind);
+      if (!t) return null;
+      const mesh = cloneSkinned(t.mesh);
+      mesh.visible = true; // the template may be a hidden (uneaten) bug
+      mesh.scale.multiplyScalar(0.6);
+      const mixer = t.clip ? new THREE.AnimationMixer(mesh) : null;
+      mixer?.clipAction(t.clip).play();
+      b = { kind, mesh, mixer, baseScale: mesh.scale.x, offset: new THREE.Vector3(), vel: new THREE.Vector3(), spin: 0 };
+    }
+    this.group.add(b.mesh);
+    b.mesh.scale.setScalar(b.baseScale);
+    b.mesh.rotation.set(0, 0, 0);
+    return b;
+  }
+  // Idle clones leave the scene (no per-frame bone updates); they share the live bugs' materials,
+  // so the shader warm-up already covers them.
+  _releaseBug(b) {
+    b.mesh.removeFromParent();
+    if (!this.bugPool.has(b.kind)) this.bugPool.set(b.kind, []);
+    this.bugPool.get(b.kind).push(b);
   }
 
   /** Spawn a bubble at `pos` containing `kinds` (array of bug kind keys, most recent last). */
@@ -27,37 +82,22 @@ export class CoughBubble {
     if (!kinds.length && !count) return;
     const list = kinds.slice(-MAX_BUGS);
     const radius = 0.55 + 0.12 * Math.sqrt(list.length);
-    // Glass (transmission) re-renders the whole scene each frame it is on screen, so the
-    // lighter graphics levels use a plain see-through shell instead (see main.js applyGraphics).
-    const bubble = new THREE.Mesh(this.bubbleGeo, this.cheap
-      ? new THREE.MeshStandardMaterial({
-        color: '#d8fff4', roughness: 0.1, transparent: true, opacity: 0.3,
-        depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.25,
-      })
-      : new THREE.MeshPhysicalMaterial({
-        color: '#d8fff4', roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.38,
-        depthWrite: false, emissive: '#5fd1b8', emissiveIntensity: 0.15,
-      }));
+    const bubble = this._takeBubble();
+    bubble.material.opacity = 0.3;
     bubble.scale.setScalar(radius);
     bubble.position.copy(pos);
-    bubble.renderOrder = 5;
-    this.group.add(bubble);
 
     const bugs = [];
     list.forEach((kind, i) => {
-      const t = this.templates.get(kind);
-      if (!t) return;
-      const mesh = cloneSkinned(t.mesh);
-      mesh.visible = true;
-      mesh.scale.multiplyScalar(0.6);
-      const mixer = t.clip ? new THREE.AnimationMixer(mesh) : null;
-      mixer?.clipAction(t.clip).play();
+      const bug = this._takeBug(kind);
+      if (!bug) return;
       // Pack them loosely inside the bubble.
       const a = (i / list.length) * Math.PI * 2, r = radius * 0.45;
-      const offset = new THREE.Vector3(Math.cos(a) * r, ((i % 3) - 1) * radius * 0.25, Math.sin(a) * r);
-      mesh.position.copy(pos).add(offset);
-      this.group.add(mesh);
-      bugs.push({ mesh, mixer, offset, vel: new THREE.Vector3(), baseScale: mesh.scale.x, spin: (Math.random() - 0.5) * 6 });
+      bug.offset.set(Math.cos(a) * r, ((i % 3) - 1) * radius * 0.25, Math.sin(a) * r);
+      bug.vel.set(0, 0, 0);
+      bug.spin = (Math.random() - 0.5) * 6;
+      bug.mesh.position.copy(pos).add(bug.offset);
+      bugs.push(bug);
     });
     this.active.push({ bubble, bugs, radius, count, owner, phase: 'rise', t: 0 });
   }
@@ -82,20 +122,21 @@ export class CoughBubble {
           onPop?.(b.position);
           if (this.onRelease) {
             this.onRelease(b.position, c.count, c.owner);
-            for (const bug of c.bugs) { this.group.remove(bug.mesh); bug.mixer?.stopAllAction(); }
+            for (const bug of c.bugs) this._releaseBug(bug);
             c.bugs.length = 0;
           }
           for (const bug of c.bugs) {
-            const dir = bug.offset.clone().setY(0).normalize();
-            bug.vel.set(dir.x * 5, 6 + Math.random() * 3, dir.z * 5);
-            bug.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+            const h = Math.hypot(bug.offset.x, bug.offset.z) || 1;
+            const dx = bug.offset.x / h, dz = bug.offset.z / h;
+            bug.vel.set(dx * 5, 6 + Math.random() * 3, dz * 5);
+            bug.mesh.rotation.y = Math.atan2(dx, dz);
           }
         }
       } else {
         // Pop: bubble flashes outward and fades; bugs scatter up and shrink away.
         const k = Math.min(1, c.t / POP_TIME);
         c.bubble.scale.setScalar(c.radius * (1 + 0.6 * k));
-        c.bubble.material.opacity = 0.38 * (1 - k);
+        c.bubble.material.opacity = 0.3 * (1 - k);
         c.bubble.visible = k < 1;
         const f = Math.min(1, c.t / FLY_TIME);
         for (const bug of c.bugs) {
@@ -106,9 +147,8 @@ export class CoughBubble {
           bug.mixer?.update(dt);
         }
         if (f >= 1) {
-          this.group.remove(c.bubble);
-          c.bubble.material.dispose();
-          for (const bug of c.bugs) { this.group.remove(bug.mesh); bug.mixer?.stopAllAction(); }
+          this._releaseBubble(c.bubble);
+          for (const bug of c.bugs) this._releaseBug(bug);
           this.active.splice(i, 1);
         }
       }

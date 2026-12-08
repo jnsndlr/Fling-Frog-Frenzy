@@ -14,12 +14,13 @@ const makeLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FrogController } from './FrogController.js';
 import { Pond, MAX_PAD_RING } from './Pond.js';
-import { THEMES, SCHEMA, applyTheme, lerpTheme } from './themes.js';
+import { THEMES, SCHEMA, applyTheme, lerpTheme, bindFrogGlowMaps } from './themes.js';
 import { SkyDome, Reeds, Motes } from './Atmosphere.js';
 import { FX } from './fxQuality.js';
 import { LilyPads } from './LilyPads.js';
 import { Splash } from './Splash.js';
 import { FrogBurn } from './FrogBurn.js';
+import { installPerfLog } from './PerfLog.js';
 import { LavaFx } from './LavaFx.js';
 import { PadCountdown } from './PadCountdown.js';
 import { PadRipples } from './PadRipples.js';
@@ -235,9 +236,9 @@ resolution.addEventListener('change', syncMotePx);
 // High is the original look; Medium/Low trade detail for frame rate on older laptops.
 const GFX_KEY = 'fff.graphics';
 const GFX = {
-  high:   { px: 1,    shadows: 'medium', motes: 1,   reeds: 1,    fx: 1,   glassBubble: true },
-  medium: { px: 0.8,  shadows: 'low',    motes: 0.5, reeds: 0.6,  fx: 0.5, glassBubble: false },
-  low:    { px: 0.65, shadows: 'off',    motes: 0,   reeds: 0.3,  fx: 0.3, glassBubble: false },
+  high:   { px: 1,    shadows: 'medium', motes: 1,   reeds: 1,    fx: 1 },
+  medium: { px: 0.8,  shadows: 'low',    motes: 0.5, reeds: 0.6,  fx: 0.5 },
+  low:    { px: 0.65, shadows: 'off',    motes: 0,   reeds: 0.3,  fx: 0.3 },
 };
 const moteCount = motes.points.geometry.attributes.position.count;
 function setPixelRatioValue(v) {
@@ -247,7 +248,6 @@ function setPixelRatioValue(v) {
   renderer.setSize(window.innerWidth, window.innerHeight);
   syncMotePx();
 }
-let gfxGlassBubble = true;
 let coughBubble = null; // built once bug models load (see below); declared here for applyGraphics
 function applyGraphics(level) {
   const g = GFX[level] ?? GFX.high;
@@ -258,8 +258,6 @@ function applyGraphics(level) {
   motes.points.geometry.setDrawRange(0, Math.round(moteCount * g.motes));
   reeds.setDensity(g.reeds);
   FX.k = g.fx;
-  gfxGlassBubble = g.glassBubble;
-  if (coughBubble) coughBubble.cheap = !g.glassBubble;
   document.querySelectorAll('.gfx-opt').forEach((b) => b.classList.toggle('active', b.dataset.gfx === level));
   try { localStorage.setItem(GFX_KEY, level); } catch { /* storage blocked */ }
 }
@@ -693,17 +691,36 @@ let frogRoot = null;
 
 const loader = makeLoader();
 
+// Compiling doesn't send textures to the GPU: each one uploads (and builds mipmaps) the first
+// frame it is drawn, so an enemy or lava model's first appearance would stall. Push them now.
+function uploadTextures(root) {
+  const done = new Set();
+  const up = t => {
+    if (!t?.isTexture || done.has(t) || t.isRenderTargetTexture || t.isDataTexture) return;
+    done.add(t);
+    if (t.image && !renderer.properties.get(t).__webglInit) renderer.initTexture(t);
+  };
+  root.traverse(o => {
+    for (const m of o.material ? [].concat(o.material) : []) {
+      for (const k in m) up(m[k]);
+      if (m.uniforms) for (const k in m.uniforms) up(m.uniforms[k].value);
+    }
+  });
+}
+
 // Compile every shader up front (hidden effects included) so nothing compiles mid-game
 // the first time it appears. Debounced: each asset load schedules one pass.
 let warmTimer = 0;
 function warmShaders() {
   clearTimeout(warmTimer);
   warmTimer = setTimeout(async () => {
+    bindFrogGlowMaps(scene);
     const hidden = [];
     scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
     try {
       await renderer.compileAsync(scene, camera);
       if (hawk) renderer.compile(hawk.silScene, hawk.silCam);
+      uploadTextures(scene);
     } catch (err) {
       console.warn('Shader warm-up failed', err);
     } finally {
@@ -874,8 +891,9 @@ loader.load(
     frogController = new FrogController(frogRoot);
     frogBurn.attach(frogState, frogRoot);
     playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
+    playerOutfit.onChange = warmShaders;
     for (const b of rivals.bots) frogBurn.attach(b, b.root);
-    rivals.applySkins();
+    rivals.applySkins().then(warmShaders);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
     window.__frogReady = true;
@@ -1173,7 +1191,8 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   const templates = new Map();
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
-  coughBubble.cheap = !gfxGlassBubble;
+  window.__coughBubble = coughBubble;
+  coughBubble.prewarm(); // pooled bubbles + bug clones, so a cough never clones mid-match
   coughBubble.onRelease = (pos, n, owner) => { bugs?.release(pos, n, true, owner); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
   scene.add(coughBubble.group);
   window.__bugs = bugs;
@@ -1272,6 +1291,18 @@ function drainSnatch(eat) {
   snatchQueue.length = 0;
 }
 
+// The bug riding the tongue in is a skinned clone. Reuse finished ones (FrogController drops
+// them from the scene once swallowed) so a catch never builds a new skeleton mid-match.
+const carryPool = new Map(); // kind -> clones
+function takeCarryClone(bug) {
+  let list = carryPool.get(bug.kind);
+  if (!list) carryPool.set(bug.kind, list = []);
+  let c = list.find(m => !m.parent);
+  if (!c) { c = cloneSkinned(bug.mesh); list.push(c); }
+  c.visible = true;
+  return c;
+}
+
 function eatBugTarget(bug) {
   if (!frogController || !bug || tongueBusy()) return false;
   bug.targeted = true;
@@ -1280,7 +1311,7 @@ function eatBugTarget(bug) {
   }
   frogController.dartTongue(bug.mesh.position, () => {
     // Juice: the caught bug rides the tongue back into the mouth.
-    const carried = cloneSkinned(bug.mesh);
+    const carried = takeCarryClone(bug);
     bug.mesh.getWorldPosition(carried.position);
     bug.mesh.getWorldQuaternion(carried.quaternion);
     bug.mesh.getWorldScale(carried.scale);
@@ -2511,6 +2542,16 @@ document.getElementById('btnCopyDebug').addEventListener('click', (e) => {
 });
 
 requestAnimationFrame(animate);
+
+// Perf log (Debug tab, or ?perf): logs slow frames with any shader builds / texture uploads in them.
+const perfLog = installPerfLog(renderer, {
+  logEl: document.getElementById('perfLog'),
+  toggleBtn: document.getElementById('btnPerfLog'),
+  copyBtn: document.getElementById('btnCopyPerf'),
+  context: () => `${document.getElementById('roundLabel')?.textContent ?? ''} ${document.getElementById('roundClock')?.textContent ?? ''}`,
+});
+document.getElementById('btnResetPerf').addEventListener('click', () => perfLog.reset());
+window.__perfLog = perfLog;
 
 // --- Round timer + active power-up HUD (top right, under the bug counter) ---
 const ROUND_SECONDS = 180; // 3-minute rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md)
