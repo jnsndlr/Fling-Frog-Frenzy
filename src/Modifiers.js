@@ -96,6 +96,8 @@ export const TWISTS = [
   { id: 'frozenPond', name: 'Frozen Pond', rarity: 'nasty', blurb: 'Solid ice. No drowning. Something swims beneath.',
     excludes: ['heatwave', 'eruption', 'peacefulPond', 'doubleBass', 'storm', 'electricStorm'],
     apply: k => { k.frozen = true; k.bassCount = 3; } },
+  { id: 'hungry', name: 'Hungry', rarity: 'spicy', blurb: 'Eat or lose a life. 3 lives a round.',
+    notIn: ['king', 'toad', 'stash', 'potato'], apply: k => { k.hunger = 15; } },
   { id: 'heatwave', name: 'Heatwave', rarity: 'spicy', blurb: 'The pads dry out and shrink',
     excludes: ['frozenPond', 'eruption', 'storm', 'electricStorm'], apply: k => { k.heat = true; } },
   { id: 'eruption', name: 'Eruption', rarity: 'nasty', blurb: 'The final round boils over into lava',

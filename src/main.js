@@ -43,6 +43,7 @@ import { Snake, SNAKE_TUNE } from './Snake.js';
 import { Whirlpool, WHIRLPOOL_TUNE } from './Whirlpool.js';
 import { iceFor, startSlide, iceStep } from './Ice.js';
 import { IceSheet } from './IceSheet.js';
+import { Hunger } from './Hunger.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
@@ -272,6 +273,16 @@ potato.onLife = (v, left) => {
   const st = v.state;
   splash.emit(st.pos.x, st.pos.z, 0.6);
   if (v.isPlayer) { announce(left > 0 ? `${hearts(left)} ${left} ${left === 1 ? 'LIFE' : 'LIVES'} LEFT` : '💀 YOU\'RE OUT', left > 0 ? 'Stay alive' : 'Watch the rest. Last frog standing wins', { hold: 1.6 }); updateBugCounter(); }
+};
+// Hungry twist (Classic): 3 lives a round, lose one for every 15 s without eating.
+const hunger = new Hunger();
+window.__hunger = hunger;
+hunger.onLife = (v, left, why) => {
+  if (roundFrozen) return;
+  const st = v.state;
+  if (why === 'hunger') { splash.emit(st.pos.x, st.pos.z, 0.4); if (!v.isPlayer) barkFor(st, 'stunned'); }
+  if (v.isPlayer) announce(why === 'hunger' ? '🍽️ STARVING!' : (left > 0 ? `${hearts(left)} ${left} ${left === 1 ? 'LIFE' : 'LIVES'} LEFT` : '💀 YOU\'RE OUT'),
+    left > 0 ? (why === 'hunger' ? `Eat something. ${left} ${left === 1 ? 'life' : 'lives'} left` : 'Stay fed') : 'Out for the round. Back next round', { hold: 1.4 });
 };
 potato.onOut = (v) => { if (!roundFrozen) { voices.quip('p-out', { force: v.isPlayer }); if (!v.isPlayer) barkFor(v.state, 'drown'); } };
 potato.onFlock = (n) => { syncHunters(); if (!roundFrozen) { if (n > 1) announce('🦅 THE FLOCK GROWS', `${n} birds`, { hold: 1.4 }); voices.quip('p-flock'); } };
@@ -1071,6 +1082,8 @@ function applyTwists() {
   sky.set(k.sky);
   storm.set(k.storm);
   iceSheet.set(k.frozen);
+  if (k.hunger > 0 && matchMode === 'classic' && !hunger.active && combatFrogs.length) hunger.start(combatFrogs);
+  else if (!(k.hunger > 0) && hunger.active) hunger.stop();
   if (!k.storm) rivals && (rivals.dangerPad = -1);
   applyFury(k.fury);
   FrogController.bugValue = k.bugValue;
@@ -2087,6 +2100,7 @@ function animate(now) {
     // King of the Pad: crown, points and the golden pad's sinking (set before the pads step).
     if (king.active && net.role !== 'client' && !roundFrozen) king.update(dt, combatFrogs);
     if (potato.active && net.role !== 'client' && !roundFrozen) potato.update(dt); // lives, the flock, sudden death
+    if (hunger.active && net.role !== 'client' && !roundFrozen && !intro) hunger.update(dt); // Hungry twist
     if (potato.active && net.role !== 'client' && rivals) { // bots get off the pad a bird is lining up on (a storm's warning wins if one is up)
       const h = hawks.find(h => h.on && (h.state === 'mark' || h.state === 'swoop') && h.target);
       if (h) rivals.dangerPad = h.target.pad; else if (!storm.on) rivals.dangerPad = -1;
@@ -3534,9 +3548,11 @@ function startRound() {
   frogState.deathX = null; // round start: back on the spawn pad
   stash.stop(); // Stash Smash: digestion back on (startModeRound starts the mode again)
   potato.stop(); // Hawk-Potato: frogs that went out last round come back before they're respawned (startModeRound starts it again)
+  hunger.stop(); // Hungry: everyone back in with 3 lives
   respawnFrog();
   rivals?.reset(frogState);
   startModeRound();
+  if (twists.k.hunger > 0 && matchMode === 'classic') hunger.start(combatFrogs);
   updateScoreBoard(1);
   // Online: friends start the same round (fresh = match points were just reset).
   if (net.role === 'host') net.send({ t: 'round', n: roundNumber, ex: exhibition, fresh: scoreFrogs.every(f => f.points === 0) });
