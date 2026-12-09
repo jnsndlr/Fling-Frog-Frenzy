@@ -110,3 +110,16 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **Picking the mode:** the slot's Mode reel and Round Setup's Mode setting, like King of the Pad. Payout multipliers and jackpots apply.
 - **HUD:** a greens-vs-toads count; a toad icon marks each infected frog.
 - **Online:** the host decides infections and sends them to friends.
+
+## Hawk-Potato (party mode, decided 2026-12-08)
+- **One round, 3 lives each, last frog standing wins.** 4-minute cap: at 4:00 the flock's speed doubles (sudden death) until someone is out. If the cap ends it anyway, the most lives wins, then bugs eaten. Out frogs spectate the survivors.
+- **The mark (the potato):** a random frog (you included) starts marked, shown by a glowing feather over its head and a ring on its pad. Only the marked frog is hunted by the flock.
+- **The flock:** the hawk model, several `Hawk` instances at once (like Hawk Season). 1 bird at the start, +1 every 25 s, up to 5. All of them go after the marked frog's pad, one pass each, staggered about a second apart, each with the usual shadow telegraph (about 1.2 s). The normal random hawk is off in this mode.
+- **A hit:** a bird catching the marked frog costs it 1 life (it's carried off and respawns on a safe pad like a hawk death does), and **the mark jumps to a random other living frog**. The frog that was hit is safe from the flock for the rest of that cycle because it isn't marked.
+- **Passing the mark:** stomp only. A marked frog landing on another frog stomps it as usual (stun, 25% bugs coughed up) and the mark passes to the victim when the stun starts. No tag-backs for 3 s. A puffed frog bounces the marked attacker off into the water instead (normal puff rules), so a well-timed puff means you don't get the mark.
+- **Fling range:** the marked frog flings 25% farther; every unmarked frog flings 25% shorter (so the marked frog can catch up to anyone). Both tunable in `window.__potato`.
+- **Other deaths:** any death costs a life (drowning, bass, snake, lightning, lava). Only the flock ever carries the mark. Hazards other than the random hawk stay on, twists and Sky apply. Bugs stay on and only matter for the tiebreak and coins.
+- **Bots:** the marked bot flees to a safe pad and goes after the nearest unmarked frog to stomp (never more than 2 chasers per target as before); unmarked bots keep away from the marked frog and puff when it lands. Grudges still apply.
+- **Mode choice:** the slot's Mode reel and Round Setup's Mode setting, like the other party modes. Payout multipliers and jackpots apply; coins pay by placing, plus a bonus per life left.
+- **HUD:** hearts for each frog's lives on the scoreboard (the HUD counter shows your lives), a mark icon on the marked frog, and an edge arrow to the flock.
+- **Online:** the host decides the mark, the flock and the lives and sends them to friends.
