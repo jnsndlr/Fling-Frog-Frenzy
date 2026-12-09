@@ -1053,7 +1053,8 @@ function applyTwistTunes(k) {
   SNAKE_TUNE.shoreLimit = k.snakeSwift ? 0.3 : FURY_BASE.snakeLimit / k.fury;
   SNAKE_TUNE.cooldown = k.snakeSwift ? 1.5 : FURY_BASE.snakeCool / k.fury;
 }
-let heatT = 0, heatNow = 1;
+let heatT = 0, heatNow = 1, rainT = 8;
+const skitThreats = [];
 function applyTwists() {
   const k = twists.k;
   if (eruption.lava !== k.lava) { // the Eruption twist; turned off mid-eruption, the pond goes back to water
@@ -1070,6 +1071,7 @@ function applyTwists() {
   lilyPads.current = k.current;
   applyTwistTunes(k);
   bugs?.setMul(k.bugMul);
+  if (bugs) { bugs.setRain(k.bugRain); bugs.skittish = k.skittish; rainT = 8; }
   syncHunters();
   renderTwistPickers();
   window.__twistSet = twists.ids.join(',') || 'none';
@@ -1502,6 +1504,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   (bugModelCache[def.model] ??= loader.loadAsync(def.model)).then(gltf => ({ key, def, gltf }))
 )).then(kinds => {
   bugs = new Bugs(kinds, lilyPads);
+  window.__bugs = bugs;
   bugs.setMul(twists.k.bugMul);
   scene.add(bugs.group);
   initSparkle(kinds.find(k => k.key === 'sparklebug'));
@@ -1892,7 +1895,17 @@ function animate(now) {
     if (sparkleArrow?.tri && sparkle.alive) sparkleArrow.tri.style.background = sparkle.cssColor();
     if (intro) blockIntroPads();
     if (net.role === 'client') puppetBugs(dt);
-    else bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
+    else {
+      if (twists.k.skittish) { // Skittish Bugs watch every frog that's out of the water
+        skitThreats.length = 0;
+        for (const f of combatFrogs) { const st = f.state; if (st && !st.eaten && !st.inWater && !st.carried && st.pos) skitThreats.push(st.pos); }
+        bugs.threats = skitThreats;
+      }
+      if (twists.k.bugRain && bugs.rainOn && !intro && !roundOver && net.role !== 'client' && (rainT -= dt) <= 0) {
+        rainT = 16 + Math.random() * 6; bugs.rain(Math.min(7, bugs.reserveCount()), frogState.padIndex);
+      }
+    }
+    if (net.role !== 'client') bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     // Auto-eat only once settled (on a pad or the shore); in the air it's Space's job.
     if (frogController && !intro && !frogState.isAirborne && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
       eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));

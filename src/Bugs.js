@@ -6,6 +6,8 @@ import { BugTrail } from './BugTrail.js';
 const previousPosition = new THREE.Vector3();
 const _toward = new THREE.Vector3(), _seg = new THREE.Vector3();
 const PILE_TIME = 6;      // s a death pile-up hovers at the death spot before scattering
+const SKIT_RADIUS = 4.2;  // Skittish Bugs: a frog this close (m) for SKIT_DELAY seconds spooks a perched bug
+const SKIT_DELAY = 0.35;
 const PILE_BURST = 0.45;  // s to burst out from the pop to its hover slot
 export const pileUps = []; // live piles: { x, z, y, t, n } (reused slots)
 const canLand = pad => pad && !pad.sinking && !pad.swallowed && !(pad.underTimer > 0) && pad.shrink >= 0.9;
@@ -26,6 +28,8 @@ export class Bugs {
     this.bugs = [];
     this.kinds = kinds;
     this.mul = 1;
+    this.skittish = false; // Skittish Bugs twist: perched bugs bolt when a frog lingers close
+    this.threats = [];     // frog positions ({ x, z }) the skittish bugs watch; main.js refills it each frame
     for (const k of kinds) {
       for (let i = 0; i < (k.def.count ?? 1); i++) this.bugs.push(this._make(k));
     }
@@ -51,6 +55,7 @@ export class Bugs {
           b.alive = b.mesh.visible = false; b.targeted = false; b.hover = null; b.drawn = false;
           b.pad = null; b.padIndex = -1; b.flying = false;
         }
+        if (b.reserve) continue; // waiting in the clouds (Bug Rain)
         if (!sleep && b.dormant) b.respawnT = Math.random() * 2; // wake up staggered
         b.dormant = sleep;
       }
@@ -108,6 +113,55 @@ export class Bugs {
     }
     const choices = nearby.length ? nearby : available;
     return choices.length ? choices[Math.floor(Math.random() * choices.length)] : -1;
+  }
+
+  /** Skittish Bugs: the nearest pad that's a few metres away from the frog, to bolt to. -1 if none. */
+  _fleePad(b, frogPad, from) {
+    let best = -1, bestD = Infinity;
+    for (const [i, pad] of this.pads.pads.entries()) {
+      if (i === frogPad || pad === b.pad || !canLand(pad) || this.blockPads?.has(i)) continue;
+      if (this.bugs.some(o => o.alive && o.pad === pad)) continue;
+      const hop = Math.hypot(pad.x - b.mesh.position.x, pad.z - b.mesh.position.z);
+      if (hop < 4 || hop > 14) continue;                                   // several metres, not across the pond
+      if (Math.hypot(pad.x - from.x, pad.z - from.z) < SKIT_RADIUS + 2) continue; // and away from the frog
+      if (hop < bestD) { bestD = hop; best = i; }
+    }
+    return best;
+  }
+
+  /**
+   * Bug Rain: 40% of each kind's bugs wait in the clouds (parked, `reserve`). rain(n) drops up to n of them onto
+   * random pads from above; one that gets eaten goes back to the clouds, so the pond stays at a steady count.
+   */
+  setRain(on) {
+    this.rainOn = on;
+    for (const k of this.kinds) {
+      if (k.key === 'sparklebug') continue;
+      const mine = this.bugs.filter(b => b.kind === k.key && !b.dormant || b.kind === k.key && b.reserve);
+      const hold = on ? Math.min(mine.length - 1, Math.round(mine.length * 0.4)) : 0;
+      mine.forEach((b, i) => {
+        const want = i >= mine.length - hold;
+        if (want && !b.reserve) { b.reserve = b.dormant = true; b.alive = b.mesh.visible = false; b.targeted = false; b.hover = null; b.pad = null; b.padIndex = -1; b.flying = false; b.rainDrop = false; }
+        else if (!want && b.reserve) { b.reserve = b.dormant = false; b.respawnT = Math.random() * 2; }
+      });
+    }
+  }
+  reserveCount() { let n = 0; for (const b of this.bugs) if (b.reserve) n++; return n; }
+
+  rain(n, frogPad = -1) {
+    const open = [];
+    for (const [i, pad] of this.pads.pads.entries()) if (i !== frogPad && canLand(pad) && !this.blockPads?.has(i)) open.push(i);
+    for (const pick of this.bugs) {
+      if (n <= 0 || !open.length) break;
+      if (!pick.reserve) continue;
+      n--;
+      const idx = open.splice(Math.floor(Math.random() * open.length), 1)[0], pad = this.pads.pads[idx];
+      pick.reserve = pick.dormant = false; pick.rainDrop = true;
+      pick.alive = pick.mesh.visible = true; pick.drawn = false; pick.avoid = null; pick.targeted = false;
+      pick.mesh.position.set(pad.x + (Math.random() - 0.5) * 5, this.pads.surfaceAt(idx, pad.x, pad.z) + 16 + Math.random() * 4, pad.z + (Math.random() - 0.5) * 5);
+      this._depart(pick, idx);
+      pick.duration = 1.3 + Math.random() * 0.5; pick.height = 0.4; pick.amplitude = 0.15; // a drop, not a flight
+    }
   }
 
   _perch(b) {
@@ -183,13 +237,22 @@ export class Bugs {
 
       b.mixer?.update(dt * (b.flying ? 1 : 0.5));
       const valid = this.pads.pads[b.padIndex] === b.pad && canLand(b.pad);
-      if (!b.flying && valid) {
+      let scare = null;
+      if (this.skittish && !b.flying && valid && this.threats.length) { // a frog lingering within reach spooks it
+        const pos = b.mesh.position;
+        for (const th of this.threats) if (Math.hypot(th.x - pos.x, th.z - pos.z) < SKIT_RADIUS) { scare = th; break; }
+        b.alarm = scare ? (b.alarm || 0) + dt : 0;
+        if (b.alarm < SKIT_DELAY) scare = null; else b.alarm = 0;
+      }
+      if (!scare && !b.flying && valid) {
         this._perch(b);
         b.restLeft -= dt;
         if (b.restLeft > 0) continue;
       }
-      if (!b.flying || !valid || b.padIndex === frogPad) {
-        const next = this._choosePad(b, frogPad);
+      if (!b.flying || !valid || b.padIndex === frogPad || scare) {
+        const flee = scare ? this._fleePad(b, frogPad, scare) : -1;
+        const next = flee >= 0 ? flee : scare ? -2 : this._choosePad(b, frogPad);
+        if (next === -2) { b.restLeft = 0.5; continue; } // nowhere to bolt to: stay put (and risk the tongue)
         if (next < 0) {
           if (valid && !b.flying) b.restLeft = 0.3;
           else {
@@ -200,6 +263,7 @@ export class Bugs {
           continue;
         }
         this._depart(b, next);
+        if (flee >= 0) b.duration = Math.max(0.35, b.duration * 0.4); // a bolt, not a stroll
       }
       this._fly(b, dt);
     }
@@ -353,6 +417,7 @@ export class Bugs {
   eat(b, frogPos) {
     b.alive = false; b.targeted = false; b.drawn = false; b.hover = null;
     b.mesh.visible = false;
+    if (b.rainDrop && this.rainOn) { b.rainDrop = false; b.reserve = b.dormant = true; return; } // back to the clouds
     b.respawnT = this.opts.respawnDelay;
     b.avoid = frogPos.clone();
   }
