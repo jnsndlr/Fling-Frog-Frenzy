@@ -44,6 +44,7 @@ import { Whirlpool, WHIRLPOOL_TUNE } from './Whirlpool.js';
 import { iceFor, startSlide, iceStep } from './Ice.js';
 import { IceSheet } from './IceSheet.js';
 import { Hunger } from './Hunger.js';
+import { Payback } from './Payback.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
@@ -275,6 +276,8 @@ potato.onLife = (v, left) => {
   if (v.isPlayer) { announce(left > 0 ? `${hearts(left)} ${left} ${left === 1 ? 'LIFE' : 'LIVES'} LEFT` : '💀 YOU\'RE OUT', left > 0 ? 'Stay alive' : 'Watch the rest. Last frog standing wins', { hold: 1.6 }); updateBugCounter(); }
 };
 // Hungry twist (Classic): 3 lives a round, lose one for every 15 s without eating.
+const payback = new Payback(scene); // Payback twist
+window.__payback = payback;
 const hunger = new Hunger();
 window.__hunger = hunger;
 hunger.onLife = (v, left, why) => {
@@ -1082,11 +1085,13 @@ function applyTwists() {
   sky.set(k.sky);
   storm.set(k.storm);
   iceSheet.set(k.frozen);
+  payback.active = k.payback; if (!k.payback) payback.reset();
   if (k.hunger > 0 && matchMode === 'classic' && !hunger.active && combatFrogs.length) hunger.start(combatFrogs);
   else if (!(k.hunger > 0) && hunger.active) hunger.stop();
   if (!k.storm) rivals && (rivals.dangerPad = -1);
   applyFury(k.fury);
   FrogController.bugValue = k.bugValue;
+  FrogController.headScale = k.bigHead;
   heatNow = 1; lilyPads.setSizeMul(k.padSize);
   lilyPads.weightMul = k.weight;
   lilyPads.current = k.current;
@@ -1723,7 +1728,7 @@ function updateBugCounter() {
 }
 
 /** Tongue radius for Space; mid-flight the tongue may stretch to 2x this before letting go. */
-const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul;
+const tongueRadius = () => bugs.opts.reach * powerUps.mods.reachMul * (twists.k.bigHead > 1 ? 1.25 : 1); // Big Heads: a longer tongue too
 
 /** Manual Space lash: reaches further than the auto-dart, lands ~3x faster and may stretch
  *  further in flight, so it can catch bugs you're zinging past. */
@@ -1929,7 +1934,7 @@ function animate(now) {
     if (net.role !== 'client') bugs.update(dt, frogState.padIndex, magnetR > 0 && !frogState.inWater && !frogState.eaten ? { pos: frogState.pos, radius: magnetR } : null);
     // Auto-eat only once settled (on a pad or the shore); in the air it's Space's job.
     if (frogController && !intro && !frogState.isAirborne && !frogState.isPulling && !frogState.inWater && !frogState.eaten && !frogState.carried && !frogBusy()) {
-      eatBugTarget(bugs.nearest(frogState.pos, bugs.opts.reach * powerUps.mods.reachMul));
+      eatBugTarget(bugs.nearest(frogState.pos, tongueRadius()));
     }
   }
 
@@ -2368,6 +2373,7 @@ function animate(now) {
   potato.draw(dt, elapsedTime);
   stash.draw(dt, elapsedTime);
   iceSheet.update(dt, controls.target, null);
+  payback.update(dt, elapsedTime);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
@@ -2713,6 +2719,7 @@ function initCombat() {
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       rivals.noteHit(a.state, b.state, n);
+      payback.hit(a.state, b.state, a.isPlayer ? '#ff5a3c' : '#ffd34d'); // Payback twist
       window.__lastStomp = { stomper: a.name, victim: b.name, coughed: n, at: performance.now() };
     },
   });
@@ -3549,6 +3556,7 @@ function startRound() {
   stash.stop(); // Stash Smash: digestion back on (startModeRound starts the mode again)
   potato.stop(); // Hawk-Potato: frogs that went out last round come back before they're respawned (startModeRound starts it again)
   hunger.stop(); // Hungry: everyone back in with 3 lives
+  payback.reset();
   respawnFrog();
   rivals?.reset(frogState);
   startModeRound();

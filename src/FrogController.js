@@ -605,6 +605,7 @@ export class FrogController {
     this.bones.Head.quaternion.copy(this.headRestQuat).multiply(
       _q1.setFromAxisAngle(_AXIS_X, -breathe * 0.6 - airArch * 0.5 + (0.06 + Math.sin(fp * 2.0) * 0.05) * f * panic)
     );
+    this.bones.Head.scale.setScalar(FrogController.headScale); // Big Heads twist
     if (f > 0.002) {
       this.bones.Head.quaternion
         .multiply(_q2.setFromAxisAngle(_AXIS_Y, -Math.sin(fp) * 0.10 * f))
@@ -1027,3 +1028,4 @@ export class FrogController {
 
 /** Points per bug eaten (Blood Moon sky = 2); weight gained stays one bug's. */
 FrogController.bugValue = 1;
+FrogController.headScale = 1; // Big Heads: × head size, for every frog

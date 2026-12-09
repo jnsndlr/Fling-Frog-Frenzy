@@ -767,7 +767,7 @@ export class Rivals {
       if (bugs && !b.remote && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
-          const bug = bugs.nearest(b.pos, bugs.opts.reach * dk(b,'reachMul'), b);
+          const bug = bugs.nearest(b.pos, bugs.opts.reach * dk(b,'reachMul') * (twists.k.bigHead > 1 ? 1.25 : 1), b);
           if (!bug) b.snapT = 0;
           else if ((b.snapT = (b.snapT ?? 0) + dt) >= dk(b,'snapDelay')) {
             b.snapT = 0; b.eatCd = dk(b,'eatCooldown');
