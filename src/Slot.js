@@ -3,7 +3,8 @@
 // No DOM here: SlotUI.js (or the 3D machine that replaces it) only draws what this decides.
 //
 // Three reels, rolled once per match (before round 1; Play again rolls a fresh one):
-//   mode  — locked to Classic until party modes exist. Shown, never spins.
+//   mode  — Classic or a party mode (King of the Pad), weighted by MODE weight. Round Setup's Mode
+//           pick locks it (setModeLock); a locked reel is shown but never spins.
 //   sky   — weather and light: Clear Skies (no modifier) or one Sky modifier, weighted by rarity.
 //   twist — one twist from the Modifiers.js registry, weighted by rarity, never one that clashes
 //           with a held result.
@@ -20,7 +21,15 @@ export const RESPIN_COST = 100;
 /** How likely each rarity is to land, relative to the others (per twist). */
 export const RARITY_WEIGHT = { common: 5, spicy: 3, nasty: 1.5 };
 
-export const MODES = [{ id: 'classic', name: 'Classic', rarity: 'common', blurb: '3 rounds, most bugs wins' }];
+export const MODES = [
+  { id: 'classic', name: 'Classic', rarity: 'common', blurb: '3 rounds, most bugs wins', weight: 3 },
+  { id: 'king', name: 'King of the Pad', rarity: 'common', blurb: 'Hold the golden pad. First to 100', weight: 1 },
+];
+export const modeById = (id) => MODES.find(m => m.id === id) ?? null;
+// Round Setup's Mode pick: null = Random (the reel spins), else the mode id the reel is locked to.
+let modeLock = null;
+export function setModeLock(id) { modeLock = modeById(id) ? id : null; }
+export const modeLocked = () => modeLock;
 // Sky results: Clear Skies (no modifier, the most common face) plus every Sky modifier.
 export const CLEAR = { id: 'clear', name: 'Clear Skies', rarity: 'common', blurb: 'A lovely day for it' };
 export const SKIES = [CLEAR, ...SKY_MODS];
@@ -31,9 +40,9 @@ export const REELS = ['mode', 'sky', 'twist'];
 /** Every face a reel can show (the strip the UI spins through), as { id, name, rarity, blurb, soon? }. */
 export const reelFaces = (reel) => reel === 'mode' ? MODES : reel === 'sky' ? SKIES : TWISTS;
 export const faceFor = (reel, id) => reelFaces(reel).find(f => f.id === id) ?? reelFaces(reel)[0];
-export const isLocked = (reel) => reel === 'mode'; // nothing to roll yet
+export const isLocked = (reel) => reel === 'mode' && (MODES.length < 2 || !!modeLock);
 
-const weightOf = f => f === CLEAR ? CLEAR_WEIGHT : RARITY_WEIGHT[f.rarity];
+const weightOf = f => f === CLEAR ? CLEAR_WEIGHT : f.weight ?? RARITY_WEIGHT[f.rarity];
 function weighted(list, rand) {
   const total = list.reduce((s, f) => s + weightOf(f), 0);
   let r = rand() * total;
@@ -43,8 +52,9 @@ function weighted(list, rand) {
 
 /** Roll the reels. `keep` = a previous result whose `hold` reel stays put. */
 export function roll({ keep = null, hold = null, rand = Math.random } = {}) {
-  const r = { mode: 'classic', sky: 'clear', twist: null };
+  const r = { mode: modeLock ?? 'classic', sky: 'clear', twist: null };
   if (keep && hold) r[hold] = keep[hold];
+  if (!modeLock && !(keep && hold === 'mode')) r.mode = weighted(MODES, rand).id;
   // Roll the reels that aren't held; a held reel's result limits what the others can land on.
   if (!(keep && hold === 'sky')) {
     const pool = SKIES.filter(f => !(keep && hold === 'twist' && f !== CLEAR && clashes(f.id, [r.twist])));
@@ -82,7 +92,7 @@ export class SlotState {
   /** Debug: the next pull lands on `rig` ({ sky, twist }), once. */
   rigNext(rig) { this.rig = rig; }
   spin(rand) {
-    this.result = this.rig ? { mode: 'classic', ...this.rig } : roll({ rand });
+    this.result = this.rig ? { mode: modeLock ?? 'classic', ...this.rig } : roll({ rand });
     this.rig = null; this.respinUsed = false; this.hold = null;
     return this.result;
   }

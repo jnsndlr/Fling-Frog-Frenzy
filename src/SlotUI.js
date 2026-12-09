@@ -13,13 +13,14 @@
 // one glows and says which face it needs.
 //   onJackpot(jackpot) — set by main.js: runs once the reels land on one (narrator, save).
 // ==============================================================================
-import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf } from './Slot.js';
+import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf, modeLocked } from './Slot.js';
+const lockedFace = (id) => id === 'mode' && modeLocked() ? faceFor('mode', modeLocked()) : reelFaces(id)[0];
 import { slotTick, slotClunk, slotLever, slotWin, slotJackpot } from './Heartbeat.js';
 import { jackpotsWith } from './Jackpots.js';
 
 const FACE_H = 88; // px per face in a reel window
 const REEL_TITLES = { mode: 'Mode', sky: 'Sky', twist: 'Twist' };
-const STOP_MS = [0, 1300, 2000]; // spin length per reel (mode never spins)
+const STOP_MS = [800, 1300, 2000]; // spin length per reel (a locked mode reel doesn't spin)
 const RAR_LEVEL = { common: 0, spicy: 1, nasty: 2 };
 
 const CSS = `
@@ -115,12 +116,12 @@ export class SlotUI {
     this.reels = {};
     for (const id of REELS) {
       const r = cab.appendChild(el('div', 'slot-reel' + (isLocked(id) ? ' locked' : '')));
-      r.append(el('div', 'slot-reel-title', REEL_TITLES[id] + (isLocked(id) ? ' 🔒' : '')));
+      const title = r.appendChild(el('div', 'slot-reel-title', REEL_TITLES[id]));
       const win = r.appendChild(el('div', 'slot-win'));
       const strip = win.appendChild(el('div', 'slot-strip'));
       const hold = r.appendChild(el('button', 'slot-hold', 'Hold'));
       hold.addEventListener('click', () => this._toggleHold(id));
-      this.reels[id] = { root: r, strip, hold, face: null };
+      this.reels[id] = { root: r, strip, hold, title, face: null };
       this._setFace(id, reelFaces(id)[0]);
     }
     this.lever = body.appendChild(el('button', 'slot-lever'));
@@ -168,12 +169,23 @@ export class SlotUI {
     this.lever.disabled = false; this.lever.classList.remove('pulled');
     this.respinBtn.hidden = true; this.playBtn.hidden = true;
     this.noteEl.textContent = ''; this.hintEl.textContent = ''; this._hideJackpot();
-    for (const id of REELS) this._setFace(id, isLocked(id) ? reelFaces(id)[0] : reelFaces(id)[Math.floor(Math.random() * reelFaces(id).length)]);
+    this._lockLook();
+    for (const id of REELS) this._setFace(id, isLocked(id) ? lockedFace(id) : reelFaces(id)[Math.floor(Math.random() * reelFaces(id).length)]);
+  }
+
+  /** A locked reel (Mode picked on Round Setup) is dimmed with a lock; otherwise it spins. */
+  _lockLook() {
+    for (const id of REELS) {
+      const r = this.reels[id], lk = isLocked(id);
+      r.root.classList.toggle('locked', lk);
+      r.title.textContent = REEL_TITLES[id] + (lk ? ' 🔒' : '');
+    }
   }
 
   /** Online friend: spin to the host's roll (hold = the reel the host kept, if a respin). */
   showRemote(result, hold = null) {
     this.opts = null;
+    this._lockLook();
     this.root.hidden = false;
     this.root.classList.remove('can-hold');
     this.subEl.textContent = 'The host is pulling the lever…';
@@ -224,7 +236,7 @@ export class SlotUI {
   _respinnable() { return true; }
 
   _toggleHold(id) {
-    if (this.busy || !this.opts || this.opts.state.respinUsed) return;
+    if (this.busy || !this.opts || this.opts.state.respinUsed || isLocked(id)) return;
     this.hold = this.hold === id ? null : id;
     this._refreshControls();
   }

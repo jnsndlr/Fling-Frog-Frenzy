@@ -98,3 +98,4 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **Bots** go for the golden pad (or its next spot once the trail shows), stomp the king (2-chaser cap still applies), and puff when someone is landing on them.
 - **HUD:** the score shows points; a crown marks the king; an edge arrow points to the golden pad.
 - **Online:** the host decides the golden pad, the crown and the points, and sends them to friends.
+- **As built:** the Mode reel is Classic 3 : King 1 (25% of random rolls); Round Setup's Mode pick (Random / Classic / King) is saved. Coins pay 5 per point (Classic pays 10 per bug) because one King round scores far more points than a Classic round scores bugs. The first golden pad is a hop or two from the start pad. All knobs: `KING` in `src/KingOfPad.js` (`window.__king`) and `CROWN` in `src/Rivals.js` (`window.__crownBots`). Narrator text for the mode is in `KING_LINES` (unrecorded). Challenge links carry the mode (`&m=king`).

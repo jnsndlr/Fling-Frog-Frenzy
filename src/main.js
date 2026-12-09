@@ -43,11 +43,12 @@ import { Snake, SNAKE_TUNE } from './Snake.js';
 import { Whirlpool } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
-import { SlotState, payoutOf, twistIdsOf } from './Slot.js';
+import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
+import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
 import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
 import { TrophyShelf } from './TrophyShelf.js';
-import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge } from './Challenge.js';
+import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge, scoreWord } from './Challenge.js';
 import { Sky } from './Sky.js';
 import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
@@ -206,6 +207,22 @@ const pond = new Pond({ radius: ARENA_RADIUS, depth: 16, bankWidth: 32 });
 scene.add(pond.group);
 
 const lilyPads = new LilyPads(pond, { seed: 1, density: parseFloat(document.getElementById('padDensity').value) });
+// King of the Pad (party mode): the golden pad, the crown and the trail. Idle in Classic.
+const king = new KingOfPad(scene, lilyPads);
+window.__kingMode = king;
+// Crown changes and moves: the player's own get a banner; rivals brag; the narrator (once recorded) remarks.
+king.onCrown = (now, was) => {
+  if (roundFrozen) return;
+  if (now === frogState) { announce('👑 KING!', `${KING.rate} points a second while you hold it`, { hold: 1.6 }); voices.quip('k-crown', { force: true }); }
+  else if (was === frogState) { announce('DETHRONED!', 'Get back on the golden pad', { hold: 1.4 }); voices.quip('k-dethroned', { force: true }); }
+  else if (now && now !== frogState) barkFor(now, 'lead');
+};
+king.onWarn = () => { if (!roundFrozen) voices.quip('k-move'); };
+king.onMove = (from, to, why) => {
+  const p = lilyPads.pads[to];
+  if (p) { splash.emit(p.x, p.z, p.r * 0.5); pond.addRipple(p.x, p.z, 0.06); }
+  if (why === 'sunk' && !roundFrozen) voices.quip('k-sunk');
+};
 scene.add(lilyPads.group);
 
 // --- Pond theme: sky, reeds, motes, and every look parameter (see themes.js) ---
@@ -1946,6 +1963,8 @@ function animate(now) {
     const hits = lilyPads.updateLoads(loadBodies);
     frogState.padIndex = hits[0];
     rivals?.setPads(hits, 1);
+    // King of the Pad: crown, points and the golden pad's sinking (set before the pads step).
+    if (king.active && net.role !== 'client' && !roundFrozen) king.update(dt, combatFrogs);
     const onPad = frogState.padIndex;
     const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
     lilyPads.tethered.length = 0;
@@ -2188,6 +2207,7 @@ function animate(now) {
   if (theme.lavaMix >= 0.5 && !roundOver && !roundFrozen && !gamePaused && titleEl.hidden && !frogState.eaten && !frogState.inWater)
     achEv(t => t.tick(dt, true));
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
+  king.draw(dt, elapsedTime);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
@@ -2438,13 +2458,13 @@ function preyView(v, f, safe) {
   v.idleT = v.pullHunt || v.bassReady ? 1e3 : v.stunned ? 0 : f.idleT;
   v.grounded = !f.isAirborne && !f.inWater;
   v.available = !f.eaten && !f.inWater && !safe;
-  v.count = (f.fc ?? frogController)?.bugsEaten ?? 0;
+  v.count = scoreOf(f, f.fc ?? frogController);
 }
 /** Is prey p already another active hunter's in `list`? (Double Bass / Hawk Season split up.) */
 const takenBy = (list, self, p) => list.some(o => o !== self && o.on && o.prey === p);
 /** Bass: whoever is splashing in the water, else whoever has loitered longest (not another bass's). */
 function pickBassPrey(self) {
-  const score = p => takenBy(basses, self, p) ? -2 : p.inWater ? 1e6 : p.padIndex < 0 ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
+  const score = p => takenBy(basses, self, p) ? -2 : p.inWater ? 1e6 : p.padIndex < 0 || (king.active && p.padIndex === king.pad) ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
   let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
     const s = score(b.prey);
@@ -2480,6 +2500,7 @@ const combatFrogs = [];
 function initCombat() {
   combat = new Combat(scene, {
     padAt: (x, z) => lilyPads.padAt(x, z, LAND_MARGIN),
+    isCrownPad: (i) => king.active && i >= 0 && i === king.pad, // King of the Pad: a stomped king is bounced off
     clampToPad: (st) => {
       const p = lilyPads.pads[st.padIndex]; if (!p) return;
       const ox = st.pos.x - p.x, oz = st.pos.z - p.z, od = Math.hypot(ox, oz), m = p.r * 0.8;
@@ -2507,8 +2528,13 @@ function initCombat() {
       if (f.isPlayer) { abortSlingshotPull(); updateBugCounter(); voices.quip('q-stunned', { force: true }); achEv(t => t.zapped()); }
       else barkFor(st, 'stunned');
     },
-    onStomp: (a, b, n) => {
-      if (b.state.remote) youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
+    onStomp: (a, b, n, dethroned) => {
+      if (b.state.remote) {
+        if (dethroned) youForce(b.state, 'repel', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z),
+          v: [r2(b.state.vel.x), r2(b.state.vel.y), r2(b.state.vel.z)], pad: b.state.launchPad });
+        else youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
+      }
+      if (dethroned) splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2524,6 +2550,7 @@ function initCombat() {
   combatFrogs.push({ name: 'You', isPlayer: true, state: frogState, get fc() { return frogController; }, kinds: eatenKinds, massMul: 1 });
   for (const b of rivals.bots) combatFrogs.push(b.view = { name: b.name, isPlayer: false, state: b, fc: b.fc, kinds: b.eatenKinds, massMul: b.def.bugMassMul });
   rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
+  rivals.crown = king;
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   rivals.canStomp = (a, b) => combat.canStomp(a, b);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
@@ -2549,17 +2576,25 @@ function initScoreBoard() {
     scoreBoardEl.appendChild(f.row);
   }
 }
+/** A frog's score: bugs eaten, plus banked crown points in King of the Pad. */
+function scoreOf(st, fc) {
+  const bugs = fc?.bugsEaten ?? 0;
+  return matchMode === 'king' ? KingOfPad.points(st) + bugs : bugs;
+}
 function updateScoreBoard(realDt) {
   let lead = null;
   for (const f of scoreFrogs) {
     const fc = f.self ? f.self.fc : frogController;
-    f.count = fc?.bugsEaten ?? 0;
+    f.bugs = fc?.bugsEaten ?? 0;
+    f.count = scoreOf(f.self ?? frogState, fc);
     const src = f.self ?? frogState;
     f.gone = src.eaten || src.inWater;
     if (!lead || f.count > lead.count) lead = f;
   }
   const meRow = scoreFrogs.find(f => !f.self);
   if (meRow && bugCountEl && bugCountEl.textContent !== String(meRow.count)) bugCountEl.textContent = meRow.count;
+  // King of the Pad: first to the target ends it (the host decides; friends follow its clock).
+  if (matchMode === 'king' && lead && lead.count >= KING.target && !roundOver && net.role !== 'client') roundLeft = 0;
   if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
   // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
   if (lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
@@ -2828,7 +2863,7 @@ document.getElementById('btnResetPerf').addEventListener('click', () => perfLog.
 window.__perfLog = perfLog;
 
 // --- Round timer + active power-up HUD (top right, under the bug counter) ---
-const ROUND_SECONDS = 180; // 3-minute rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md)
+let ROUND_SECONDS = 180; // Classic: 3-minute rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md); King of the Pad: KING.seconds, 1 round
 const POWER_UP_INFO = {
   longTongue: { icon: '👅', name: 'Long Tongue' },
   heavy:      { icon: '🪨', name: 'Heavy' },
@@ -2905,7 +2940,27 @@ function updateRoundAndPowerHud(realDt) {
 // that ate no bugs scores nothing. All 3 rounds are always played; the most points after
 // round 3 wins the match, and frogs tied on points share it.
 const PLACE_POINTS = [3, 2, 1];
-const MATCH_ROUNDS = 3;
+let MATCH_ROUNDS = 3;
+// This match's mode (the slot's Mode reel): 'classic' or 'king' (King of the Pad).
+let matchMode = 'classic';
+const bugIconEl = document.querySelector('.bug-counter .bug-icon');
+/** Set the match length, HUD and labels for `mode` (before the first round starts). */
+function setMatchMode(mode) {
+  matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
+  const kingMode = matchMode === 'king';
+  ROUND_SECONDS = kingMode ? KING.seconds : 180;
+  MATCH_ROUNDS = kingMode ? 1 : 3;
+  bugIconEl.textContent = kingMode ? '👑' : '🪰';
+  bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}` : 'Bugs eaten';
+  document.body.classList.toggle('mode-king', kingMode);
+}
+/** Round start for the mode: King of the Pad places its golden pad (and its eruption is the final round's). */
+function startModeRound() {
+  if (matchMode !== 'king') { king.stop(); return; }
+  resetEruption(twists.k.lava ? 3 : 2); // one round: it boils, and erupts if the slot rolled Eruption
+  king.start(combatFrogs.map(f => f.state));
+  roundLabelEl.textContent = '👑';
+}
 const BUZZER_FREEZE = 1.6; // s of frozen play under the buzzer before the results panel
 // Debug: ?roundSpeed=20 (or window.__round.speed = 20) runs the timer faster. Off by default.
 let roundDebugSpeed = parseFloat(new URLSearchParams(location.search).get('roundSpeed')) || 1;
@@ -3090,11 +3145,13 @@ function endRound() {
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
-  document.getElementById('roKicker').textContent = exhibition
+  const kingMode = matchMode === 'king';
+  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
   const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
   const youIn = fs => fs.some(f => !f.self);
-  const roundLine = winners.length === 0 ? 'Nobody ate a bug!'
+  const roundLine = winners.length === 0 ? (kingMode ? 'Nobody scored a point!' : 'Nobody ate a bug!')
+    : kingMode ? `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'take' : 'takes'} the crown with ${winners[0].count} points`
     : `${names(winners)} ${winners.length > 1 ? 'tie for' : youIn(winners) ? 'win' : 'wins'} the round${exhibition ? ' (just for fun)' : ''}`;
   if (matchDone) {
     document.getElementById('roTitle').textContent = youIn(matchChamps)
@@ -3105,10 +3162,13 @@ function endRound() {
     document.getElementById('roTitle').textContent = "Time's up!";
     document.getElementById('roSub').textContent = roundLine;
   }
-  let html = '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
+  let html = kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
+    : '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${gained.get(f) ? '+' + gained.get(f) : '–'}</td><td class="n">${f.points}</td></tr>`;
+    html += kingMode
+      ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count - f.bugs}</td><td class="n">${f.bugs}</td><td class="n">${f.count}</td></tr>`
+      : `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${gained.get(f) ? '+' + gained.get(f) : '–'}</td><td class="n">${f.points}</td></tr>`;
   }
   roTable.innerHTML = html;
   // Coins: 10 per bug, plus a bonus for 1st / 2nd / 3rd (ties share the higher place).
@@ -3116,12 +3176,13 @@ function endRound() {
   const roCoins = document.getElementById('roCoins');
   if (meRow) {
     const place = standings.findIndex(o => o.count === meRow.count);
-    const pay = roundPayout(meRow.count, place);
+    const pay = roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
     const total = Math.round(pay.total * matchSlot.mul); // the slot's rarity multiplier
     shop.earn(total);
     showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
-    roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} bug${meRow.count === 1 ? '' : 's'} × 10 = ${pay.bugCoins}`
+    const unit = kingMode ? 'point' : 'bug';
+    roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}`
       + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
       + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
   } else roCoins.textContent = '';
@@ -3129,7 +3190,7 @@ function endRound() {
   const decidedNow = matchDone && !matchShown;
   if (meRow && !exhibition) {
     matchBugs += meRow.count;
-    achEv(t => t.roundEnd({ won: winners.includes(meRow), bugs: meRow.count }));
+    achEv(t => t.roundEnd({ won: winners.includes(meRow), bugs: meRow.bugs ?? meRow.count, mode: matchMode }));
   }
   roChalEl.hidden = true;
   if (decidedNow && meRow) {
@@ -3137,9 +3198,10 @@ function endRound() {
     achEv(t => t.matchEnd({ won: youIn(matchChamps) && meRow.points > 0, beatChallenge: beat })); // a 0-0 "share" is no win
     if (activeChallenge) {
       const who = activeChallenge.name ?? 'Your friend';
-      roChalEl.textContent = beat ? `⚔️ You beat ${who}'s ${activeChallenge.bugs} bugs with ${matchBugs}!`
-        : matchBugs === activeChallenge.bugs ? `⚔️ Tied with ${who} at ${matchBugs} bugs. So close!`
-        : `⚔️ ${who}'s ${activeChallenge.bugs} bugs stand. You ate ${matchBugs}.`;
+      const md = activeChallenge.result.mode;
+      roChalEl.textContent = beat ? `⚔️ You beat ${who}'s ${scoreWord(md, activeChallenge.bugs)} with ${matchBugs}!`
+        : matchBugs === activeChallenge.bugs ? `⚔️ Tied with ${who} at ${scoreWord(md, matchBugs)}. So close!`
+        : `⚔️ ${who}'s ${scoreWord(md, activeChallenge.bugs)} stand. You got ${matchBugs}.`;
       roChalEl.classList.toggle('lost', !beat);
       roChalEl.hidden = false;
     }
@@ -3164,6 +3226,7 @@ function endRound() {
   let res;
   const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
+  else if (kingMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
@@ -3212,6 +3275,7 @@ function startRound() {
   frogState.deathX = null; // round start: back on the spawn pad
   respawnFrog();
   rivals?.reset(frogState);
+  startModeRound();
   updateScoreBoard(1);
   // Online: friends start the same round (fresh = match points were just reset).
   if (net.role === 'host') net.send({ t: 'round', n: roundNumber, ex: exhibition, fresh: scoreFrogs.every(f => f.points === 0) });
@@ -3228,8 +3292,9 @@ btnPlayAgain.addEventListener('click', () => {
   roundOverEl.hidden = true;
   activeChallenge = null; // a rematch is a normal match: fresh roll, respin allowed
   // A new match rolls a fresh slot.
+  setModeLock(setup.mode === 'random' ? null : setup.mode);
   withSlot(() => {
-    if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
+    if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode });
     newMatch();
   });
 });
@@ -3305,6 +3370,7 @@ function addEdgeTarget(t) {
   return t;
 }
 function initEdgeArrows() {
+  addEdgeTarget({ pos: king.pos, color: '#ffc93a', label: '👑', big: true, crown: true, active: () => king.active && king.pad >= 0 });
   for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && (!b.eaten || b.netPuppet) });
 }
 function updateEdgeArrows() { // (each hawk adds its own arrow in makeHawk)
@@ -3557,7 +3623,7 @@ const incomingChallenge = readChallenge();
 const dropChallengeQuery = () => history.replaceState(null, '', location.pathname); // a reload starts clean
 if (incomingChallenge && !titleEl.hidden) {
   const c = incomingChallenge;
-  document.getElementById('chalHead').textContent = `Beat ${c.name ?? 'your friend'}'s ${c.bugs} bug${c.bugs === 1 ? '' : 's'}`;
+  document.getElementById('chalHead').textContent = `Beat ${c.name ?? 'your friend'}'s ${scoreWord(c.result.mode, c.bugs)}`;
   document.getElementById('chalRules').textContent = `on ${comboName(c.result)} · vs ${rivalsLine(c)}`;
   titleEl.hidden = true;
   chalEl.hidden = false;
@@ -3573,11 +3639,11 @@ document.getElementById('btnChalAccept').addEventListener('click', () => {
   setup.count = c.count; setup.levels = [...c.levels];
   activeChallenge = c;
   slotState.rigNext({ sky: c.result.sky, twist: c.result.twist });
-  startFirstMatch({ noRespin: true });
+  startFirstMatch({ noRespin: true, mode: c.result.mode });
 });
 btnChallenge.addEventListener('click', () => {
   if (!lastMatch) return;
-  document.getElementById('chalSendHead').textContent = `${lastMatch.bugs} bug${lastMatch.bugs === 1 ? '' : 's'} on ${comboName(lastMatch.result)}`;
+  document.getElementById('chalSendHead').textContent = `${scoreWord(lastMatch.result.mode, lastMatch.bugs)} on ${comboName(lastMatch.result)}`;
   chalNameEl.value = savedFrogName();
   chalNoteEl.textContent = 'Shares the link, or copies it.';
   chalLinkEl.hidden = true;
@@ -3588,7 +3654,7 @@ document.getElementById('btnChalSend').addEventListener('click', async () => {
   if (!lastMatch) return;
   const url = challengeUrl({ ...lastMatch, name: chalNameEl.value });
   window.__lastChallengeUrl = url;
-  const text = `🐸 Beat my ${lastMatch.bugs} bugs on ${comboName(lastMatch.result)} in Fling Frog Frenzy!`;
+  const text = `🐸 Beat my ${scoreWord(lastMatch.result.mode, lastMatch.bugs)} on ${comboName(lastMatch.result)} in Fling Frog Frenzy!`;
   const how = await shareChallenge(url, text);
   chalNoteEl.textContent = how === 'copied' ? 'Link copied! Paste it to a friend.' : how === 'shared' ? 'Sent!'
     : how === 'cancelled' ? 'Shares the link, or copies it.' : 'Couldn\'t copy it for you. Copy the link above.';
@@ -3657,9 +3723,10 @@ document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', ()
 const setupEl = document.getElementById('setup');
 const SETUP_KEY = 'fff.roundSetup';
 const setup = (() => {
-  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal') };
+  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal'), mode: 'random' };
   try { const v = JSON.parse(localStorage.getItem(SETUP_KEY)); if (v) Object.assign(d, v); } catch {}
   d.count = Math.min(Math.max(d.count | 0, 3), RIVAL_DEFS.length);
+  if (!['random', ...MODES.map(m => m.id)].includes(d.mode)) d.mode = 'random';
   delete d.twists; // older saves picked twists on Round Setup; the slot always rolls them now
   return d;
 })();
@@ -3693,6 +3760,15 @@ function renderTwistPickers() {
   renderTwistChips(document.getElementById('debugTwists'));
 }
 function renderSetup() {
+  // Mode: Random spins the slot's Mode reel; a mode picked here locks it.
+  const modeEl = document.getElementById('setupMode');
+  modeEl.innerHTML = '';
+  for (const [id, label] of [['random', '🎰 Random'], ...MODES.map(m => [m.id, m.name])]) {
+    const b = document.createElement('button');
+    b.textContent = label; b.classList.toggle('on', setup.mode === id);
+    b.onclick = () => { setup.mode = id; renderSetup(); };
+    modeEl.appendChild(b);
+  }
   const countEl = document.getElementById('setupCount');
   countEl.innerHTML = '';
   for (let n = 3; n <= RIVAL_DEFS.length; n++) {
@@ -3740,9 +3816,11 @@ document.getElementById('btnPlay').addEventListener('click', () => {
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
 /** The first match of the page: roll the slot, then drop the frogs in (Round Setup Start, or a challenge). */
 function startFirstMatch(slotOpts) {
+  setModeLock(slotOpts?.mode ?? (setup.mode === 'random' ? null : setup.mode));
   withSlot(() => {
     applyRoster();
     rivals.reset(frogState);
+    startModeRound();
     roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
     voiceRoundStart();
   }, slotOpts);
@@ -3796,7 +3874,7 @@ function withSlot(go, { noRespin = false } = {}) {
     charge: (n) => shop.spend(n),
     onResult: (r, hold) => { if (net.role === 'host') net.send({ t: 'slot', r, hold }); },
     onPlay: (r) => {
-      twists.set(twistIdsOf(r)); setMatchSlot(r);
+      twists.set(twistIdsOf(r)); setMatchSlot(r); setMatchMode(r.mode);
       matchRoll = { mode: r.mode, sky: r.sky, twist: r.twist }; matchBugs = 0; lastMatch = null;
       const lv = setup.levels.slice(0, setup.count);
       achEv(t => t.matchStart({ sky: r.sky, twist: r.twist, jackpot: payoutOf(r).jackpot?.id ?? null, allBrutal: lv.length >= 3 && lv.every(l => l === 'brutal') }));
@@ -3995,6 +4073,7 @@ function startMatch(count, levels, twistIds = twists.ids) {
   twists.set(twistIds); // the host's twists (friends get them with 'start')
   applyRoster();
   rivals.reset(frogState);
+  startModeRound();
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
   voiceRoundStart();
   netMatchStarted = true;
@@ -4024,10 +4103,11 @@ onlineStartBtn.addEventListener('click', () => {
   const maxSeat = Math.max(0, ...net.players.map(p => p.seat));
   const count = Math.min(RIVAL_DEFS.length, Math.max(netCount, maxSeat));
   onlineEl.hidden = true;
+  setModeLock(setup.mode === 'random' ? null : setup.mode);
   withSlot(() => {
     startMatch(count, null, twists.ids);
     syncHumanSeats();
-    net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label });
+    net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode });
   });
 });
 net.on('roster', () => {
@@ -4035,7 +4115,7 @@ net.on('roster', () => {
   sendProfiles(); // new friends get everyone's names; leavers' go
   if (net.role === 'host' && netMatchStarted) {
     syncHumanSeats();
-    net.send({ t: 'start', count: setup.count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label }); // late joiners hop in
+    net.send({ t: 'start', count: setup.count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode }); // late joiners hop in
   }
 });
 const fin = (...v) => v.every(Number.isFinite);
@@ -4122,6 +4202,8 @@ function hostNetTick(dt) {
       ...tongueEntry(fcs[i]), Math.round((fcs[i]?.mass ?? 1) * 1000) / 1000, pullEntry(st)]),
     hz: hazardSnapshot(frogs, preys),
     sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
+    // King of the Pad: golden pad, next pad, s to the move, the king's index, then every frog's crown points.
+    kp: king.active ? [king.pad, king.next, r2(king.moveT), frogs.indexOf(king.king), ...frogs.map(st => KingOfPad.points(st))] : 0,
   });
 }
 
@@ -4161,6 +4243,7 @@ net.on('start', (m) => {
   if (net.role !== 'client' || netMatchStarted || !rivals) return;
   slotUI.close();
   matchSlot.mul = Number.isFinite(m.mul) ? m.mul : 1; matchSlot.label = m.label ?? null;
+  setMatchMode(m.mode);
   startMatch(m.count, m.levels, Array.isArray(m.twists) ? m.twists : []);
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
   frogBurn.start = () => {}; // fire follows the host's burning flag (see applyPuppet)
@@ -4169,7 +4252,7 @@ net.on('start', (m) => {
 net.on('twists', (m) => {
   if (net.role !== 'client' || !Array.isArray(m.ids)) return;
   twists.set(m.ids);
-  if (Number.isFinite(m.mul)) { slotUI.close(); matchSlot.mul = m.mul; matchSlot.label = m.label ?? null; } // a new match's roll
+  if (Number.isFinite(m.mul)) { slotUI.close(); matchSlot.mul = m.mul; matchSlot.label = m.label ?? null; setMatchMode(m.mode); } // a new match's roll
 });
 // The host is pulling the slot: watch the same reels.
 net.on('slot', (m) => {
@@ -4313,6 +4396,17 @@ function applyPuppet(dt = 0) {
     if (fc.mouth.length > fc.bugsEaten) fc.mouth.splice(0, fc.mouth.length - fc.bugsEaten);
     if (!live) puppetTongue(fc, li, p.e);
   });
+  // King of the Pad: the host's golden pad, crown and points.
+  const kp = snapNext.kp;
+  if (kp && matchMode === 'king') {
+    let kingSt = null;
+    frogs.forEach((st, li) => {
+      const hi = hostIndex(li);
+      st.crownPts = kp[4 + hi] ?? 0;
+      if (hi === kp[3]) kingSt = st;
+    });
+    king.applyNet(kp[0], kp[1], kp[2], kingSt);
+  }
 }
 // Tongues follow the host: stuck to a pad / slingshot anchor, or a dart at a bug.
 const tongueWas = [];
