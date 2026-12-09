@@ -139,3 +139,17 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **HUD:** team scores (banked, plus carried), a nest arrow for each nest, bugs-carried counter, unload ring on the nest, team tint on every frog and a banner colour on the scoreboard.
 - **Achievements:** Pantry Bandit (steal 20 bugs in one match), Full Larder (bank 50 in one match), Home Guard (stomp 5 raiders off your nest in one match).
 - **Online:** the host decides stashes, steals and teams and sends them to friends.
+
+## Lily Rally (party mode, decided 2026-12-09)
+- **A race around the pond.** One round. The course is a ring-shaped loop of hoops with a random direction each match, 3 laps. Each lap has **2 scoring gates** (one per half lap), so 6 scoring gates in all. Between them sit **3 checkpoints per half lap that score nothing but must be passed in order**, so cutting across the pond never helps. Scoring gates are big and gold; checkpoints are smaller and dim; each frog sees only its own next hoop bright, with an edge arrow.
+- **Hoops are directional** (chevrons show the way). You pass one by flying through it the right way, or by landing inside its ring (about 4 m wide); either counts.
+- **Scoring:** the 1st frog through a scoring gate scores 3, the 2nd 2, the 3rd 1. The first frog to finish all 6 scoring gates gets a finish bonus and starts a 20 s countdown for everyone else; a 4-minute cap ends the race anyway. Most points wins (ties: further along the course, then bugs eaten).
+- **Falling in:** drowning, the bass or the hawk puts you back on a safe pad near your **last checkpoint** after 1.5 s. No points are lost.
+- **Stomps and puffs:** the normal stomp (25% of bugs coughed up), but the **stun is 0.5 s in this mode** to keep it competitive. A puffed frog bounces the attacker off as usual.
+- **The leader is a target.** The frog in front glows. Its pads sink faster the further ahead it is (the heavy-frog rule), bots weigh stomping it higher (the 2-chaser cap stays), the **hawk swoops at first place more often and the bass goes for first place first** (telegraphs stay). **Stomping the leader pays a flat +2 points.** Trailing frogs fling up to 25% farther (scaled by how far behind they are).
+- **Bugs and power-ups stay on.** Bugs give coins and tiebreaks only (no race points), and eating adds weight, so greed sinks your pads faster. Power-ups work as boosts. Hazards, twists and Sky stay on, except Hungry and Eruption, which opt out of this mode.
+- **HUD:** position ("2nd of 4"), scoring-gate counter, lap counter, a next-hoop edge arrow and a small mini-map of the loop with a dot per frog.
+- **Bots:** racers fling at their next hoop (with the usual difficulty-scaled aim error); bots well behind turn blockers and go for the leader. Grudges still apply.
+- **Mode choice:** the slot's Mode reel and Round Setup's Mode setting, like the other party modes. Payout multipliers and jackpots apply; coins pay by placing, plus a bonus per scoring gate won.
+- **Online:** the host decides hoop passes, scores and the leader and sends them to friends.
+- **Achievements (planned):** Hoop Dreams (first through 5 scoring gates in one race), Photo Finish, Pace Car (win without ever leading until the last gate).
