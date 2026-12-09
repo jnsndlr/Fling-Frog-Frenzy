@@ -435,6 +435,8 @@
     .round-timer small { font-size: 12px; opacity: 0.6; margin-right: 4px; }
     .pips { margin-left: 6px; font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.25); }
         .pips .on { color: #ffd23a; }
+    .score-board > div.toad > span:first-child::after { content: ' 🤢'; font-size: 12px; }  /* Toad Plague: infected frogs */
+    body.mode-toad .bug-counter { min-width: 0; }
     .edge-arrows { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
     .edge-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
     .edge-arrow .tri { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px;

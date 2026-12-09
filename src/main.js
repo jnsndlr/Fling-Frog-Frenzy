@@ -45,6 +45,7 @@ import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
+import { ToadPlague, TOAD } from './ToadPlague.js';
 import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
 import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
 import { TrophyShelf } from './TrophyShelf.js';
@@ -223,6 +224,25 @@ king.onMove = (from, to, why) => {
   const p = lilyPads.pads[to];
   if (p) { splash.emit(p.x, p.z, p.r * 0.5); pond.addRipple(p.x, p.z, 0.06); }
   if (why === 'sunk' && !roundFrozen) voices.quip('k-sunk');
+};
+// Toad Plague (party mode): patient zero, infections, the toad look. Idle in the other modes.
+const plague = new ToadPlague();
+window.__plague = plague;
+plague.onGo = (zero) => { // play has started: say who has it
+  if (zero.isPlayer) { announce('🤢 PATIENT ZERO!', `You're the toad. Flings go ${Math.round((TOAD.flingMul - 1) * 100)}% farther; stomp the greens, no puffing`, { hold: 2.4 }); voices.quip('t-zero', { force: true }); }
+  else { announce('🤢 PLAGUE!', `${zero.name} is a toad. Stay green: puff when it lands`, { hold: 2.4 }); voices.quip('t-zero', { force: true }); }
+};
+plague.onInfect = (v, by, zero) => {
+  const st = v.state;
+  splash.emit(st.pos.x, st.pos.z, 0.7); pond.addRipple(st.pos.x, st.pos.z, 0.06);
+  if (zero) return;
+  if (v.isPlayer) {
+    announce('🤢 INFECTED!', 'You are a toad now: longer flings, no puffing. Spread it', { hold: 2 });
+    voices.quip('t-turned', { force: true }); camShake = Math.max(camShake, 0.35);
+  } else if (!roundFrozen) {
+    if (plague.greens(combatFrogs) === 1) voices.quip('t-last', { force: true }); else voices.quip('t-infect');
+    barkFor(by ?? st, 'stomp');
+  }
 };
 scene.add(lilyPads.group);
 
@@ -1072,7 +1092,7 @@ loader.load(
     rivals = new Rivals(frogRoot, {
       scene, pond, lilyPads,
       physics: { FLING, get GRAVITY() { return gravity(); }, airMul: () => twists.k.airtime, CAPTURE, LAND_MARGIN, SHORE_BAND, SHORE_BOUNCE, MAX_PULL, dragDistanceFactor,
-        flingScale: () => parseFloat(document.getElementById('flingPower').value) / 2.2,
+        flingScale: (b) => parseFloat(document.getElementById('flingPower').value) / 2.2 * (b?.flingMul ?? 1), // Toad Plague: toads fling farther
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7,
         wind: sky.windV }, // Wind sky: drift in flight (m/s); bots lead into it
       getBugs: () => bugs,
@@ -1342,7 +1362,7 @@ function computeLaunchVelocity(pullVec, power) {
   const fireMul = 1 + 0.15 * Math.ceil(firePower(power) * 2);
   // Gravity twists stretch or squash the airtime but keep the hop's distance (speed ÷ the same factor).
   const air = twists.k.airtime;
-  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider / air;
+  const averageSpeed = (FLING.minSpeed + power * (FLING.maxSpeed - FLING.minSpeed)) * fireMul * slider * (frogState.flingMul ?? 1) / air; // Toad Plague: toads fling farther
   const dir = pullVec.clone().normalize();
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
   const airtime = (FLING.airtimeMin + power * (FLING.airtimeMax - FLING.airtimeMin)) * loft * air;
@@ -1986,6 +2006,7 @@ function animate(now) {
     frogState.shownSize = shownSize;
     combat?.separate(combatFrogs);
     combat?.update(dt, combatFrogs, camera.quaternion);
+    if (plague.active && net.role !== 'client' && !roundFrozen) plague.update(dt, combatFrogs); // turn the stunned once the stun ends
     reedFrogs[0] = frogState;
     if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
     { const n = rivals ? rivals.bots.length + 1 : 1;
@@ -2502,6 +2523,7 @@ function initCombat() {
   combat = new Combat(scene, {
     padAt: (x, z) => lilyPads.padAt(x, z, LAND_MARGIN),
     isCrownPad: (i) => king.active && i >= 0 && i === king.pad, // King of the Pad: a stomped king is bounced off
+    friendly: (a, b) => plague.active && a.toad && b.toad, // Toad Plague: toads don't hurt each other
     clampToPad: (st) => {
       const p = lilyPads.pads[st.padIndex]; if (!p) return;
       const ox = st.pos.x - p.x, oz = st.pos.z - p.z, od = Math.hypot(ox, oz), m = p.r * 0.8;
@@ -2536,6 +2558,7 @@ function initCombat() {
         else youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
       }
       if (dethroned) splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
+      else plague.mark(b.state, a.state); // a toad's stomp: the victim turns when the stun ends
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2552,6 +2575,7 @@ function initCombat() {
   for (const b of rivals.bots) combatFrogs.push(b.view = { name: b.name, isPlayer: false, state: b, fc: b.fc, kinds: b.eatenKinds, massMul: b.def.bugMassMul });
   rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
   rivals.crown = king;
+  rivals.plague = plague;
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   rivals.canStomp = (a, b) => combat.canStomp(a, b);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
@@ -2590,10 +2614,14 @@ function updateScoreBoard(realDt) {
     f.count = scoreOf(f.self ?? frogState, fc);
     const src = f.self ?? frogState;
     f.gone = src.eaten || src.inWater;
+    if (!!src.toad !== f.toad) { f.toad = !!src.toad; f.row.classList.toggle('toad', f.toad); }
     if (!lead || f.count > lead.count) lead = f;
   }
   const meRow = scoreFrogs.find(f => !f.self);
-  if (meRow && bugCountEl && bugCountEl.textContent !== String(meRow.count)) bugCountEl.textContent = meRow.count;
+  // Toad Plague: the HUD counter is greens vs toads; it ends when one green is left.
+  const hud = matchMode === 'toad' ? `${plague.greens(combatFrogs)} : ${plague.toads(combatFrogs)}🤢` : meRow && String(meRow.count);
+  if (hud != null && bugCountEl && bugCountEl.textContent !== hud) bugCountEl.textContent = hud;
+  if (matchMode === 'toad' && plague.active && plague.clock > 0.5 && plague.greens(combatFrogs) <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
   // King of the Pad: first to the target ends it (the host decides; friends follow its clock).
   if (matchMode === 'king' && lead && lead.count >= KING.target && !roundOver && net.role !== 'client') roundLeft = 0;
   if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
@@ -2949,14 +2977,25 @@ const bugIconEl = document.querySelector('.bug-counter .bug-icon');
 function setMatchMode(mode) {
   matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
   const kingMode = matchMode === 'king';
-  ROUND_SECONDS = kingMode ? KING.seconds : 180;
-  MATCH_ROUNDS = kingMode ? 1 : 3;
-  bugIconEl.textContent = kingMode ? '👑' : '🪰';
-  bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}` : 'Bugs eaten';
+  const toadMode = matchMode === 'toad';
+  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : 180;
+  MATCH_ROUNDS = kingMode || toadMode ? 1 : 3;
+  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : '🪰';
+  bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}`
+    : toadMode ? 'Green frogs and toads left. The round ends when one green is left' : 'Bugs eaten';
   document.body.classList.toggle('mode-king', kingMode);
+  document.body.classList.toggle('mode-toad', toadMode);
 }
 /** Round start for the mode: King of the Pad places its golden pad (and its eruption is the final round's). */
 function startModeRound() {
+  if (matchMode === 'toad') { // one round: it boils, and erupts if the slot rolled Eruption
+    king.stop();
+    resetEruption(twists.k.lava ? 3 : 2);
+    plague.start(combatFrogs, net.role !== 'client'); // friends get patient zero from the host
+    roundLabelEl.textContent = '🤢';
+    return;
+  }
+  plague.stop();
   if (matchMode !== 'king') { king.stop(); return; }
   resetEruption(twists.k.lava ? 3 : 2); // one round: it boils, and erupts if the slot rolled Eruption
   king.start(combatFrogs.map(f => f.state));
@@ -3104,10 +3143,10 @@ function updateIntro(rawDt) {
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
-  voices.call(matchMode === 'king' ? 'call-king' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
-  if (matchMode === 'king') return; // one round: no between-rounds scene-setting
+  if (matchMode === 'king' || matchMode === 'toad') return; // one round: no between-rounds scene-setting
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;
@@ -3128,11 +3167,14 @@ function endRound() {
   roundOver = true;
   roundFrozen = true;
   updateScoreBoard(1); // final counts
-  const standings = [...scoreFrogs].sort((a, b) => b.count - a.count);
+  let standings = [...scoreFrogs].sort((a, b) => b.count - a.count);
   const top = standings[0].count;
-  const winners = top > 0 ? standings.filter(f => f.count === top) : [];
+  let winners = top > 0 ? standings.filter(f => f.count === top) : [];
   const gained = new Map();
-  if (!exhibition) standings.forEach(f => {
+  if (matchMode === 'toad') { // Toad Plague: greens win (all of them share if time ran out); else the last infected
+    ({ standings, winners } = plague.standings(scoreFrogs));
+    standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
+  } else if (!exhibition) standings.forEach(f => {
     const place = standings.findIndex(o => o.count === f.count); // ties share the higher place
     const pts = f.count > 0 ? (PLACE_POINTS[place] ?? 0) : 0;
     gained.set(f, pts); f.points += pts;
@@ -3147,12 +3189,16 @@ function endRound() {
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
-  const kingMode = matchMode === 'king';
-  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : exhibition
+  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad';
+  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
   const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
   const youIn = fs => fs.some(f => !f.self);
+  const stOf = f => f.self ?? f.state;
   const roundLine = winners.length === 0 ? (kingMode ? 'Nobody scored a point!' : 'Nobody ate a bug!')
+    : toadMode ? (stOf(winners[0]).toad
+      ? `The plague took the whole pond! ${names(winners)} held out longest`
+      : `${names(winners)} ${winners.length > 1 ? 'stay' : youIn(winners) ? 'stay' : 'stays'} green to the end`)
     : kingMode ? `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'take' : 'takes'} the crown with ${winners[0].count} points`
     : `${names(winners)} ${winners.length > 1 ? 'tie for' : youIn(winners) ? 'win' : 'wins'} the round${exhibition ? ' (just for fun)' : ''}`;
   if (matchDone) {
@@ -3165,10 +3211,13 @@ function endRound() {
     document.getElementById('roSub').textContent = roundLine;
   }
   let html = kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
+    : toadMode ? '<tr><td></td><td class="n">🤢 Infected</td><td class="n">🪰</td><td class="n"></td></tr>'
     : '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += kingMode
+    html += toadMode
+      ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).infections ?? 0}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).toad ? '🤢' : '🐸'}</td></tr>`
+      : kingMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count - f.bugs}</td><td class="n">${f.bugs}</td><td class="n">${f.count}</td></tr>`
       : `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count}</td><td class="n">${gained.get(f) ? '+' + gained.get(f) : '–'}</td><td class="n">${f.points}</td></tr>`;
   }
@@ -3177,15 +3226,17 @@ function endRound() {
   const meRow = standings.find(f => !f.self);
   const roCoins = document.getElementById('roCoins');
   if (meRow) {
-    const place = standings.findIndex(o => o.count === meRow.count);
+    const place = toadMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
     const pay = roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
-    const total = Math.round(pay.total * matchSlot.mul); // the slot's rarity multiplier
+    const infections = toadMode ? (frogState.infections ?? 0) : 0, infCoins = infections * TOAD.infectionCoins; // Toad Plague: a bonus per infection
+    const total = Math.round((pay.total + infCoins) * matchSlot.mul); // the slot's rarity multiplier
     shop.earn(total);
     showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
     const unit = kingMode ? 'point' : 'bug';
     roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}`
       + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
+      + (infCoins ? ` · ${infections} infection${infections === 1 ? '' : 's'} +${infCoins}` : '')
       + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
   } else roCoins.textContent = '';
   // Achievements and the challenge link (single player): this round, then the match once it's decided.
@@ -3209,7 +3260,7 @@ function endRound() {
     }
     lastMatch = { result: matchRoll, bugs: matchBugs, count: setup.count, levels: [...setup.levels] };
   }
-  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline');
+  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode); // a challenge's score is bugs or crown points; the plague has neither
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnPlayAgain.hidden = !matchDone;
@@ -3228,7 +3279,7 @@ function endRound() {
   let res;
   const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
-  else if (kingMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
+  else if (kingMode || toadMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
@@ -3428,7 +3479,7 @@ function initPadBubbles() {
 function maxFlingRange() {
   const slider = parseFloat(document.getElementById('flingPower').value) / 2.2;
   const loft = parseFloat(document.getElementById('arcLoft').value) / 0.7;
-  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * (powerUps.active.has('fire') ? 1.3 : 1);
+  return FLING.maxSpeed * FLING.airtimeMax * loft * slider * (frogState.flingMul ?? 1) * (powerUps.active.has('fire') ? 1.3 : 1);
 }
 const padUsable = (p) => !p.sinking && p.ripT <= 0 && p.underTimer <= 0 && !p.swallowed && p.shrink > 0.5;
 // Off-screen test with hysteresis (NDC, pad radius included) so a bubble never flickers at the edge.
@@ -4205,6 +4256,7 @@ function hostNetTick(dt) {
     hz: hazardSnapshot(frogs, preys),
     sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
     // King of the Pad: golden pad, next pad, s to the move, the king's index, then every frog's crown points.
+    tp: plague.active ? frogs.map(st => ToadPlague.flags(st)) : 0, // Toad Plague: each frog's toad flag and infections
     kp: king.active ? [king.pad, king.next, r2(king.moveT), frogs.indexOf(king.king), ...frogs.map(st => KingOfPad.points(st))] : 0,
   });
 }
@@ -4409,6 +4461,9 @@ function applyPuppet(dt = 0) {
     });
     king.applyNet(kp[0], kp[1], kp[2], kingSt);
   }
+  // Toad Plague: the host's toad flags (the host decides every infection).
+  const tp = snapNext.tp;
+  if (tp && matchMode === 'toad' && plague.active) frogs.forEach((st, li) => { const v = combatFrogs[li]; if (v) plague.applyNet(v, tp[hostIndex(li)] ?? 0); });
 }
 // Tongues follow the host: stuck to a pad / slingshot anchor, or a dart at a bug.
 const tongueWas = [];

@@ -110,6 +110,7 @@ export class Combat {
 
   /** May `aState` stomp `bState` now? (each attacker→victim pair has a STOMP_COOLDOWN). */
   canStomp(aState, bState) {
+    if (this.hooks.friendly?.(aState, bState)) return false; // Toad Plague: toads don't hurt toads
     const t = this.lastHit.get(aState)?.get(bState);
     return t === undefined || this.t - t >= STOMP_COOLDOWN;
   }
@@ -202,6 +203,7 @@ export class Combat {
   /** Shift / right-click / bot: puff up. Returns true if it puffed (false on cooldown or a dud). */
   puff(f, sinkingPad = false) {
     const S = f.state;
+    if (S.toad) return false; // Toad Plague: toads can't puff
     if (S.isPulling || S.puffT > 0 || S.puffCd > 0 || S.stunT > 0 || S.eaten || S.inWater || S.carried) return false;
     S.puffCd = PUFF_COOLDOWN;
     if (S.puffSaved) { // can't save you twice in a row: a sad little pfft
