@@ -123,3 +123,18 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **Mode choice:** the slot's Mode reel and Round Setup's Mode setting, like the other party modes. Payout multipliers and jackpots apply; coins pay by placing, plus a bonus per life left.
 - **HUD:** hearts for each frog's lives on the scoreboard (the HUD counter shows your lives), a mark icon on the marked frog, and an edge arrow to the flock.
 - **Online:** the host decides the mark, the flock and the lives and sends them to friends.
+
+## Stash Smash (team party mode, decided 2026-12-08)
+- **Two teams, Red vs Blue, split evenly** and filled with bots: you + 1 bot vs 2 bots solo, 3v3 with 6 frogs. Online: seats alternate teams and the lobby lets players switch. A team tint and a banner mark the side; skins and hats stay. Teammates never stomp each other and can share a pad.
+- **Nest:** each team has one large nest pad, fixed on its side of the pond, with its banner and a stash counter over it. It never sinks and never burns.
+- **Carrying:** bugs in your mouth are at risk until banked. **They never digest in this mode** (no 10 s lock-in). The normal stomp cough-up (25%) and Glass Jaw apply, so a frog full of bugs is a target and loose bugs scramble as usual.
+- **Banking:** land on your own nest and stay put for **1.5 s** to unload your mouth into the team stash (1 point per bug). A stomp, a stun or hopping off cancels the unload. Banked bugs are safe.
+- **Raiding:** an enemy frog sitting on your nest **steals 1 bug per 2 s** from your stash into *its mouth* (so the thief still has to get home to bank them, and can be stomped on the way). The longer they sit, the more they take; several raiders on one nest each steal at their own rate. Defend by landing on them (a stomp stuns the raider and ends the steal while they're stunned) or by puffing as they land (bounces the raider off). A stunned frog doesn't steal.
+- **Round:** one round, 4 minutes. The team with the most banked bugs at the buzzer wins; a tie goes to the team carrying more bugs, then shares. No target score.
+- **Coins:** each frog gets 10 per bug it banked, plus 100 for the winning team and 25 for the losers. Payout multipliers and jackpots apply.
+- **Hazards, twists and Sky stay on.** The bass and hawk treat the nests like any pad but never ambush a nest pad; lightning still hunts the frog with the most bugs.
+- **Bots:** each team's bots play carrier (eat, then head home when the mouth is full or time is short), raider (go sit on the enemy nest when its stash is big and it's lightly defended) or defender (stay within a hop of home, stomp whoever lands there). Roles shift with the score; the 2-chaser cap and grudges still apply.
+- **Mode choice:** the slot's Mode reel and Round Setup's Mode setting, like the other party modes.
+- **HUD:** team scores (banked, plus carried), a nest arrow for each nest, bugs-carried counter, unload ring on the nest, team tint on every frog and a banner colour on the scoreboard.
+- **Achievements:** Pantry Bandit (steal 20 bugs in one match), Full Larder (bank 50 in one match), Home Guard (stomp 5 raiders off your nest in one match).
+- **Online:** the host decides stashes, steals and teams and sends them to friends.
