@@ -57,7 +57,12 @@ function weighted(list, rand) {
 export function roll({ keep = null, hold = null, rand = Math.random } = {}) {
   const r = { mode: modeLock ?? 'classic', sky: 'clear', twist: null };
   if (keep && hold) r[hold] = keep[hold];
-  if (!modeLock && !(keep && hold === 'mode')) r.mode = weighted(MODES, rand).id;
+  // A twist can say which modes it makes no sense in (notIn); a held twist limits the Mode reel too.
+  if (!modeLock && !(keep && hold === 'mode')) {
+    const held = keep && hold === 'twist' ? twistById(keep.twist) : null;
+    const pool = MODES.filter(m => !held?.notIn?.includes(m.id));
+    r.mode = weighted(pool.length ? pool : MODES, rand).id;
+  }
   // Roll the reels that aren't held; a held reel's result limits what the others can land on.
   if (!(keep && hold === 'sky')) {
     const pool = SKIES.filter(f => !(keep && hold === 'twist' && f !== CLEAR && clashes(f.id, [r.twist])));
@@ -65,7 +70,7 @@ export function roll({ keep = null, hold = null, rand = Math.random } = {}) {
   }
   if (!(keep && hold === 'twist')) {
     const sky = r.sky === 'clear' ? [] : [r.sky];
-    const pool = TWISTS.filter(t => !clashes(t.id, sky) && t.id !== keep?.twist); // a respin always changes the twist
+    const pool = TWISTS.filter(t => !clashes(t.id, sky) && !t.notIn?.includes(r.mode) && t.id !== keep?.twist); // a respin always changes the twist
     r.twist = weighted(pool.length ? pool : TWISTS, rand).id;
   }
   return r;

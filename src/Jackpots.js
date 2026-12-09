@@ -7,24 +7,26 @@
 // Every jackpot the player has landed is saved (localStorage 'jackpots': id -> times landed),
 // so achievements (#8) can unlock hats and skins from them later.
 //
-// Adding one: append { id, name, sky, twist, bonus, blurb, say }. `sky` / `twist` are ids from
+// Two kinds: a friendly combo is a JACKPOT; one with `hard: true` is HAZARD PAY (a combo that is
+// hard on you, so it pays more). Same bonus coins, different card.
+// Adding one: append { id, name, sky, twist, bonus, blurb, say, hard? }. `sky` / `twist` are ids from
 // Modifiers.js ('clear' for no Sky). `mode` (optional) joins in when the Mode reel spins; a
 // jackpot without one lands in any mode. `say` is the narrator's line: it plays once the take
 // is recorded as voice/doc3-jp-<id>-1.mp3 and listed in voiceLines.js (key 'jp-<id>').
 // ==============================================================================
 
 export const JACKPOTS = [
-  { id: 'nightmarePond', name: 'Nightmare Pond', sky: 'night', twist: 'hawkSeason', bonus: 1,
+  { id: 'nightmarePond', name: 'Nightmare Pond', sky: 'night', twist: 'hawkSeason', bonus: 1, hard: true,
     blurb: 'Two hawks, no moon to see them by', say: '[hushed, ominous] Night falls. And two hawks are hungry. Nightmare Pond.' },
-  { id: 'somethingInTheWater', name: 'Something in the Water', sky: 'fog', twist: 'doubleBass', bonus: 1,
+  { id: 'somethingInTheWater', name: 'Something in the Water', sky: 'fog', twist: 'doubleBass', bonus: 1, hard: true,
     blurb: 'You can\'t see them. They can see you.', say: '[uneasy] Thick fog... and two bass below. There\'s something in the water.' },
   { id: 'blownAway', name: 'Blown Away', sky: 'wind', twist: 'lowGravity', bonus: 0.5,
     blurb: 'Floaty frogs in a gale', say: '[delighted] Low gravity in a gale. Hold on to your hats. Blown away!' },
-  { id: 'frogFondue', name: 'Frog Fondue', sky: 'goldenHour', twist: 'eruption', bonus: 1,
+  { id: 'frogFondue', name: 'Frog Fondue', sky: 'goldenHour', twist: 'eruption', bonus: 1, hard: true,
     blurb: 'A lovely sunset. Then the lava.', say: '[cheerful, then grim] A golden evening by the pond. Followed by molten rock. Frog fondue.' },
-  { id: 'pondpocalypse', name: 'Pond-pocalypse', sky: 'bloodMoon', twist: 'eruption', bonus: 1.5,
+  { id: 'pondpocalypse', name: 'Pond-pocalypse', sky: 'bloodMoon', twist: 'eruption', bonus: 1.5, hard: true,
     blurb: 'Blood moon over a lava lake', say: '[awed, dramatic] A blood moon. A volcano. This is the Pond-pocalypse.' },
-  { id: 'bloodbath', name: 'Bloodbath', sky: 'bloodMoon', twist: 'glassJaw', bonus: 1,
+  { id: 'bloodbath', name: 'Bloodbath', sky: 'bloodMoon', twist: 'glassJaw', bonus: 1, hard: true,
     blurb: 'Every stomp knocks out half a mouthful', say: '[grim] Blood moon. Glass jaws. It\'s going to be a bloodbath.' },
   { id: 'soggyBottoms', name: 'Soggy Bottoms', sky: 'storm', twist: 'fatFrogs', bonus: 0.5,
     blurb: 'Waterlogged pads, heavyset frogs', say: '[amused] Rain-soaked pads. Very heavy frogs. Soggy bottoms all round.' },
@@ -34,7 +36,7 @@ export const JACKPOTS = [
     blurb: 'A night sky full of glowing snacks', say: '[warm, wondering] A summer night, and the air is full of glowing bugs. A firefly festival.' },
   { id: 'lazySunday', name: 'Lazy Sunday', sky: 'goldenHour', twist: 'peacefulPond', bonus: 0.5,
     blurb: 'No predators, warm light, just frogs', say: '[relaxed, content] No hawks. No bass. Just warm light and frogs. A lazy Sunday.' },
-  { id: 'lostAtSea', name: 'Lost at Sea', sky: 'fog', twist: 'tinyPads', bonus: 1,
+  { id: 'lostAtSea', name: 'Lost at Sea', sky: 'fog', twist: 'tinyPads', bonus: 1, hard: true,
     blurb: 'Tiny pads you can barely see', say: '[worried] Tiny pads, lost in the fog. Good luck finding one. Lost at sea.' },
   { id: 'pinballPond', name: 'Pinball Pond', sky: 'wind', twist: 'bouncyPads', bonus: 0.5,
     blurb: 'Bounce, drift, bounce again', say: '[giddy] Bouncy pads and a crosswind. Welcome to Pinball Pond!' },

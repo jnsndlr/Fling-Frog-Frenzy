@@ -87,6 +87,9 @@ const CSS = `
   filter: drop-shadow(0 4px 0 #6a3a00); }
 .slot-jp-n { font: 900 clamp(28px, 5vw, 48px)/1.05 'Super Frog', system-ui; color: #b7f24b; margin-top: 10px;
   text-shadow: 0 3px 0 #2c4a12, 0 0 18px rgba(183,242,75,0.5); }
+.slot-jp.hard .slot-jp-k { color: #ff6a4d; text-shadow: 0 0 24px rgba(255, 70, 40, 0.7); }
+.slot-jp.hard .slot-jp-n { color: #ffb347; }
+.slot-jp.hard .slot-jp-x { background: #ff6a4d; color: #fff; }
 .slot-jp-b { font: 600 17px/1.3 'Fredoka', system-ui; color: #fff2cf; margin-top: 8px; }
 .slot-jp-x { display: inline-block; margin-top: 12px; padding: 7px 16px; border-radius: 18px; background: #ffd34d; color: #3a2410;
   font: 800 17px/1 'Fredoka', system-ui; }
@@ -276,8 +279,8 @@ export class SlotUI {
     const blurb = result.sky === 'clear' ? tw.blurb : `${sky.blurb} ${tw.blurb}`;
     const jp = pay.jackpot;
     this.resultEl.innerHTML = jp
-      ? `<b class="jp">🎰 ${jp.name}</b><span>${combo}. ${jp.blurb}</span><br>`
-        + `<span class="slot-pay pop jp">Jackpot · coins ×${pay.payout}</span>`
+      ? `<b class="jp">${jp.hard ? '⚠️' : '🎰'} ${jp.name}</b><span>${combo}. ${jp.blurb}</span><br>`
+        + `<span class="slot-pay pop jp">${jp.hard ? 'Hazard pay' : 'Jackpot'} · coins ×${pay.payout}</span>`
       : `<b>${combo}</b><span>${blurb}</span><br>`
         + `<span class="slot-pay pop ${pay.rarity}">${pay.label} · coins ×${pay.payout}</span>`;
     if (jp) { this._showJackpot(jp, combo, pay.payout); slotJackpot(); this.onJackpot?.(jp); }
@@ -289,9 +292,10 @@ export class SlotUI {
       const a = (i / 14) * Math.PI * 2, d = 160 + Math.random() * 120;
       return `<i style="left:50%;top:50%;--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;animation-delay:${(Math.random() * 0.6).toFixed(2)}s"></i>`;
     }).join('');
-    this.jpEl.innerHTML = `${sparks}<div><div class="slot-jp-k">JACKPOT!</div><div class="slot-jp-n">${jp.name}</div>`
+    this.jpEl.innerHTML = `${sparks}<div><div class="slot-jp-k">${jp.hard ? 'HAZARD PAY!' : 'JACKPOT!'}</div><div class="slot-jp-n">${jp.name}</div>`
       + `<div class="slot-jp-b">${combo}<br>${jp.blurb}</div><span class="slot-jp-x">coins ×${mul}</span></div>`;
     this.jpEl.classList.remove('out');
+    this.jpEl.classList.toggle('hard', !!jp.hard);
     this.jpEl.hidden = false;
     clearTimeout(this._jpT1); clearTimeout(this._jpT2);
     this._jpT1 = setTimeout(() => this.jpEl.classList.add('out'), 2600);
