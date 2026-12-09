@@ -166,6 +166,19 @@ export const STASHB = {
 };
 window.__stashBots = STASHB;
 
+/**
+ * RALLYBOTS — Lily Rally (LilyRally.js; live-editable: window.__rallyBots). Every bot races: a pad scores higher the
+ * closer it gets to the bot's next hoop (hoopW), and a pad that sits inside the hoop's ring scores a lot (inW).
+ * Chasing the leader is the usual comeback / grudge machinery plus a little extra pull (leaderW).
+ */
+export const RALLYB = {
+  hoopW: 6,        // pad-score pull toward the next hoop (per full hop of progress)
+  inW: 4,          // a pad inside the hoop's ring: land there and you're through
+  inR: 4.2,        // m from the hoop's centre that counts as inside
+  leaderW: 1.0,    // extra pull toward pads near the race leader
+};
+window.__rallyBots = RALLYB;
+
 /** A frog's identity for grudges: the bot itself, or the player's / an online friend's state. */
 const keyOf = (f) => f.self ?? f.state;
 
@@ -297,6 +310,7 @@ export class Rivals {
 
   _respawn(b, player) {
     if (b.out) { b.eaten = true; b.respawnT = Infinity; b.root.visible = false; b.padIndex = -1; return; } // Hawk-Potato: out of lives stays out
+    if (this.rally?.active) { const r = this.rally.respawnAt(b); if (r) { b.deathX = r.x; b.deathZ = r.z; } } // Lily Rally: back at its last checkpoint
     const pads = this.ctx.lilyPads.pads;
     let best = -1, bestS = -Infinity;
     for (let i = 1; i < pads.length; i++) {
@@ -388,6 +402,9 @@ export class Rivals {
     const sp = this._sparkleGoal(b, frogs);
     const pl = this.plague?.active ? this.plague : null;
     const po = this.potato?.active ? this.potato : null; // Hawk-Potato
+    const rl = this.rally?.active ? this.rally : null; // Lily Rally: race for the next hoop
+    let hoopX = 0, hoopZ = 0, hoopD = 0, hoopOn = false;
+    if (rl && !b.rlDone) { const h = rl.hoop(b.rlNext ?? 0); if (h) { hoopOn = true; hoopX = h.x; hoopZ = h.z; hoopD = Math.hypot(h.x - b.pos.x, h.z - b.pos.z); } }
     const sm = this.stash?.active && b.team >= 0 ? this.stash : null; // Stash Smash: where to bank, whom to rob, whom to guard against
     let carry = 0, needHome = false, home = -1, away = -1, raiding = false, guardPad = -1, guardK = 1;
     if (sm) {
@@ -447,6 +464,11 @@ export class Rivals {
         if (sp.exact >= 0 && i === sp.exact) s += sp.w;          // its pad: jump in now
         else s += sp.w * 0.6 * Math.max(0, 1 - gd / sp.r);       // get near it
       }
+      if (hoopOn) {
+        const pd = Math.hypot(hoopX - p.x, hoopZ - p.z);
+        s += RALLYB.hoopW * (hoopD - pd) / maxR;
+        if (pd <= RALLYB.inR) s += RALLYB.inW;
+      }
       if (sm) {
         if (needHome && home >= 0) {
           if (i === home) s += STASHB.homeW;
@@ -476,7 +498,7 @@ export class Rivals {
         s += w.rival * near;
         // Stompers hunt from afar: drift toward frogs worth stomping.
         if (w.stomp > 0 && f.count > 0 && this._canStomp(b, f)) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
-        if (f === leader && leader.count > 0) s += w.leader * near;
+        if (f === leader && leader.count > 0) s += w.leader * near + (rl ? RALLYB.leaderW * near : 0);
         s += this._moodPull(b, f, fd);
         if (pl) { // Toad Plague: toads hunt greens, greens keep away from toads, nobody cuddles a toad
           const fs = f.self ?? f.state;

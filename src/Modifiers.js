@@ -98,7 +98,7 @@ export const TWISTS = [
     excludes: ['heatwave', 'eruption', 'peacefulPond', 'doubleBass', 'storm', 'electricStorm'],
     apply: k => { k.frozen = true; k.bassCount = 3; } },
   { id: 'hungry', name: 'Hungry', rarity: 'spicy', blurb: 'Eat or lose a life. 3 lives a round.',
-    notIn: ['king', 'toad', 'stash', 'potato'], apply: k => { k.hunger = 15; } },
+    notIn: ['king', 'toad', 'stash', 'potato', 'rally'], apply: k => { k.hunger = 15; } },
   { id: 'payback', name: 'Payback', rarity: 'spicy', blurb: 'Stomped? A line leads you to the one who did it.',
     apply: k => { k.payback = true; } },
   { id: 'bigHeads', name: 'Big Heads', rarity: 'common', blurb: 'Enormous heads. Longer tongues.',

@@ -185,3 +185,9 @@ call-stash-1	[upbeat] Stash Smash. Two teams, two nests, and a great many bugs t
 s-bank-1	[dry] Bugs safely banked. A responsible frog.
 s-raid-1	[amused] A raider on the nest. Somebody is being robbed, one bug at a time.
 s-empty-1	[wincing] The stash is bare. Not a crumb left.
+call-rally-1	[excited] Lily Rally. Three laps. Fly through the hoops, in order, the right way. Do not cut across the pond.
+r-gate-1	[dry] First through the gate. Everyone else will be along.
+r-lead-1	[dry] A frog has taken the lead. The pond has noticed.
+r-bounty-1	[amused] The leader gets stomped. A bounty collected.
+r-finish-1	[excited] The first frog home. The countdown begins.
+r-lost-1	[dry] The lead is gone. Back to the last checkpoint.

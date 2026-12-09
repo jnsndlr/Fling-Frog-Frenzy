@@ -20,7 +20,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 // A puff that saved you (repelled a stomp, or puffed on a sinking pad) uses up
 // your save: the next puff is a dud until you fling onto a pad again.
 
-export const STUN_TIME = 3;
+export let STUN_TIME = 3; // live binding: Lily Rally shortens it (setStunTime)
+export const setStunTime = (t = 3) => { STUN_TIME = t; };
 export const STOMP_SHARE = 0.25;
 export const POST_STUN_HUNT = 3; // s after a stun that the bass still prefers the dazed frog
 export const STOMP_COOLDOWN = 5; // s before the same attacker may stomp/stun the same victim again

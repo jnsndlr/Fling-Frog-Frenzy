@@ -439,6 +439,11 @@
     body.mode-toad .bug-counter { min-width: 0; }
     body.mode-stash .bug-counter { min-width: 0; }  /* Stash Smash: the counter reads 🔴 12 : 9 🔵 */
     body.mode-potato .bug-counter { min-width: 0; }
+    body.mode-rally .bug-counter { min-width: 0; }  /* Lily Rally: the counter reads 2nd · 6 */
+    #rallyHud { position: fixed; left: 14px; bottom: 14px; z-index: 6; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+    #rallyHud[hidden] { display: none; }
+    #rallyHud .rl-line { font: 600 15px/1 'Fredoka', system-ui, sans-serif; color: #fff; background: rgba(10, 30, 22, 0.62); border: 1px solid rgba(160, 255, 200, 0.3); border-radius: 999px; padding: 7px 14px; text-shadow: 0 1px 2px #000a; }
+    #rallyHud canvas { width: 168px; height: 168px; background: rgba(10, 30, 22, 0.45); border: 1px solid rgba(160, 255, 200, 0.25); border-radius: 14px; }
     .score-board > div.out { opacity: 0.45; }  /* Hawk-Potato: frogs that are out */
     .edge-arrows { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
     .edge-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }

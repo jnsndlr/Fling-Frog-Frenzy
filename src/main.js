@@ -36,7 +36,7 @@ import { CoughBubble } from './CoughBubble.js';
 import { Rivals, DIFFICULTY, MOOD, RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
 window.__difficulty = DIFFICULTY; // live-tune bot strength from the console
 window.__mood = MOOD; // live-tune grudges and comeback mode
-import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME } from './Combat.js';
+import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME, setStunTime } from './Combat.js';
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
 import { Snake, SNAKE_TUNE } from './Snake.js';
@@ -51,6 +51,7 @@ import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { ToadPlague, TOAD } from './ToadPlague.js';
 import { HawkPotato, POTATO } from './HawkPotato.js';
+import { LilyRally, RALLY } from './LilyRally.js';
 import { StashSmash, STASH } from './StashSmash.js';
 import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
 import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
@@ -59,7 +60,7 @@ import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge, sco
 import { Sky } from './Sky.js';
 import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
-import { achievementChime, zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume } from './Heartbeat.js';
+import { achievementChime, zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume, slotTick, slotWin } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -290,6 +291,33 @@ hunger.onLife = (v, left, why) => {
 potato.onOut = (v) => { if (!roundFrozen) { voices.quip('p-out', { force: v.isPlayer }); if (!v.isPlayer) barkFor(v.state, 'drown'); } };
 potato.onFlock = (n) => { syncHunters(); if (!roundFrozen) { if (n > 1) announce('🦅 THE FLOCK GROWS', `${n} birds`, { hold: 1.4 }); voices.quip('p-flock'); } };
 potato.onSudden = () => { if (!roundFrozen) { announce('🦅 SUDDEN DEATH', 'The flock is faster and angrier. Last frog standing', { hold: 2.4 }); voices.quip('p-sudden', { force: true }); } };
+// Lily Rally (party mode): the hoops, the race and its leader. Idle in the other modes.
+const rally = new LilyRally(scene, { get pond() { return pond; }, get waterLevel() { return pond.waterLevel; }, get lilyPads() { return lilyPads; } });
+window.__rallyMode = rally;
+const rallyOrd = (n) => ['1st', '2nd', '3rd', '4th', '5th', '6th'][n - 1] ?? `${n}th`;
+rally.onHoop = (v, i, gate) => { if (v.isPlayer && !roundFrozen && !gate) slotTick(); };
+rally.onGate = (v, g, place, pts) => {
+  if (roundFrozen) return;
+  if (v.isPlayer) {
+    slotWin(place === 0 ? 1 : 0);
+    announce(place === 0 ? '🥇 FIRST THROUGH!' : `🏁 ${rallyOrd(place + 1)} THROUGH`, pts ? `+${pts} point${pts === 1 ? '' : 's'} · gate ${g + 1} of ${rally.gates.length}` : `Gate ${g + 1} of ${rally.gates.length}`, { hold: 1.2 });
+    if (place === 0) voices.quip('r-gate');
+  } else if (place === 0) barkFor(v.state, 'lead');
+};
+rally.onLeader = (v, was) => {
+  if (roundFrozen) return;
+  if (v?.isPlayer) { announce('🏁 YOU LEAD!', 'The leader glows. Hawks, fish and stompers will come for you', { hold: 1.8 }); voices.quip('r-lead', { force: true }); }
+  else if (was?.isPlayer && !was.state.rlDone) { announce('LEAD LOST', 'You fling farther while you trail', { hold: 1.4 }); voices.quip('r-lost'); }
+};
+rally.onBounty = (a, b) => {
+  if (roundFrozen) return;
+  if (a.isPlayer) { announce(`+${RALLY.bounty} BOUNTY`, 'You stomped the leader', { hold: 1.2 }); voices.quip('r-bounty', { force: true }); }
+};
+rally.onFinish = (v, first) => {
+  if (roundFrozen) return;
+  if (first) { announce(v.isPlayer ? '🏁 YOU FINISHED FIRST!' : `🏁 ${v.name.toUpperCase()} FINISHES`, `+${RALLY.finishBonus} points · ${RALLY.countdown} seconds for the rest`, { hold: 2 }); voices.quip('r-finish', { force: true }); roundChime(); }
+  else if (v.isPlayer) announce('🏁 YOU FINISHED!', `${rallyOrd(rally.place(v.state))} place so far`, { hold: 1.4 });
+};
 // Stash Smash (team party mode): two nests, banking and raids. Idle in the other modes.
 const stash = new StashSmash(scene, lilyPads);
 window.__stashMode = stash;
@@ -1743,6 +1771,13 @@ function eatJuice(n) {
 // Visible growth: displayed size eases toward the mass-derived size, with a quick gulp swell.
 let shownSize = 1, gulpPulse = 0;
 const bugCountEl = document.getElementById('bugCount');
+// Lily Rally HUD: lap and hoop counters over a small course map.
+const rallyHudEl = document.createElement('div');
+rallyHudEl.id = 'rallyHud'; rallyHudEl.hidden = true;
+rallyHudEl.innerHTML = '<div class="rl-line"></div><canvas width="168" height="168"></canvas>';
+document.body.appendChild(rallyHudEl);
+const rallyLineEl = rallyHudEl.querySelector('.rl-line'), rallyMapEl = rallyHudEl.querySelector('canvas'), rallyMapCtx = rallyMapEl.getContext('2d');
+let rallyMapT = 0, rallyLineShown = '';
 const bugMouthEl = document.getElementById('bugMouth');
 let shownMouth = -1;
 /** Per frame: how many of the haul are still undigested (in the mouth, can be knocked loose). */
@@ -2129,7 +2164,7 @@ function animate(now) {
     // 3b. Pads: load detection → float/sink physics → frog rides its pad's surface.
     rivals?.update(dt, frogState, scoreFrogs);
     playerBody.x = frogState.pos.x; playerBody.z = frogState.pos.z;
-    playerBody.mass = frogState.sinkSafeT > 0 ? 0 : frogController.mass * (frogState.puffT > 0 ? PUFF_LOAD : 1); // puffed = buoyant; weightless just after respawn
+    playerBody.mass = frogState.sinkSafeT > 0 ? 0 : frogController.mass * (frogState.puffT > 0 ? PUFF_LOAD : 1) * (frogState.massMul ?? 1); // Lily Rally: the leader weighs more // puffed = buoyant; weightless just after respawn
     playerBody.grounded = !frogState.isAirborne && !frogState.inWater;
     loadBodies[0] = playerBody;
     if (rivals) rivals.fillBodies(loadBodies, 1);
@@ -2139,6 +2174,7 @@ function animate(now) {
     // King of the Pad: crown, points and the golden pad's sinking (set before the pads step).
     if (king.active && net.role !== 'client' && !roundFrozen) king.update(dt, combatFrogs);
     if (potato.active && net.role !== 'client' && !roundFrozen) potato.update(dt); // lives, the flock, sudden death
+    if (rally.active && !roundFrozen && !intro) { if (net.role !== 'client') rally.update(dt); else rally.rankLocal(); } // Lily Rally: hoop passes, the leader, catch-up and weight
     if (hunger.active && net.role !== 'client' && !roundFrozen && !intro) hunger.update(dt); // Hungry twist
     if (potato.active && net.role !== 'client' && rivals) { // bots get off the pad a bird is lining up on (a storm's warning wins if one is up)
       const h = hawks.find(h => h.on && (h.state === 'mark' || h.state === 'swoop') && h.target);
@@ -2405,6 +2441,8 @@ function animate(now) {
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   king.draw(dt, elapsedTime);
   potato.draw(dt, elapsedTime);
+  rally.draw(dt, elapsedTime, frogState);
+  if (rally.active && (rallyMapT -= dt) <= 0) { rallyMapT = 0.1; rally.drawMap(rallyMapCtx, rallyMapEl.width, rallyMapEl.height, scoreFrogs.map(f => ({ state: f.self ?? frogState, color: f.color })), frogState); }
   stash.draw(dt, elapsedTime);
   iceSheet.update(dt, controls.target, null);
   payback.update(dt, elapsedTime);
@@ -2663,7 +2701,7 @@ function preyView(v, f, safe) {
   v.stunned = !safe && (f.stunT > 0 || f.postStun >= 0);
   v.bassReady = !(f.stunT > 0) && (f.postStun ?? -1) >= BASS_AFTER_STUN; // dazed and the stun is long enough over
   // The bass only stalks once idleT passes its limit: force it for these, hold it off while stunned.
-  v.idleT = v.pullHunt || v.bassReady ? 1e3 : v.stunned ? 0 : f.idleT;
+  v.idleT = v.pullHunt || v.bassReady ? 1e3 : v.stunned ? 0 : f.idleT * (rally.active && rally.leader?.state === f ? RALLY.bassIdle : 1); // Lily Rally: the fish go for first place first
   v.grounded = !f.isAirborne && !f.inWater;
   v.available = !f.eaten && !f.inWater && !safe;
   v.count = scoreOf(f, f.fc ?? frogController);
@@ -2744,7 +2782,7 @@ function initCombat() {
         else youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
       }
       if (dethroned) splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
-      else { plague.mark(b.state, a.state); potato.onStomp(a.state, b.state); } // a toad's stomp: the victim turns when the stun ends; the marked frog's stomp passes the mark
+      else { plague.mark(b.state, a.state); potato.onStomp(a.state, b.state); rally.onStomp(a.state, b.state); } // (Lily Rally: stomping the leader pays a bounty) // a toad's stomp: the victim turns when the stun ends; the marked frog's stomp passes the mark
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2764,6 +2802,7 @@ function initCombat() {
   rivals.crown = king;
   rivals.plague = plague;
   rivals.potato = potato;
+  rivals.rally = rally;
   rivals.stash = stash;
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   rivals.canStomp = (a, b) => combat.canStomp(a, b);
@@ -2793,7 +2832,7 @@ function initScoreBoard() {
 /** A frog's score: bugs eaten, plus banked crown points in King of the Pad. */
 function scoreOf(st, fc) {
   const bugs = fc?.bugsEaten ?? 0;
-  return matchMode === 'king' ? KingOfPad.points(st) + bugs : bugs;
+  return matchMode === 'king' ? KingOfPad.points(st) + bugs : matchMode === 'rally' ? LilyRally.progress(st) : bugs; // Lily Rally: how far along the course (the leader, the hawk's pick, comeback mode)
 }
 function updateScoreBoard(realDt) {
   let lead = null;
@@ -2810,17 +2849,25 @@ function updateScoreBoard(realDt) {
   // Toad Plague: the HUD counter is greens vs toads; it ends when one green is left.
   const hud = matchMode === 'toad' ? `${plague.greens(combatFrogs)} : ${plague.toads(combatFrogs)}🤢`
     : matchMode === 'potato' ? hearts(HawkPotato.livesOf(frogState)) || '💀'
+    : matchMode === 'rally' ? `${rallyOrd(rally.place(frogState))} · ${LilyRally.points(frogState)}`
     : matchMode === 'stash' ? (frogState.team === 1 ? `${STASH.emoji[1]} ${stash.stash[1]} : ${stash.stash[0]} ${STASH.emoji[0]}` : `${STASH.emoji[0]} ${stash.stash[0]} : ${stash.stash[1]} ${STASH.emoji[1]}`)
     : meRow && String(meRow.count);
   if (hud != null && bugCountEl && bugCountEl.textContent !== hud) bugCountEl.textContent = hud;
+  if (matchMode === 'rally') { // Lily Rally: lap, hoop and finish countdown
+    const nx = frogState.rlNext ?? 0, t = rally.left >= 0 ? ` · ${Math.ceil(rally.left)}s` : '';
+    const line = frogState.rlDone ? `🏁 Finished${t}` : `Lap ${LilyRally.lapOf(frogState)}/${RALLY.laps} · Hoop ${nx + 1}/${rally.total}${rally.isGate(nx) ? ' ⭐' : ''}${t}`;
+    if (line !== rallyLineShown) { rallyLineShown = line; rallyLineEl.textContent = line; }
+  }
   if (matchMode === 'toad' && plague.active && plague.clock > 0.5 && plague.greens(combatFrogs) <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
   // Hawk-Potato: the round ends when one frog is left standing (or none: the last two went out together).
   if (matchMode === 'potato' && potato.active && potato.clock > 0.5 && potato.alive() <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
+  // Lily Rally: everyone home, or the countdown after the first finisher ran out.
+  if (matchMode === 'rally' && rally.active && rally.over && !roundOver && net.role !== 'client') roundLeft = 0;
   // King of the Pad: first to the target ends it (the host decides; friends follow its clock).
   if (matchMode === 'king' && lead && lead.count >= KING.target && !roundOver && net.role !== 'client') roundLeft = 0;
   if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
   // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
-  if (matchMode !== 'potato' && lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
+  if (matchMode !== 'potato' && matchMode !== 'rally' && lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
     const prev = leadHolder;
     leadHolder = lead;
     if (prev && !roundFrozen) {
@@ -2839,6 +2886,12 @@ function updateScoreBoard(realDt) {
       if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
       if (st.team >= 0 && f.teamShown !== st.team) { f.teamShown = st.team; f.row.style.boxShadow = `inset 4px 0 0 ${STASH.colors[st.team]}`; }
       f.row.classList.toggle('lead', false);
+      continue;
+    }
+    if (matchMode === 'rally') { // Lily Rally: the board shows race points, with the leader's flag and a chequered flag for finishers
+      const st = f.self ?? frogState, shown = `${LilyRally.points(st)}${st.rlDone ? ' 🏁' : ''}`;
+      if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
+      f.row.classList.toggle('lead', rally.leader?.state === st);
       continue;
     }
     if (matchMode === 'potato') { // Hawk-Potato: the board shows lives (and who has the mark)
@@ -2871,7 +2924,8 @@ function respawnFrog() {
   voiceRespawn();
   ownRs++; // online friend: tells the host your frog dropped back in
   // Back in near where you died, so you can go after the bugs you coughed up.
-  const spawn = (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
+  const rl = rally.active ? rally.respawnAt(frogState) : null; // Lily Rally: back at your last checkpoint
+  const spawn = (rl && nearestRespawnPad(rl.x, rl.z)) || (frogState.deathX != null && nearestRespawnPad(frogState.deathX, frogState.deathZ)) || lilyPads.pads[0];
   frogState.deathX = frogState.deathZ = null;
   frogState.inWater = false;
   frogBurn.reset(frogState);
@@ -3185,21 +3239,33 @@ const bugIconEl = document.querySelector('.bug-counter .bug-icon');
 function setMatchMode(mode) {
   matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
   const kingMode = matchMode === 'king';
-  const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash';
-  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : stashMode ? STASH.seconds : 180;
-  MATCH_ROUNDS = kingMode || toadMode || potatoMode || stashMode ? 1 : 3;
-  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : stashMode ? '🏠' : '🪰';
+  const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash', rallyMode = matchMode === 'rally';
+  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : stashMode ? STASH.seconds : rallyMode ? RALLY.seconds : 180;
+  MATCH_ROUNDS = kingMode || toadMode || potatoMode || stashMode || rallyMode ? 1 : 3;
+  setStunTime(rallyMode ? RALLY.stun : 3); // Lily Rally: stuns are short so the race stays close
+  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : stashMode ? '🏠' : rallyMode ? '🏁' : '🪰';
   bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}`
     : toadMode ? 'Green frogs and toads left. The round ends when one green is left'
     : potatoMode ? `Your lives. Any death costs one; the flock hunts whoever is marked. Last frog standing wins`
-    : stashMode ? 'Banked bugs: your team : theirs. Land on your nest to bank what you carry; sit on theirs to steal' : 'Bugs eaten';
+    : stashMode ? 'Banked bugs: your team : theirs. Land on your nest to bank what you carry; sit on theirs to steal'
+    : rallyMode ? 'Your place and race points. Fly through the hoops in order; gold ones score. Stomp the leader for a bounty' : 'Bugs eaten';
   document.body.classList.toggle('mode-king', kingMode);
   document.body.classList.toggle('mode-toad', toadMode);
   document.body.classList.toggle('mode-potato', potatoMode);
   document.body.classList.toggle('mode-stash', stashMode);
+  document.body.classList.toggle('mode-rally', rallyMode);
+  rallyHudEl.hidden = !rallyMode;
 }
 /** Round start for the mode: King of the Pad places its golden pad (and its eruption is the final round's). */
 function startModeRound() {
+  if (matchMode === 'rally') { // one round: it boils (an Eruption twist opts out); the loop of hoops goes up and the hawks wait less
+    king.stop(); plague.stop(); potato.stop(); stash.stop(); syncHunters();
+    resetEruption(2);
+    rally.start(combatFrogs, net.role === 'client' ? 0 : undefined); // friends get the course seed from the host's snapshot
+    roundLabelEl.textContent = '🏁';
+    return;
+  }
+  rally.stop();
   if (matchMode === 'stash') { // one round: it boils, and erupts if the slot rolled Eruption; two teams, two nests
     king.stop(); plague.stop(); potato.stop(); syncHunters();
     resetEruption(twists.k.lava ? 3 : 2);
@@ -3374,10 +3440,10 @@ function updateIntro(rawDt) {
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
-  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : matchMode === 'potato' ? 'call-potato' : matchMode === 'stash' ? 'call-stash' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call(matchMode === 'rally' ? 'call-rally' : matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : matchMode === 'potato' ? 'call-potato' : matchMode === 'stash' ? 'call-stash' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
-  if (matchMode === 'king' || matchMode === 'toad' || matchMode === 'potato' || matchMode === 'stash') return; // one round: no between-rounds scene-setting
+  if (matchMode === 'king' || matchMode === 'toad' || matchMode === 'potato' || matchMode === 'stash' || matchMode === 'rally') return; // one round: no between-rounds scene-setting
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;
@@ -3394,6 +3460,12 @@ function setPips() {
   for (const f of scoreFrogs) { f.pips.textContent = f.points; f.pips.classList.toggle('on', f.points > 0); }
 }
 
+/** Lily Rally coins: a bonus per scoring gate won, finishing the course, and the finishing place. */
+function rallyPayout(st, place) {
+  const bugCoins = (st.rlGates ?? 0) * RALLY.gateCoins + (st.rlDone ? RALLY.finishCoins : 0);
+  const placeCoins = roundPayout(1, place).placeCoins;
+  return { bugCoins, placeCoins, total: bugCoins + placeCoins };
+}
 /** Stash Smash coins: 10 per bug you banked, plus the winning (or losing) team's bonus. */
 function stashPayout(st, won) {
   const bugCoins = (st.banked ?? 0) * STASH.bugCoins, placeCoins = won ? STASH.winCoins : STASH.loseCoins;
@@ -3413,6 +3485,9 @@ function endRound() {
   } else if (matchMode === 'stash') { // Stash Smash: the team with the most banked bugs; its frogs win together
     ({ standings, winners } = stash.standings(scoreFrogs));
     standings.forEach(f => { f.place = winners.includes(f) ? 0 : 1; const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
+  } else if (matchMode === 'rally') { // Lily Rally: most race points, then the further along the course
+    ({ standings, winners } = rally.standings(scoreFrogs));
+    standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
   } else if (matchMode === 'potato') { // Hawk-Potato: last frog standing (or most lives at the hard stop)
     ({ standings, winners } = potato.standings(scoreFrogs));
     standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
@@ -3431,13 +3506,14 @@ function endRound() {
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
-  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash';
-  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : stashMode ? 'Stash Smash' : exhibition
+  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash', rallyMode = matchMode === 'rally';
+  document.getElementById('roKicker').textContent = rallyMode ? 'Lily Rally' : kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : stashMode ? 'Stash Smash' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
   const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
   const youIn = fs => fs.some(f => !f.self);
   const stOf = f => f.self ?? f.state;
-  const roundLine = winners.length === 0 ? (kingMode ? 'Nobody scored a point!' : 'Nobody ate a bug!')
+  const roundLine = rallyMode ? `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'take' : 'takes'} the race with ${LilyRally.points(stOf(winners[0]))} points`
+    : winners.length === 0 ? (kingMode ? 'Nobody scored a point!' : 'Nobody ate a bug!')
     : toadMode ? (stOf(winners[0]).toad
       ? `The plague took the whole pond! ${names(winners)} held out longest`
       : `${names(winners)} ${winners.length > 1 ? 'stay' : youIn(winners) ? 'stay' : 'stays'} green to the end`)
@@ -3463,14 +3539,17 @@ function endRound() {
     document.getElementById('roTitle').textContent = "Time's up!";
     document.getElementById('roSub').textContent = roundLine;
   }
-  let html = kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
+  let html = rallyMode ? '<tr><td></td><td class="n">🏁 Gates</td><td class="n">🪰</td><td class="n">Points</td></tr>'
+    : kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
     : toadMode ? '<tr><td></td><td class="n">🤢 Infected</td><td class="n">🪰</td><td class="n"></td></tr>'
     : potatoMode ? '<tr><td></td><td class="n">❤️ Lives</td><td class="n">🪰</td><td class="n"></td></tr>'
     : stashMode ? '<tr><td></td><td class="n">🏠 Banked</td><td class="n">🪰 Carried</td><td class="n">Stolen</td></tr>'
     : '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += stashMode
+    html += rallyMode
+      ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).rlGates ?? 0}${stOf(f).rlDone ? ' 🏁' : ''}</td><td class="n">${f.bugs}</td><td class="n">${LilyRally.points(stOf(f))}</td></tr>`
+      : stashMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${STASH.colors[stOf(f).team]}"></i>${f.name}</td><td class="n">${stOf(f).banked ?? 0}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).stolen ?? 0}</td></tr>`
       : potatoMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).out ? '💀' : HawkPotato.livesOf(stOf(f))}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).out ? '' : '🐸'}</td></tr>`
@@ -3485,8 +3564,8 @@ function endRound() {
   const meRow = standings.find(f => !f.self);
   const roCoins = document.getElementById('roCoins');
   if (meRow) {
-    const place = toadMode || potatoMode || stashMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
-    const pay = stashMode ? stashPayout(frogState, winners.includes(meRow)) : roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
+    const place = toadMode || potatoMode || stashMode || rallyMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
+    const pay = rallyMode ? rallyPayout(frogState, standings.indexOf(meRow)) : stashMode ? stashPayout(frogState, winners.includes(meRow)) : roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
     const infections = toadMode ? (frogState.infections ?? 0) : 0, infCoins = infections * TOAD.infectionCoins; // Toad Plague: a bonus per infection
     const livesLeft = potatoMode ? HawkPotato.livesOf(frogState) : 0, lifeCoins = livesLeft * POTATO.lifeCoins; // Hawk-Potato: a bonus per life left
     const total = Math.round((pay.total + infCoins + lifeCoins) * matchSlot.mul); // the slot's rarity multiplier
@@ -3494,7 +3573,8 @@ function endRound() {
     showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
     const unit = kingMode ? 'point' : 'bug';
-    roCoins.innerHTML = `+${total} 🪙<small>` + (stashMode ? `${frogState.banked ?? 0} banked × ${STASH.bugCoins} = ${pay.bugCoins} · ${winners.includes(meRow) ? 'winning' : 'losing'} team +${pay.placeCoins}`
+    roCoins.innerHTML = `+${total} 🪙<small>` + (rallyMode ? `${frogState.rlGates ?? 0} gate${frogState.rlGates === 1 ? '' : 's'} × ${RALLY.gateCoins}${frogState.rlDone ? ` · finished +${RALLY.finishCoins}` : ''} = ${pay.bugCoins}` + (pay.placeCoins ? ` · ${['1st', '2nd', '3rd'][standings.indexOf(meRow)]} place +${pay.placeCoins}` : '')
+      : stashMode ? `${frogState.banked ?? 0} banked × ${STASH.bugCoins} = ${pay.bugCoins} · ${winners.includes(meRow) ? 'winning' : 'losing'} team +${pay.placeCoins}`
         : `${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}` + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : ''))
       + (infCoins ? ` · ${infections} infection${infections === 1 ? '' : 's'} +${infCoins}` : '')
       + (lifeCoins ? ` · ${livesLeft} ${livesLeft === 1 ? 'life' : 'lives'} +${lifeCoins}` : '')
@@ -3521,7 +3601,7 @@ function endRound() {
     }
     lastMatch = { result: matchRoll, bugs: matchBugs, count: setup.count, levels: [...setup.levels] };
   }
-  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode && !potatoMode && !stashMode); // a challenge's score is bugs or crown points; the plague has neither
+  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode && !potatoMode && !stashMode && !rallyMode); // a challenge's score is bugs or crown points; the plague has neither
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnPlayAgain.hidden = !matchDone;
@@ -3540,7 +3620,7 @@ function endRound() {
   let res;
   const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
-  else if (kingMode || toadMode || potatoMode || stashMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
+  else if (kingMode || toadMode || potatoMode || stashMode || rallyMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
@@ -3688,8 +3768,10 @@ function addEdgeTarget(t) {
   edgeTargets.push(t);
   return t;
 }
+const rallyNext = new THREE.Vector3(); // Lily Rally: where the edge arrow points (your next hoop)
 function initEdgeArrows() {
   addEdgeTarget({ pos: king.pos, color: '#ffc93a', label: '👑', big: true, crown: true, active: () => king.active && king.pad >= 0 });
+  addEdgeTarget({ pos: rallyNext, color: '#ffffff', label: '🏁', big: true, active: () => rally.active && rally.nextPos(frogState, rallyNext) != null }); // Lily Rally: your next hoop
   for (const t of [0, 1]) addEdgeTarget({ pos: stash.pos[t], color: STASH.colors[t], label: t === 0 ? '🏠' : '🏴', big: true, active: () => stash.active && stash.nests[t] >= 0 }); // Stash Smash nests (you're the first team)
   for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && (!b.eaten || b.netPuppet) });
 }
@@ -4526,6 +4608,7 @@ function hostNetTick(dt) {
     ss: stash.active ? stash.snapshot(frogs) : 0, // Stash Smash: stashes, nests, then every frog's team
     tp: plague.active ? frogs.map(st => ToadPlague.flags(st)) : 0, // Toad Plague: each frog's toad flag and infections
     hp: potato.active ? [potato.flock, potato.sudden ? 1 : 0, ...frogs.map(st => HawkPotato.flags(st))] : 0, // Hawk-Potato: flock size, sudden death, then each frog's mark / out / lives
+    rl: rally.active ? [rally.seed, r2(rally.clock), r2(rally.left), ...frogs.map(st => LilyRally.flags(st))] : 0, // Lily Rally: the course seed, the clock, the finish countdown, then each frog's progress and points
     kp: king.active ? [king.pad, king.next, r2(king.moveT), frogs.indexOf(king.king), ...frogs.map(st => KingOfPad.points(st))] : 0,
   });
 }
@@ -4730,6 +4813,13 @@ function applyPuppet(dt = 0) {
       if (hi === kp[3]) kingSt = st;
     });
     king.applyNet(kp[0], kp[1], kp[2], kingSt);
+  }
+  // Lily Rally: the host's course, progress and points.
+  const rl = snapNext.rl;
+  if (rl && matchMode === 'rally' && rally.active) {
+    if (rl[0] !== rally.seed) rally.setSeed(rl[0]);
+    rally.applyClock(rl[1], rl[2]);
+    frogs.forEach((st, li) => { const v = combatFrogs[li]; if (v) rally.applyNet(v, rl[3 + hostIndex(li)] ?? [0, 0, 0, 0]); });
   }
   // Hawk-Potato: the host's mark, lives and flock.
   const hp = snapNext.hp;
