@@ -134,7 +134,7 @@ export const ACHIEVEMENTS = [
     color: '#2f9e6b', shape: 'cup', reward: { hat: 'jester' },
     trophy: 'A frog in a green visor stacking a tower of frog coins taller than itself.',
     say: '[smooth] Six different jackpots. A high roller.' },
-  { id: 'fullHouse', name: 'Full House', desc: 'Land every named combo.', stat: 'jackpotKinds', goal: 12,
+  { id: 'fullHouse', name: 'Full House', desc: 'Land every named combo.', stat: 'jackpotKinds', goal: 21,
     color: '#c06bd6', shape: 'star', reward: { skin: 'sequin' },
     trophy: 'A slot machine overflowing so badly the coins have buried a frog up to its eyes.',
     say: '[ecstatic] Every combo on the machine. Full house!' },

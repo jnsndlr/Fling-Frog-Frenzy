@@ -40,6 +40,25 @@ export const JACKPOTS = [
     blurb: 'Tiny pads you can barely see', say: '[worried] Tiny pads, lost in the fog. Good luck finding one. Lost at sea.' },
   { id: 'pinballPond', name: 'Pinball Pond', sky: 'wind', twist: 'bouncyPads', bonus: 0.5,
     blurb: 'Bounce, drift, bounce again', say: '[giddy] Bouncy pads and a crosswind. Welcome to Pinball Pond!' },
+  // --- Second twist batch ---
+  { id: 'coldFeet', name: 'Cold Feet', sky: 'night', twist: 'frozenPond', bonus: 1, hard: true,
+    blurb: 'A frozen pond in the dark, and fish under the ice', say: '[shivering] A frozen pond at night. And something big under the ice. Cold feet.' },
+  { id: 'sunburnt', name: 'Sunburnt', sky: 'goldenHour', twist: 'heatwave', bonus: 1, hard: true,
+    blurb: 'The pads shrink in the sunset heat', say: '[wry] A golden evening, a heatwave, and shrinking pads. Sunburnt.' },
+  { id: 'raindropCatcher', name: 'Raindrop Catcher', sky: 'storm', twist: 'bugRain', bonus: 0.5,
+    blurb: 'Open wide: it\'s raining bugs', say: '[delighted] Rain falling, and the rain is bugs. Open wide. A raindrop catcher.' },
+  { id: 'snakeCharmer', name: 'Snake Charmer', sky: 'fog', twist: 'snakeParty', bonus: 1, hard: true,
+    blurb: 'Something fast slithers out of the mist', say: '[low, uneasy] Fog on the bank, and a snake that moves fast. Snake charmer.' },
+  { id: 'strictDiet', name: 'Strict Diet', sky: 'bloodMoon', twist: 'hungry', bonus: 1, hard: true,
+    blurb: 'Eat or lose a life, under a blood moon', say: '[stern] Eat, or lose a life. Under a blood moon. A strict diet.' },
+  { id: 'driftAway', name: 'Drift Away', sky: 'wind', twist: 'drifting', bonus: 0.5,
+    blurb: 'Wind and current, the whole pond on the move', say: '[dreamy] A gale, a current, and every pad drifting. Drift away.' },
+  { id: 'cloudNine', name: 'Cloud Nine', sky: 'goldenHour', twist: 'puffParty', bonus: 0.5,
+    blurb: 'Puff up and float across the pond at sunset', say: '[blissful] Puffed up and floating on the golden water. Cloud nine.' },
+  { id: 'headlights', name: 'Headlights', sky: 'night', twist: 'bigHeads', bonus: 0.5,
+    blurb: 'Huge heads, long tongues, a night full of bugs', say: '[amused] Huge heads in the dark. Mind the tongues. Headlights.' },
+  { id: 'perfectStorm', name: 'Perfect Storm', sky: 'electricStorm', twist: 'whirlStorm', bonus: 1.5, hard: true,
+    blurb: 'Lightning above, whirlpools below', say: '[awed] Lightning above and whirlpools below. The perfect storm.' },
 ];
 
 const BY_ID = new Map(JACKPOTS.map(j => [j.id, j]));
