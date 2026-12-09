@@ -41,6 +41,8 @@ import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
 import { Snake, SNAKE_TUNE } from './Snake.js';
 import { Whirlpool, WHIRLPOOL_TUNE } from './Whirlpool.js';
+import { iceFor, startSlide, iceStep } from './Ice.js';
+import { IceSheet } from './IceSheet.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
@@ -896,6 +898,7 @@ function makeBass(gltf, lavaGltf) {
   bass.viewer = camera;
   bass.onWarn = (pad, x, z, secs) => {
     if (net.role === 'client') return; // friends get the host's warning (fx 'bw')
+    if (twists.k.frozen) return; // Frozen Pond: the fish give no warning at all
     const r = lilyPads.pads[pad]?.r ?? 2;
     if (net.role === 'host') net.send({ t: 'fx', k: 'bw', x: r2(x), z: r2(z), r: r2(r), s: r2(secs) });
     bubbles.boil(x, z, r, secs);
@@ -907,6 +910,8 @@ function makeBass(gltf, lavaGltf) {
     bubbles.stop(); stopHeartbeat();
   };
   bass.onBreach = (x, z) => {
+    iceSheet.crack(x, z); // Frozen Pond: the ice cracks open under the strike
+    if (net.role === 'host') net.send({ t: 'fx', k: 'ic', x: r2(x), z: r2(z) });
     bubbles.stop();
     stopHeartbeat();
     fishSplash();
@@ -920,22 +925,22 @@ function makeBass(gltf, lavaGltf) {
     const bot = bass.prey?.bot;
     if (bot) {
       const onIt = pad >= 0 && bot.padIndex === pad && !bot.isAirborne && !bot.inWater;
-      const inMouth = bot.inWater && Math.hypot(bot.pos.x - x, bot.pos.z - z) < 3;
+      const inMouth = (bot.inWater || bot.onIce) && Math.hypot(bot.pos.x - x, bot.pos.z - z) < 3;
       if (pad >= 0) lilyPads.hide(pad);
       if (!onIt && !inMouth) return;
       if (!bot.coughed) rivals.coughUp(bot);
-      bot.eaten = true; bot.eatenBy = bass; bot.inWater = false; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.root.visible = false;
+      bot.eaten = true; bot.eatenBy = bass; bot.inWater = false; bot.onIce = bot.onShore = false; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.root.visible = false;
       return;
     }
     // Jaw shut on the dumpling: the pad's gone; the frog goes with it if it was still aboard.
     const onIt = pad >= 0 && (frogState.padIndex === pad || frogState.isPulling && frogState.launchPad === pad) && !frogState.isAirborne && !frogState.inWater;
-    const inMouth = frogState.inWater && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
+    const inMouth = (frogState.inWater || frogState.onIce) && Math.hypot(frogState.pos.x - x, frogState.pos.z - z) < 3;
     if (pad >= 0) lilyPads.hide(pad);
     if (!onIt && !inMouth) return; // escaped at the last second
     coughUpBugs(0.25); // eaten: ceil(25%) bursts out, like a stomp
     abortSlingshotPull();
     playerDied('bass');
-    frogState.eaten = true;
+    frogState.eaten = true; frogState.onIce = frogState.onShore = false;
     frogState.eatenBy = bass;
     frogState.respawnT = Infinity; // set once the bass is back under
     frogState.vel.set(0, 0, 0);
@@ -1001,6 +1006,8 @@ window.__sky = sky;
 // Thunderstorm: rain everywhere; lightning warns, then strikes the leader's pad (host decides).
 const storm = new Storm(scene, { pads: () => lilyPads.pads, waterLevel: pond.waterLevel, pickTarget: pickLightningPad });
 window.__storm = storm;
+const iceSheet = new IceSheet(scene, pond); // Frozen Pond
+window.__iceSheet = iceSheet;
 storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
 window.addEventListener('resize', () => storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800));
 /** The leader's pad, if the leader is standing on one with bugs to lose (else -1: try again soon). */
@@ -1063,6 +1070,7 @@ function applyTwists() {
   }
   sky.set(k.sky);
   storm.set(k.storm);
+  iceSheet.set(k.frozen);
   if (!k.storm) rivals && (rivals.dangerPad = -1);
   applyFury(k.fury);
   FrogController.bugValue = k.bugValue;
@@ -1991,6 +1999,13 @@ function animate(now) {
         } else if (landPad < 0 && (padHop() || speedSkip())) {
           // Skipped off the water like a stone instead of going under: Pad Hopper always does,
           // otherwise only while still moving fast enough (each skip bleeds speed until it sinks).
+        } else if (landPad < 0 && iceFor(frogState)) {
+          // Ice (Frozen Pond, or a puffed Puff Party frog): stand on the water's surface, sliding a little.
+          const vx = frogState.vel.x, vz = frogState.vel.z;
+          frogState.pos.y = pond.waterLevel;
+          landOnShore(frogState, frogController.mass);
+          startSlide(frogState, vx, vz);
+          pond.addRipple(frogState.pos.x, frogState.pos.z, 0.05);
         } else if (landPad < 0) {
           // Missed every pad: splash scales with momentum (mass · entry speed).
           enterWater(frogController.mass * frogState.vel.length() / 9);
@@ -2126,6 +2141,7 @@ function animate(now) {
       }
     }
     if (frogState.onShore && (frogState.isAirborne || frogState.inWater || frogState.padIndex >= 0)) frogState.onShore = false;
+    if (frogState.onIce && iceStep(frogState, dt, (x, z) => pond.radiusToward(x, z) - 0.6)) enterWater(frogController.mass * 0.3);
     if (!frogState.isAirborne && !frogState.inWater && !frogState.isPulling) {
       frogState.pos.y = frogState.onShore ? pond.groundAt(frogState.pos.x, frogState.pos.z) ?? pond.waterLevel
         : lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
@@ -2337,6 +2353,7 @@ function animate(now) {
   king.draw(dt, elapsedTime);
   potato.draw(dt, elapsedTime);
   stash.draw(dt, elapsedTime);
+  iceSheet.update(dt, controls.target, null);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
@@ -2550,6 +2567,13 @@ function burnFloat(st, dt) {
 /** Frog hits open water (missed a pad, or its pad sank). */
 function enterWater(strength, fx = true) {
   if (frogState.inWater) return;
+  if (iceFor(frogState) && !frogBurn.lavaAt(frogState.pos.x, frogState.pos.z)) { // ice: stand on the surface instead of going in
+    if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
+    frogState.pos.y = pond.waterLevel; frogState.isAirborne = false; frogState.vel.set(0, 0, 0);
+    frogState.padIndex = -1; frogState.landPad = -1; frogState.onShore = true; startSlide(frogState, 0, 0);
+    pond.addRipple(frogState.pos.x, frogState.pos.z, 0.04);
+    return;
+  }
   if (frogState.capturePad >= 0) { frogState.capturePad = -1; frogController?.releaseTongue(); }
   frogState.inWater = true;
   if (!roundFrozen) playerDied(frogBurn.lavaAt(frogState.pos.x, frogState.pos.z) ? 'burn' : 'drown');
@@ -2578,7 +2602,7 @@ const PULL_HUNT = 1.0;      // s of pull-back before hazards prefer you
 const BASS_AFTER_STUN = 0.5; // s after a stun before the bass commits (+0.5 s warn → bite ≥ 1 s after)
 function preyView(v, f, safe) {
   const pulling = f.isPulling && (f.pullT ?? 0) > 0;
-  v.inWater = f.inWater && !f.eaten && !safe;
+  v.inWater = (f.inWater || (f.onIce && twists.k.frozen)) && !f.eaten && !safe; // Frozen Pond: a frog on the ice is what the fish swim up to
   // Mid-pull the frog is tethered to its launch pad: hazards see it there.
   v.padIndex = f.eaten || safe ? -1 : pulling && f.padIndex < 0 ? f.launchPad : f.padIndex;
   v.pullHunt = !safe && f.isPulling && (f.pullT ?? 0) > PULL_HUNT;
@@ -2614,7 +2638,7 @@ function pickHawkPrey(self) {
 }
 
 /** Stunned or puffed up: no flinging, no tongue. */
-const frogBusy = () => frogState.stunT > 0 || frogState.puffT > 0 || !!frogState.out; // (Hawk-Potato: out of lives = no more flings)
+const frogBusy = () => frogState.stunT > 0 || (frogState.puffT > 0 && !twists.k.puffParty) || !!frogState.out; // (Hawk-Potato: out of lives = no more flings)
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 function puffPlayer() {
   if (net.role === 'client') { net.send({ t: 'puff' }); return; }
@@ -4549,6 +4573,7 @@ net.on('fx', (m) => {
   if (net.role !== 'client' || !netMatchStarted) return;
   if (m.k === 'bw') { bubbles.boil(m.x, m.z, m.r, m.s); heartbeat(m.s); }
   else if (m.k === 'bc') { bubbles.stop(); stopHeartbeat(); }
+  else if (m.k === 'ic') iceSheet.crack(m.x, m.z);
   else if (m.k === 'spc') sparkleCall();
   else if (m.k === 'lw') { storm.warn(m.pad); zapCrackle(STORM.warn); }
   else if (m.k === 'ls') { storm.strike(m.pad); strikeFx(m.pad); }

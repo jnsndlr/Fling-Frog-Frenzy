@@ -136,7 +136,7 @@ export class Snake {
     this.t += dt;
     for (const f of frogs) {
       const st = f.st;
-      st.shoreT = st.onShore && !st.isAirborne && !st.eaten && !st.inWater && !f.safe ? (st.shoreT ?? 0) + dt : 0;
+      st.shoreT = st.onShore && !st.onIce && !st.isAirborne && !st.eaten && !st.inWater && !f.safe ? (st.shoreT ?? 0) + dt : 0;
     }
     switch (this.state) {
       case 'hide': {

@@ -206,13 +206,13 @@ export class Combat {
     if (S.toad) return false; // Toad Plague: toads can't puff
     if (twists.k.noPuff) return false; // No Puff twist
     if (S.isPulling || S.puffT > 0 || S.puffCd > 0 || S.stunT > 0 || S.eaten || S.inWater || S.carried) return false;
-    S.puffCd = PUFF_COOLDOWN;
+    S.puffCd = twists.k.puffParty ? 0.6 : PUFF_COOLDOWN; // Puff Party: nearly no cooldown
     if (S.puffSaved) { // can't save you twice in a row: a sad little pfft
       S.puffDud = true; S.puffT = 0; S.squashY = 0.85;
       this.hooks.onPuff?.(f, false);
       return false;
     }
-    S.puffT = PUFF_TIME;
+    S.puffT = PUFF_TIME * (twists.k.puffParty ? 4 : 1); // Puff Party: 4x as long
     S.puffDud = false;
     S.windupT = 0;
     if (sinkingPad) S.puffSaved = true;

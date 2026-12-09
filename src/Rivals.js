@@ -10,6 +10,8 @@ import { loadSkinTextures } from './Shop.js';
 // (main.js passes it in), eat with the tongue auto-snap, sink pads by weight, and
 // drown/respawn like the player. Shared-pad landings go through `onLandShared` (wired to Combat in main.js).
 
+import { iceFor, startSlide, iceStep } from './Ice.js';
+import { twists } from './Modifiers.js';
 export const RIVAL_DEFS = [
   {
     name: 'Brutus', title: 'the Bully', tint: '#c9503c', skin: './rivals/skins/brutus/', hat: 'helmet',
@@ -307,7 +309,7 @@ export class Rivals {
     }
     b.deathX = b.deathZ = null;
     const p = pads[Math.max(0, best)];
-    b.inWater = b.eaten = b.carried = b.onShore = b.rebounding = false;
+    b.inWater = b.eaten = b.carried = b.onShore = b.onIce = b.rebounding = false;
     b.carrier = b.eatenBy = null;
     this.ctx.burn?.reset(b);
     b.root.visible = true;
@@ -729,7 +731,7 @@ export class Rivals {
       // Decide and fling.
       if (b.onShore && !grounded) b.onShore = false;
       if (grounded && b.padIndex >= 0 && !(b.stunT > 0) && !b.human) this._maybePuff(b, dt, frogs);
-      if (b.stunT > 0 || b.puffT > 0) b.windupT = 0, b.fc.setPullStrength(0);
+      if (b.stunT > 0 || (b.puffT > 0 && !twists.k.puffParty)) b.windupT = 0, b.fc.setPullStrength(0);
       else if (grounded && (b.padIndex >= 0 || b.onShore)) {
         const here = lilyPads.pads[b.padIndex];
         if (here?.sinking && here.loadRatio > 1) b.thinkT = Math.min(b.thinkT, 0.15); // panic hop
@@ -968,6 +970,13 @@ export class Rivals {
       return;
     }
     if (landPad < 0 && this.ctx.speedSkip?.(b)) return; // fast enough: skips off the water like a stone
+    if (landPad < 0 && iceFor(b)) { // ice: stand on the water's surface, sliding a little
+      const vx = b.vel.x, vz = b.vel.z;
+      this.ctx.onLandShore?.(b);
+      startSlide(b, vx, vz);
+      b.thinkT = Math.max(b.thinkT, b.def.think[0]);
+      return;
+    }
     if (landPad < 0) { this._enterWater(b, b.fc.mass * b.vel.length() / 9); return; }
     const lp = lilyPads.pads[landPad];
     const ox = b.pos.x - lp.x, oz = b.pos.z - lp.z, od = Math.hypot(ox, oz), maxD = lp.r * 0.8;
@@ -1019,6 +1028,12 @@ export class Rivals {
 
   _enterWater(b, strength, fx = true) {
     if (b.inWater) return;
+    if (iceFor(b) && !this.ctx.burn?.lavaAt(b.pos.x, b.pos.z)) { // ice: stand on the surface instead of going in
+      if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
+      b.pos.y = this.ctx.pond.waterLevel; b.isAirborne = false; b.vel.set(0, 0, 0);
+      b.padIndex = -1; b.landPad = -1; b.onShore = true; b.windupT = 0; b.targetPad = -1; startSlide(b, 0, 0);
+      return;
+    }
     this.onBark?.(b, 'drown');
     if (b.capturePad >= 0) { b.capturePad = -1; b.fc.releaseTongue(); }
     b.inWater = true;
@@ -1118,7 +1133,8 @@ export class Rivals {
         }
       }
       if (!b.isAirborne && !b.inWater && !b.eaten) {
-        if (b.padIndex >= 0) { b.onShore = false; b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z); }
+        if (b.onIce && iceStep(b, dt, (x, z) => this.ctx.pond.radiusToward(x, z) - 0.6)) this._enterWater(b, 0.3); // the puff ended
+        if (b.padIndex >= 0) { b.onShore = false; b.onIce = false; b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z); }
         else if (b.onShore) b.pos.y = this.ctx.pond.groundAt(b.pos.x, b.pos.z) ?? this.ctx.pond.waterLevel;
         else if (!b.carried) this._enterWater(b, 0.3); // stranded (pad gone from under it)
         b.pitch = THREE.MathUtils.lerp(b.pitch, 0, 1 - Math.exp(-14 * dt));
