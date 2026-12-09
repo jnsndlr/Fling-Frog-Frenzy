@@ -106,7 +106,7 @@ export const TWISTS = [
   { id: 'heatwave', name: 'Heatwave', rarity: 'spicy', blurb: 'The pads dry out and shrink',
     excludes: ['frozenPond', 'eruption', 'storm', 'electricStorm'], apply: k => { k.heat = true; } },
   { id: 'eruption', name: 'Eruption', rarity: 'nasty', blurb: 'The final round boils over into lava',
-    excludes: ['heatwave', 'frozenPond'], apply: k => { k.lava = true; } },
+    excludes: ['heatwave', 'frozenPond'], notIn: ['rally'], apply: k => { k.lava = true; } }, // (a race over melting pads would be a lottery)
 ];
 
 /**
