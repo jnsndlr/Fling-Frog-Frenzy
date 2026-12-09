@@ -130,6 +130,20 @@ export const CROWN = {
 };
 window.__crownBots = CROWN;
 
+/**
+ * PLAGUE — Toad Plague (ToadPlague.js; live-editable: window.__plagueBots). Toad bots hunt the nearest green
+ * frog (at most maxChasers toads on the same one) and don't cluster; green bots keep away from toads and
+ * puff when one drops on them (the normal puff roll, at their skill's reaction speed).
+ */
+export const PLAGUE = {
+  huntW: 4,        // pad-score pull toward the toad's chosen green (on or near its pad)
+  huntFar: 2.5,    // ...and toward any green from afar
+  fleeW: 3,        // a green's pad-score penalty for pads near a toad
+  fleeR: 32,       // ...within this many metres of one
+  maxChasers: 3,   // most toads hunting the same green at once
+};
+window.__plagueBots = PLAGUE;
+
 /** A frog's identity for grudges: the bot itself, or the player's / an online friend's state. */
 const keyOf = (f) => f.self ?? f.state;
 
@@ -311,7 +325,7 @@ export class Rivals {
   _range(b, power) {
     const P = this.ctx.physics, F = P.FLING;
     const m = P.airMul?.() ?? 1; // gravity twists: longer/shorter airtime, same distance
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() / m;
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale(b) / m; // flingScale(b): a toad's farther flings
     const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale() * m;
     return avg * air;
   }
@@ -326,7 +340,7 @@ export class Rivals {
   _launchVel(b, dx, dz, power, out) {
     const P = this.ctx.physics, F = P.FLING;
     const m = P.airMul?.() ?? 1; // gravity twists: longer/shorter airtime, same distance
-    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale() / m;
+    const avg = (F.minSpeed + power * (F.maxSpeed - F.minSpeed)) * P.flingScale(b) / m;
     const air = (F.airtimeMin + power * (F.airtimeMax - F.airtimeMin)) * P.loftScale() * m;
     const h = avg * air / P.dragDistanceFactor(air);
     const len = Math.hypot(dx, dz) || 1;
@@ -349,6 +363,7 @@ export class Rivals {
     const leader = Rivals.leaderOf(frogs);
     const here = pads[b.padIndex];
     const sp = this._sparkleGoal(b, frogs);
+    const pl = this.plague?.active ? this.plague : null;
     // King of the Pad: how many other bots are already going for (or sitting on) the golden pad.
     const kg = this.crown?.active && this.crown.pad >= 0 ? this.crown : null;
     const gold = kg ? pads[kg.pad] : null;
@@ -407,6 +422,12 @@ export class Rivals {
         if (w.stomp > 0 && f.count > 0 && this._canStomp(b, f)) s += w.stomp * 0.35 * Math.max(0, 1 - fd / 40);
         if (f === leader && leader.count > 0) s += w.leader * near;
         s += this._moodPull(b, f, fd);
+        if (pl) { // Toad Plague: toads hunt greens, greens keep away from toads, nobody cuddles a toad
+          const fs = f.self ?? f.state;
+          if (fs.toad) s -= w.rival * near;
+          if (fs.toad && !b.toad) s -= PLAGUE.fleeW * Math.max(0, 1 - fd / PLAGUE.fleeR);
+          else if (b.toad && !fs.toad) s += PLAGUE.huntW * 0.3 * near + PLAGUE.huntFar * Math.max(0, 1 - fd / 45);
+        }
       }
       if (s > bestS) { bestS = s; best = i; }
     }
@@ -468,7 +489,7 @@ export class Rivals {
   _moodPull(b, f, fd) {
     const mood = b.mood;
     if (!mood.chase || keyOf(f) !== mood.chase) return 0;
-    const heat = mood.why === 'grudge' ? (mood.grudge.get(mood.chase) ?? 0) * MOOD.grudgeW : mood.behind * MOOD.comebackW;
+    const heat = mood.why === 'plague' ? PLAGUE.huntW : mood.why === 'grudge' ? (mood.grudge.get(mood.chase) ?? 0) * MOOD.grudgeW : mood.behind * MOOD.comebackW;
     // From afar, drift its way; on (or right by) its pad, go for the stomp, unless that pair is on cooldown.
     const onIt = this._canStomp(b, f) ? 1.5 * Math.max(0, 1 - fd / 6) : 0;
     return heat * (onIt + 0.35 * Math.max(0, 1 - fd / 40));
@@ -494,6 +515,17 @@ export class Rivals {
   /** Pick b's chase target: its hottest grudge past grudgeMin, else the leader in comeback mode (capped by maxChasers). */
   _pickChase(b, frogs) {
     const mood = b.mood;
+    if (this.plague?.active && b.toad) { // Toad Plague: a toad hunts the nearest green that isn't already swarmed
+      let near = null, nd = Infinity;
+      for (const f of frogs) {
+        const fs = f.self ?? f.state;
+        if (f.self === b || f.gone || !fs || fs.toad || fs.infectPend) continue;
+        const d = Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z);
+        if (d < nd && this._chasers(keyOf(f), b) < PLAGUE.maxChasers) { near = keyOf(f); nd = d; }
+      }
+      mood.chase = near; mood.why = near ? 'plague' : '';
+      return;
+    }
     let best = null, bestH = MOOD.grudgeMin, why = '';
     for (const f of frogs) {
       if (f.self === b || f.gone) continue;
@@ -579,7 +611,7 @@ export class Rivals {
       if (!this._canStomp(self, f)) { out.cooled = true; continue; }
       out.n++; out.bugs += f.count;
       if (f === leader && f.count > 0) out.leader = true;
-      const ready = !(s.puffCd > 0) && !s.puffSaved;
+      const ready = !s.toad && !(s.puffCd > 0) && !s.puffSaved; // a toad can't puff
       if (ready) spare *= 1 - (f.self ? f.self.def.puff : 0.5); // assume a human puffs half the time
     }
     out.risk = 1 - spare;
