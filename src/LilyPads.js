@@ -127,6 +127,7 @@ export class LilyPads {
       pad.bendPts = [];    // last known contact points; kept so the dent relaxes in place
       pad.burnT = 0;       // >0 while a white-hot stone counts down burnGrace to burning through
       pad.heat = 0;        // stone pads: 0 cold .. 1 crumbles (lava theme only)
+      pad.nest = 0;        // Stash Smash: 1 / 2 = a team's nest pad (StashSmash.js; never sinks, burns or turns to rock)
       pad.stone = 0;       // per-pad stone (eruption: lava burnt the leaf, a rock regrew); max'd with uPadStone
       pad.lavaT = 0;       // eruption: seconds the lava front has been under this pad
       // Set later by drift / the bass / the whirlpool. Start them as numbers so V8 keeps them as
@@ -282,7 +283,7 @@ export class LilyPads {
   }
 
   /** Eruption: lava reached pad i; it goes up in flames on the next step (see step()). */
-  burnPad(i) { if (i !== this.crownPad && !this.pendingBurn.includes(i)) this.pendingBurn.push(i); } // King of the Pad: the golden pad never burns
+  burnPad(i) { if (i !== this.crownPad && !this.pads[i]?.nest && !this.pendingBurn.includes(i)) this.pendingBurn.push(i); } // the golden pad (King of the Pad) and the nests (Stash Smash) never burn
 
   /**
    * Float physics. Stable pads (load ≤ capacity) spring toward a resting dip
@@ -312,7 +313,7 @@ export class LilyPads {
     this.bumps = this._drift(dt);
     for (let i = 0; i < this.pads.length; i++) {
       const pad = this.pads[i];
-      const stone = Math.max(uStone, pad.stone);
+      const stone = pad.nest ? 0 : Math.max(uStone, pad.stone); // Stash Smash: a nest is never rock
       // Dent spring: depth follows load, wobbles after impacts.
       if (pad.contacts.length) {
         // Contacts are fresh objects each frame, so keep references in a reused array.

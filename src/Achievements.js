@@ -139,6 +139,23 @@ export const ACHIEVEMENTS = [
     trophy: 'A slot machine overflowing so badly the coins have buried a frog up to its eyes.',
     say: '[ecstatic] Every combo on the machine. Full house!' },
 
+  // --- Stash Smash (one round, so "in one match" is a per-round counter) ---
+  { id: 'pantryBandit', name: 'Pantry Bandit', desc: 'Steal 20 bugs from enemy nests in one Stash Smash match.', stat: 'roundStolen', goal: 20, perRound: true,
+    hint: 'Sit on the other team\'s nest and keep helping yourself.',
+    color: '#e8473f', shape: 'plate', reward: { coins: 300 },
+    trophy: 'A striped burglar\'s swag sack with a frog mask on top, a trail of crumbs and one stolen fly sticking out.',
+    say: '[amused] Twenty bugs lifted from the other pantry. A bandit, and an unrepentant one.' },
+  { id: 'fullLarder', name: 'Full Larder', desc: 'Bank 50 bugs in one Stash Smash match.', stat: 'roundBanked', goal: 50, perRound: true,
+    hint: 'Carry a lot of bugs home to your nest.',
+    color: '#3f86e8', shape: 'cup', reward: { coins: 300 },
+    trophy: 'A pantry shelf of jam jars, every jar full of neatly labelled flies, with a frog proudly standing on the top shelf.',
+    say: '[impressed] Fifty bugs in the larder. That is a very well-stocked pantry.' },
+  { id: 'homeGuard', name: 'Home Guard', desc: 'Stomp 5 raiders off your own nest in one Stash Smash match.', stat: 'roundGuards', goal: 5, perRound: true,
+    hint: 'Defend your nest: land on whoever sits on it.',
+    color: '#8a6b3f', shape: 'obelisk', reward: { coins: 300 },
+    trophy: 'A tiny guard-frog in a bearskin hat standing to attention beside a pad-shaped sentry box, with a flattened raider as a doormat.',
+    say: '[approving] Five raiders sent packing. The nest is in safe hands. Home guard.' },
+
   // --- Challenges ---
   { id: 'challenger', name: 'Challenge Accepted', desc: 'Beat a friend\'s challenge link.', hint: 'Open a friend\'s challenge and beat their score.',
     color: '#4bb3e0', shape: 'cup', reward: { coins: 300 },
@@ -164,7 +181,7 @@ export class AchievementTracker {
     this.round = this._freshRound();
     this.match = this._freshMatch(null);
   }
-  _freshRound() { return { stomps: 0, deaths: 0, bass: false, lava: 0, landing: 0, landAt: -99 }; }
+  _freshRound() { return { stomps: 0, deaths: 0, bass: false, lava: 0, landing: 0, landAt: -99, banked: 0, stolen: 0, guards: 0 }; }
   _freshMatch(ctx) { return { ctx, stomped: false, zaps: 0, roundWins: [] }; }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch { /* storage blocked */ } }
 
@@ -226,6 +243,10 @@ export class AchievementTracker {
     if (r.landing >= 3) this.unlock('pileUp');
   }
   stomped() { this.match.stomped = true; }
+  /** Stash Smash (the player): bugs banked, one bug stolen from an enemy nest, a raider stomped off the player's own nest. */
+  stashBank(n) { this._bumpRound('roundBanked', this.round.banked += n); }
+  stashSteal() { this._bumpRound('roundStolen', ++this.round.stolen); }
+  stashGuard() { this._bumpRound('roundGuards', ++this.round.guards); }
   zapped() { if (++this.match.zaps >= 3) this.unlock('lightningRod'); }
   sparkle() { this._bump('sparkles'); }
   /** Each frame in play: `onLava` = the pond is lava and the player is alive and in it. */

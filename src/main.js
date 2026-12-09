@@ -47,6 +47,7 @@ import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { ToadPlague, TOAD } from './ToadPlague.js';
 import { HawkPotato, POTATO } from './HawkPotato.js';
+import { StashSmash, STASH } from './StashSmash.js';
 import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
 import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
 import { TrophyShelf } from './TrophyShelf.js';
@@ -272,6 +273,26 @@ potato.onLife = (v, left) => {
 potato.onOut = (v) => { if (!roundFrozen) { voices.quip('p-out', { force: v.isPlayer }); if (!v.isPlayer) barkFor(v.state, 'drown'); } };
 potato.onFlock = (n) => { syncHunters(); if (!roundFrozen) { if (n > 1) announce('🦅 THE FLOCK GROWS', `${n} birds`, { hold: 1.4 }); voices.quip('p-flock'); } };
 potato.onSudden = () => { if (!roundFrozen) { announce('🦅 SUDDEN DEATH', 'The flock is faster and angrier. Last frog standing', { hold: 2.4 }); voices.quip('p-sudden', { force: true }); } };
+// Stash Smash (team party mode): two nests, banking and raids. Idle in the other modes.
+const stash = new StashSmash(scene, lilyPads);
+window.__stashMode = stash;
+stash.onGo = () => {
+  const me = frogState.team >= 0 ? frogState.team : 0;
+  announce(`${STASH.emoji[me]} STASH SMASH`, `You're on the ${STASH.names[me]} team. Land on your nest to bank your bugs, sit on theirs to steal`, { hold: 2.8 });
+};
+stash.onBank = (v, n, team) => {
+  const st = v.state;
+  splash.emit(st.pos.x, st.pos.z, 0.5); pond.addRipple(st.pos.x, st.pos.z, 0.05);
+  if (v.isPlayer) { achEv(t => t.stashBank(n)); updateBugCounter(); if (!roundFrozen) announce(`${STASH.emoji[team]} BANKED +${n}`, `Team stash: ${stash.stash[team]}`, { hold: 1.1 }); }
+  else if (!roundFrozen && n >= 3) voices.quip('s-bank');
+};
+stash.onSteal = (v, victimTeam, left) => {
+  const st = v.state;
+  splash.emit(st.pos.x, st.pos.z, 0.35);
+  if (v.isPlayer) { updateBugCounter(); achEv(t => t.stashSteal()); }
+  if (!roundFrozen && st.stolen === 1) voices.quip('s-raid');
+};
+stash.onNestEmpty = () => { if (!roundFrozen) voices.quip('s-empty'); };
 scene.add(lilyPads.group);
 
 // --- Pond theme: sky, reeds, motes, and every look parameter (see themes.js) ---
@@ -2044,6 +2065,8 @@ function animate(now) {
     combat?.separate(combatFrogs);
     combat?.update(dt, combatFrogs, camera.quaternion);
     if (plague.active && net.role !== 'client' && !roundFrozen) plague.update(dt, combatFrogs); // turn the stunned once the stun ends
+    if (stash.active && net.role !== 'client' && !roundFrozen) stash.update(dt, combatFrogs); // unloading at the nests and raids
+    if (rivals) rivals.roundLeft = roundLeft; // Stash Smash bots bank everything near the buzzer
     reedFrogs[0] = frogState;
     if (rivals) for (let i = 0; i < rivals.bots.length; i++) reedFrogs[i + 1] = rivals.bots[i];
     { const n = rivals ? rivals.bots.length + 1 : 1;
@@ -2275,6 +2298,7 @@ function animate(now) {
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   king.draw(dt, elapsedTime);
   potato.draw(dt, elapsedTime);
+  stash.draw(dt, elapsedTime);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
@@ -2532,7 +2556,7 @@ function preyView(v, f, safe) {
 const takenBy = (list, self, p) => list.some(o => o !== self && o.on && o.prey === p);
 /** Bass: whoever is splashing in the water, else whoever has loitered longest (not another bass's). */
 function pickBassPrey(self) {
-  const score = p => takenBy(basses, self, p) ? -2 : p.inWater ? 1e6 : p.padIndex < 0 || (king.active && p.padIndex === king.pad) ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
+  const score = p => takenBy(basses, self, p) ? -2 : p.inWater ? 1e6 : p.padIndex < 0 || (king.active && p.padIndex === king.pad) || (stash.active && stash.isNest(p.padIndex)) ? -1 : p.pullHunt ? 9e5 : p.stunned ? 8e5 : p.idleT;
   let best = playerPrey, bestS = score(playerPrey);
   for (const b of rivals?.bots ?? []) {
     const s = score(b.prey);
@@ -2569,7 +2593,7 @@ function initCombat() {
   combat = new Combat(scene, {
     padAt: (x, z) => lilyPads.padAt(x, z, LAND_MARGIN),
     isCrownPad: (i) => king.active && i >= 0 && i === king.pad, // King of the Pad: a stomped king is bounced off
-    friendly: (a, b) => plague.active && a.toad && b.toad, // Toad Plague: toads don't hurt each other
+    friendly: (a, b) => (plague.active && a.toad && b.toad) || (stash.active && a.team >= 0 && a.team === b.team), // Toad Plague: toads don't hurt each other; Stash Smash: nor do teammates
     clampToPad: (st) => {
       const p = lilyPads.pads[st.padIndex]; if (!p) return;
       const ox = st.pos.x - p.x, oz = st.pos.z - p.z, od = Math.hypot(ox, oz), m = p.r * 0.8;
@@ -2609,7 +2633,7 @@ function initCombat() {
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
       if (a.isPlayer) playerStomped(); else if (b.isPlayer) voices.quip('q-stunned', { force: true });
-      if (a.isPlayer) achEv(t => t.stomp(performance.now() / 1000)); else if (b.isPlayer) achEv(t => t.stomped());
+      if (a.isPlayer) { achEv(t => t.stomp(performance.now() / 1000)); if (stash.active && b.state.padIndex === stash.nests[a.state.team]) achEv(t => t.stashGuard()); } else if (b.isPlayer) achEv(t => t.stomped()); // Stash Smash: a raider stomped off your own nest
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
       if (!bragged && !b.isPlayer) barkFor(b.state, 'stunned');
       rivals.noteHit(a.state, b.state, n);
@@ -2623,6 +2647,7 @@ function initCombat() {
   rivals.crown = king;
   rivals.plague = plague;
   rivals.potato = potato;
+  rivals.stash = stash;
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   rivals.canStomp = (a, b) => combat.canStomp(a, b);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
@@ -2667,7 +2692,9 @@ function updateScoreBoard(realDt) {
   const meRow = scoreFrogs.find(f => !f.self);
   // Toad Plague: the HUD counter is greens vs toads; it ends when one green is left.
   const hud = matchMode === 'toad' ? `${plague.greens(combatFrogs)} : ${plague.toads(combatFrogs)}🤢`
-    : matchMode === 'potato' ? hearts(HawkPotato.livesOf(frogState)) || '💀' : meRow && String(meRow.count);
+    : matchMode === 'potato' ? hearts(HawkPotato.livesOf(frogState)) || '💀'
+    : matchMode === 'stash' ? (frogState.team === 1 ? `${STASH.emoji[1]} ${stash.stash[1]} : ${stash.stash[0]} ${STASH.emoji[0]}` : `${STASH.emoji[0]} ${stash.stash[0]} : ${stash.stash[1]} ${STASH.emoji[1]}`)
+    : meRow && String(meRow.count);
   if (hud != null && bugCountEl && bugCountEl.textContent !== hud) bugCountEl.textContent = hud;
   if (matchMode === 'toad' && plague.active && plague.clock > 0.5 && plague.greens(combatFrogs) <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
   // Hawk-Potato: the round ends when one frog is left standing (or none: the last two went out together).
@@ -2690,6 +2717,13 @@ function updateScoreBoard(realDt) {
   if ((boardTimer -= realDt) > 0) return;
   boardTimer = 0.25;
   for (const f of scoreFrogs) {
+    if (matchMode === 'stash') { // Stash Smash: each frog's banked bugs plus what it carries, in its team colour
+      const st = f.self ?? frogState, shown = `${st.banked ?? 0}${f.count ? ` +${f.count}` : ''}`;
+      if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
+      if (st.team >= 0 && f.teamShown !== st.team) { f.teamShown = st.team; f.row.style.boxShadow = `inset 4px 0 0 ${STASH.colors[st.team]}`; }
+      f.row.classList.toggle('lead', false);
+      continue;
+    }
     if (matchMode === 'potato') { // Hawk-Potato: the board shows lives (and who has the mark)
       const st = f.self ?? frogState, left = HawkPotato.livesOf(st), shown = (st.marked ? '🪶' : '') + (left ? '❤️'.repeat(left) : '💀');
       if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
@@ -3034,19 +3068,29 @@ const bugIconEl = document.querySelector('.bug-counter .bug-icon');
 function setMatchMode(mode) {
   matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
   const kingMode = matchMode === 'king';
-  const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato';
-  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : 180;
-  MATCH_ROUNDS = kingMode || toadMode || potatoMode ? 1 : 3;
-  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : '🪰';
+  const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash';
+  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : stashMode ? STASH.seconds : 180;
+  MATCH_ROUNDS = kingMode || toadMode || potatoMode || stashMode ? 1 : 3;
+  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : stashMode ? '🏠' : '🪰';
   bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}`
     : toadMode ? 'Green frogs and toads left. The round ends when one green is left'
-    : potatoMode ? `Your lives. Any death costs one; the flock hunts whoever is marked. Last frog standing wins` : 'Bugs eaten';
+    : potatoMode ? `Your lives. Any death costs one; the flock hunts whoever is marked. Last frog standing wins`
+    : stashMode ? 'Banked bugs: your team : theirs. Land on your nest to bank what you carry; sit on theirs to steal' : 'Bugs eaten';
   document.body.classList.toggle('mode-king', kingMode);
   document.body.classList.toggle('mode-toad', toadMode);
   document.body.classList.toggle('mode-potato', potatoMode);
+  document.body.classList.toggle('mode-stash', stashMode);
 }
 /** Round start for the mode: King of the Pad places its golden pad (and its eruption is the final round's). */
 function startModeRound() {
+  if (matchMode === 'stash') { // one round: it boils, and erupts if the slot rolled Eruption; two teams, two nests
+    king.stop(); plague.stop(); potato.stop(); syncHunters();
+    resetEruption(twists.k.lava ? 3 : 2);
+    stash.start(combatFrogs, net.role !== 'client'); // friends get the teams and nests from the host
+    roundLabelEl.textContent = '🏠';
+    return;
+  }
+  stash.stop();
   if (matchMode === 'toad') { // one round: it boils, and erupts if the slot rolled Eruption
     king.stop();
     resetEruption(twists.k.lava ? 3 : 2);
@@ -3213,10 +3257,10 @@ function updateIntro(rawDt) {
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
-  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : matchMode === 'potato' ? 'call-potato' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : matchMode === 'potato' ? 'call-potato' : matchMode === 'stash' ? 'call-stash' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
-  if (matchMode === 'king' || matchMode === 'toad' || matchMode === 'potato') return; // one round: no between-rounds scene-setting
+  if (matchMode === 'king' || matchMode === 'toad' || matchMode === 'potato' || matchMode === 'stash') return; // one round: no between-rounds scene-setting
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;
@@ -3233,6 +3277,11 @@ function setPips() {
   for (const f of scoreFrogs) { f.pips.textContent = f.points; f.pips.classList.toggle('on', f.points > 0); }
 }
 
+/** Stash Smash coins: 10 per bug you banked, plus the winning (or losing) team's bonus. */
+function stashPayout(st, won) {
+  const bugCoins = (st.banked ?? 0) * STASH.bugCoins, placeCoins = won ? STASH.winCoins : STASH.loseCoins;
+  return { bugCoins, placeCoins, total: bugCoins + placeCoins };
+}
 function endRound() {
   roundOver = true;
   roundFrozen = true;
@@ -3244,6 +3293,9 @@ function endRound() {
   if (matchMode === 'toad') { // Toad Plague: greens win (all of them share if time ran out); else the last infected
     ({ standings, winners } = plague.standings(scoreFrogs));
     standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
+  } else if (matchMode === 'stash') { // Stash Smash: the team with the most banked bugs; its frogs win together
+    ({ standings, winners } = stash.standings(scoreFrogs));
+    standings.forEach(f => { f.place = winners.includes(f) ? 0 : 1; const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
   } else if (matchMode === 'potato') { // Hawk-Potato: last frog standing (or most lives at the hard stop)
     ({ standings, winners } = potato.standings(scoreFrogs));
     standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
@@ -3262,8 +3314,8 @@ function endRound() {
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
-  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato';
-  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : exhibition
+  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash';
+  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : stashMode ? 'Stash Smash' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
   const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
   const youIn = fs => fs.some(f => !f.self);
@@ -3272,12 +3324,20 @@ function endRound() {
     : toadMode ? (stOf(winners[0]).toad
       ? `The plague took the whole pond! ${names(winners)} held out longest`
       : `${names(winners)} ${winners.length > 1 ? 'stay' : youIn(winners) ? 'stay' : 'stays'} green to the end`)
+    : stashMode ? (new Set(winners.map(f => stOf(f).team)).size > 1
+      ? `Dead level at ${stash.stash[0]} each! Both teams share it`
+      : `${STASH.names[stOf(winners[0]).team]} team wins, ${stash.stash[stOf(winners[0]).team]} bugs to ${stash.stash[1 - stOf(winners[0]).team]}`)
     : potatoMode ? (potato.alive() === 0
       ? `Everyone went down together! ${names(winners)} held out longest`
       : `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'are' : 'is'} the last frog standing`)
     : kingMode ? `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'take' : 'takes'} the crown with ${winners[0].count} points`
     : `${names(winners)} ${winners.length > 1 ? 'tie for' : youIn(winners) ? 'win' : 'wins'} the round${exhibition ? ' (just for fun)' : ''}`;
-  if (matchDone) {
+  if (matchDone && stashMode) {
+    const teams = new Set(matchChamps.map(f => stOf(f).team));
+    document.getElementById('roTitle').textContent = teams.size > 1 ? 'The teams share the match!'
+      : youIn(matchChamps) ? `Team ${STASH.names[[...teams][0]]} wins! 🏆` : `Team ${STASH.names[[...teams][0]]} wins the match`;
+    document.getElementById('roSub').textContent = roundLine;
+  } else if (matchDone) {
     document.getElementById('roTitle').textContent = youIn(matchChamps)
       ? (matchChamps.length > 1 ? 'You share the match!' : 'You win the match! 🏆')
       : `${names(matchChamps)} ${matchChamps.length > 1 ? 'share' : 'wins'} the match`;
@@ -3289,10 +3349,13 @@ function endRound() {
   let html = kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
     : toadMode ? '<tr><td></td><td class="n">🤢 Infected</td><td class="n">🪰</td><td class="n"></td></tr>'
     : potatoMode ? '<tr><td></td><td class="n">❤️ Lives</td><td class="n">🪰</td><td class="n"></td></tr>'
+    : stashMode ? '<tr><td></td><td class="n">🏠 Banked</td><td class="n">🪰 Carried</td><td class="n">Stolen</td></tr>'
     : '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += potatoMode
+    html += stashMode
+      ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${STASH.colors[stOf(f).team]}"></i>${f.name}</td><td class="n">${stOf(f).banked ?? 0}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).stolen ?? 0}</td></tr>`
+      : potatoMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).out ? '💀' : HawkPotato.livesOf(stOf(f))}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).out ? '' : '🐸'}</td></tr>`
       : toadMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).infections ?? 0}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).toad ? '🤢' : '🐸'}</td></tr>`
@@ -3305,8 +3368,8 @@ function endRound() {
   const meRow = standings.find(f => !f.self);
   const roCoins = document.getElementById('roCoins');
   if (meRow) {
-    const place = toadMode || potatoMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
-    const pay = roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
+    const place = toadMode || potatoMode || stashMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
+    const pay = stashMode ? stashPayout(frogState, winners.includes(meRow)) : roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
     const infections = toadMode ? (frogState.infections ?? 0) : 0, infCoins = infections * TOAD.infectionCoins; // Toad Plague: a bonus per infection
     const livesLeft = potatoMode ? HawkPotato.livesOf(frogState) : 0, lifeCoins = livesLeft * POTATO.lifeCoins; // Hawk-Potato: a bonus per life left
     const total = Math.round((pay.total + infCoins + lifeCoins) * matchSlot.mul); // the slot's rarity multiplier
@@ -3314,8 +3377,8 @@ function endRound() {
     showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
     const unit = kingMode ? 'point' : 'bug';
-    roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}`
-      + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
+    roCoins.innerHTML = `+${total} 🪙<small>` + (stashMode ? `${frogState.banked ?? 0} banked × ${STASH.bugCoins} = ${pay.bugCoins} · ${winners.includes(meRow) ? 'winning' : 'losing'} team +${pay.placeCoins}`
+        : `${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}` + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : ''))
       + (infCoins ? ` · ${infections} infection${infections === 1 ? '' : 's'} +${infCoins}` : '')
       + (lifeCoins ? ` · ${livesLeft} ${livesLeft === 1 ? 'life' : 'lives'} +${lifeCoins}` : '')
       + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
@@ -3341,7 +3404,7 @@ function endRound() {
     }
     lastMatch = { result: matchRoll, bugs: matchBugs, count: setup.count, levels: [...setup.levels] };
   }
-  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode && !potatoMode); // a challenge's score is bugs or crown points; the plague has neither
+  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode && !potatoMode && !stashMode); // a challenge's score is bugs or crown points; the plague has neither
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnPlayAgain.hidden = !matchDone;
@@ -3360,7 +3423,7 @@ function endRound() {
   let res;
   const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
-  else if (kingMode || toadMode || potatoMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
+  else if (kingMode || toadMode || potatoMode || stashMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
@@ -3407,6 +3470,7 @@ function startRound() {
   bugCountEl.textContent = 0;
   frogState.padIndex = -1;
   frogState.deathX = null; // round start: back on the spawn pad
+  stash.stop(); // Stash Smash: digestion back on (startModeRound starts the mode again)
   potato.stop(); // Hawk-Potato: frogs that went out last round come back before they're respawned (startModeRound starts it again)
   respawnFrog();
   rivals?.reset(frogState);
@@ -3506,6 +3570,7 @@ function addEdgeTarget(t) {
 }
 function initEdgeArrows() {
   addEdgeTarget({ pos: king.pos, color: '#ffc93a', label: '👑', big: true, crown: true, active: () => king.active && king.pad >= 0 });
+  for (const t of [0, 1]) addEdgeTarget({ pos: stash.pos[t], color: STASH.colors[t], label: t === 0 ? '🏠' : '🏴', big: true, active: () => stash.active && stash.nests[t] >= 0 }); // Stash Smash nests (you're the first team)
   for (const b of rivals.bots) addEdgeTarget({ bot: b, pos: b.pos, color: b.def.tint, label: b.def.name[0], active: () => b.root.visible && (!b.eaten || b.netPuppet) });
 }
 function updateEdgeArrows() { // (each hawk adds its own arrow in makeHawk)
@@ -4338,6 +4403,7 @@ function hostNetTick(dt) {
     hz: hazardSnapshot(frogs, preys),
     sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
     // King of the Pad: golden pad, next pad, s to the move, the king's index, then every frog's crown points.
+    ss: stash.active ? stash.snapshot(frogs) : 0, // Stash Smash: stashes, nests, then every frog's team
     tp: plague.active ? frogs.map(st => ToadPlague.flags(st)) : 0, // Toad Plague: each frog's toad flag and infections
     hp: potato.active ? [potato.flock, potato.sudden ? 1 : 0, ...frogs.map(st => HawkPotato.flags(st))] : 0, // Hawk-Potato: flock size, sudden death, then each frog's mark / out / lives
     kp: king.active ? [king.pad, king.next, r2(king.moveT), frogs.indexOf(king.king), ...frogs.map(st => KingOfPad.points(st))] : 0,
@@ -4551,6 +4617,9 @@ function applyPuppet(dt = 0) {
     if (hp[0] !== potato.flock) { potato.flock = hp[0]; syncHunters(); }
     potato.sudden = hp[1] === 1;
   }
+  // Stash Smash: the host's stashes, nests and teams.
+  const ss = snapNext.ss;
+  if (ss && matchMode === 'stash') stash.applyNet(combatFrogs, ss, hostIndex);
   // Toad Plague: the host's toad flags (the host decides every infection).
   const tp = snapNext.tp;
   if (tp && matchMode === 'toad' && plague.active) frogs.forEach((st, li) => { const v = combatFrogs[li]; if (v) plague.applyNet(v, tp[hostIndex(li)] ?? 0); });
