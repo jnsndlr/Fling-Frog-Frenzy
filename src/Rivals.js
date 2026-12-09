@@ -274,6 +274,7 @@ export class Rivals {
   }
 
   _respawn(b, player) {
+    if (b.out) { b.eaten = true; b.respawnT = Infinity; b.root.visible = false; b.padIndex = -1; return; } // Hawk-Potato: out of lives stays out
     const pads = this.ctx.lilyPads.pads;
     let best = -1, bestS = -Infinity;
     for (let i = 1; i < pads.length; i++) {
@@ -364,6 +365,7 @@ export class Rivals {
     const here = pads[b.padIndex];
     const sp = this._sparkleGoal(b, frogs);
     const pl = this.plague?.active ? this.plague : null;
+    const po = this.potato?.active ? this.potato : null; // Hawk-Potato
     // King of the Pad: how many other bots are already going for (or sitting on) the golden pad.
     const kg = this.crown?.active && this.crown.pad >= 0 ? this.crown : null;
     const gold = kg ? pads[kg.pad] : null;
@@ -427,6 +429,11 @@ export class Rivals {
           if (fs.toad) s -= w.rival * near;
           if (fs.toad && !b.toad) s -= PLAGUE.fleeW * Math.max(0, 1 - fd / PLAGUE.fleeR);
           else if (b.toad && !fs.toad) s += PLAGUE.huntW * 0.3 * near + PLAGUE.huntFar * Math.max(0, 1 - fd / 45);
+        }
+        if (po) { // Hawk-Potato: the marked bot hunts the nearest frog to pass the mark; the rest keep away from the marked frog's pad (the flock dives there)
+          const fs = f.self ?? f.state;
+          if (fs.marked && !b.marked) s -= PLAGUE.fleeW * Math.max(0, 1 - fd / PLAGUE.fleeR) + w.rival * near;
+          else if (b.marked && !fs.marked && !fs.out) s += PLAGUE.huntW * 0.3 * near + PLAGUE.huntFar * Math.max(0, 1 - fd / 45);
         }
       }
       if (s > bestS) { bestS = s; best = i; }
@@ -515,6 +522,17 @@ export class Rivals {
   /** Pick b's chase target: its hottest grudge past grudgeMin, else the leader in comeback mode (capped by maxChasers). */
   _pickChase(b, frogs) {
     const mood = b.mood;
+    if (this.potato?.active && b.marked) { // Hawk-Potato: the marked bot hunts the nearest unmarked frog still in (capped by maxChasers)
+      let near = null, nd = Infinity;
+      for (const f of frogs) {
+        const fs = f.self ?? f.state;
+        if (f.self === b || f.gone || !fs || fs.marked || fs.out) continue;
+        const d = Math.hypot(f.pos.x - b.pos.x, f.pos.z - b.pos.z);
+        if (d < nd && this._chasers(keyOf(f), b) < MOOD.maxChasers) { near = keyOf(f); nd = d; }
+      }
+      mood.chase = near; mood.why = near ? 'plague' : '';
+      return;
+    }
     if (this.plague?.active && b.toad) { // Toad Plague: a toad hunts the nearest green that isn't already swarmed
       let near = null, nd = Infinity;
       for (const f of frogs) {
@@ -673,6 +691,7 @@ export class Rivals {
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
           b.thinkT = (lo + Math.random() * (hi - lo)) * dk(b,'thinkMul');
+          if (this.potato?.active && b.marked) b.thinkT *= 0.55; // the marked frog keeps moving: the flock is coming
           if (this.ctx.getSparkle?.()?.alive) b.thinkT *= 0.45; // SPARKLEBUG out: everyone gets twitchy
           if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
         }

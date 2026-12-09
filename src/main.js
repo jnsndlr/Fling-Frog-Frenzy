@@ -46,6 +46,7 @@ import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { ToadPlague, TOAD } from './ToadPlague.js';
+import { HawkPotato, POTATO } from './HawkPotato.js';
 import { JACKPOTS, jackpotById, recordJackpot, landedJackpots } from './Jackpots.js';
 import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievements.js';
 import { TrophyShelf } from './TrophyShelf.js';
@@ -244,6 +245,33 @@ plague.onInfect = (v, by, zero) => {
     barkFor(by ?? st, 'stomp');
   }
 };
+// Hawk-Potato (party mode): the mark, 3 lives, the flock (the hawks, sized by potato.flock). Idle in the other modes.
+const potato = new HawkPotato(scene, { get lilyPads() { return lilyPads; }, get waterLevel() { return pond.waterLevel; } });
+window.__potatoMode = potato;
+const hearts = (n) => '❤️'.repeat(Math.max(0, n));
+potato.onMark = (v, from, why) => {
+  if (!v) return;
+  const st = v.state;
+  splash.emit(st.pos.x, st.pos.z, 0.5);
+  if (roundFrozen) return;
+  if (why === 'start') {
+    if (v.isPlayer) announce('🪶 YOU\'RE MARKED!', `The flock is coming for you. Stomp someone to pass it on. Flings go ${Math.round((POTATO.markedFling - 1) * 100)}% farther`, { hold: 2.6 });
+    else announce('🪶 HAWK-POTATO!', `${v.name} is marked. Stay off its pad, and puff if it lands on you`, { hold: 2.6 });
+    voices.quip('p-mark', { force: true });
+  } else if (v.isPlayer) {
+    announce('🪶 MARKED!', why === 'pass' ? 'It landed on you. The flock is coming. Stomp someone to pass it on' : 'The flock is on you now. Stomp someone to pass it on', { hold: 2 });
+    camShake = Math.max(camShake, 0.3); voices.quip('p-mark', { force: true });
+  } else voices.quip(why === 'hit' ? 'p-hit' : 'p-mark');
+};
+potato.onLife = (v, left) => {
+  if (roundFrozen) return;
+  const st = v.state;
+  splash.emit(st.pos.x, st.pos.z, 0.6);
+  if (v.isPlayer) { announce(left > 0 ? `${hearts(left)} ${left} ${left === 1 ? 'LIFE' : 'LIVES'} LEFT` : '💀 YOU\'RE OUT', left > 0 ? 'Stay alive' : 'Watch the rest. Last frog standing wins', { hold: 1.6 }); updateBugCounter(); }
+};
+potato.onOut = (v) => { if (!roundFrozen) { voices.quip('p-out', { force: v.isPlayer }); if (!v.isPlayer) barkFor(v.state, 'drown'); } };
+potato.onFlock = (n) => { syncHunters(); if (!roundFrozen) { if (n > 1) announce('🦅 THE FLOCK GROWS', `${n} birds`, { hold: 1.4 }); voices.quip('p-flock'); } };
+potato.onSudden = () => { if (!roundFrozen) { announce('🦅 SUDDEN DEATH', 'The flock is faster and angrier. Last frog standing', { hold: 2.4 }); voices.quip('p-sudden', { force: true }); } };
 scene.add(lilyPads.group);
 
 // --- Pond theme: sky, reeds, motes, and every look parameter (see themes.js) ---
@@ -366,7 +394,9 @@ function driveEruptionTheme() {
   theme.padBoil = 0.8 * b * p; // boiling only: 3D bubbles round ridden pads instead (Bubbles.simmer)
   applyTheme(theme, themeTargets);
 }
-function resetEruption(round) {
+let eruptDelay = 0; // s the eruption's clock runs behind the round's (Hawk-Potato: 5 minutes is long to be on lava from the start)
+function resetEruption(round, delay = 0) {
+  eruptDelay = delay;
   eruption.reset(round);
   if (eruptDriven) { eruptDriven = false; setThemeBlend(0); }
   eruptP = eruptB = -1;
@@ -925,10 +955,11 @@ function setHunter(h, on) {
 /** Match the number of bass and hawks (and the snake) to twists.k; extra hunters are built once, on demand. */
 function syncHunters() {
   const k = twists.k;
+  const hawkN = potato.active ? potato.flock : k.hawkCount; // Hawk-Potato: the hawks are the flock
   if (bassModels) while (basses.length < k.bassCount) makeBass(cloneModel(bassModels.gltf), cloneModel(bassModels.lavaGltf));
-  if (hawkModels) while (hawks.length < k.hawkCount) makeHawk(cloneModel(hawkModels.gltf), cloneModel(hawkModels.lavaGltf));
+  if (hawkModels) while (hawks.length < hawkN) makeHawk(cloneModel(hawkModels.gltf), cloneModel(hawkModels.lavaGltf));
   basses.forEach((b, i) => setHunter(b, i < k.bassCount));
-  hawks.forEach((h, i) => setHunter(h, i < k.hawkCount));
+  hawks.forEach((h, i) => { const was = h.on; setHunter(h, i < hawkN); if (potato.active && h.on && !was) h.cool = 1.5 + i * 1.1; }); // new birds dive a beat apart
   if (snake) { snake.on = k.predators; if (!k.predators) snake.root.visible = false; }
 }
 // Blood Moon fury: predators wait less and telegraph a little faster (still fair: every warning stays).
@@ -1052,6 +1083,7 @@ function makeHawk(gltf, lavaGltf) {
   hawk.onGrab = () => {
     if (net.role === 'client') return; // the host decides who's carried off
     const bot = hawk.prey?.bot;
+    potato.onHit(bot ?? frogState); // Hawk-Potato: if that was the marked frog, the mark jumps
     if (bot) {
       if (!bot.coughed) rivals.coughUp(bot);
       bot.eaten = bot.carried = true; bot.carrier = hawk; bot.respawnT = Infinity; bot.vel.set(0, 0, 0); bot.isAirborne = false;
@@ -1986,6 +2018,11 @@ function animate(now) {
     rivals?.setPads(hits, 1);
     // King of the Pad: crown, points and the golden pad's sinking (set before the pads step).
     if (king.active && net.role !== 'client' && !roundFrozen) king.update(dt, combatFrogs);
+    if (potato.active && net.role !== 'client' && !roundFrozen) potato.update(dt); // lives, the flock, sudden death
+    if (potato.active && net.role !== 'client' && rivals) { // bots get off the pad a bird is lining up on (a storm's warning wins if one is up)
+      const h = hawks.find(h => h.on && (h.state === 'mark' || h.state === 'swoop') && h.target);
+      if (h) rivals.dangerPad = h.target.pad; else if (!storm.on) rivals.dangerPad = -1;
+    }
     const onPad = frogState.padIndex;
     const rideFrom = onPad >= 0 ? { x: lilyPads.pads[onPad].x, z: lilyPads.pads[onPad].z } : null;
     lilyPads.tethered.length = 0;
@@ -2064,6 +2101,10 @@ function animate(now) {
       for (const b of rivals?.bots ?? []) preyView(b.prey ??= { pos: b.pos, bot: b }, b, rivals.safe(b));
       for (const b of basses) if (b.on && (b.state === 'lurk' || !b.prey)) b.prey = pickBassPrey(b);
       for (const h of hawks) if (h.on && (h.state === 'soar' || !h.prey)) h.prey = pickHawkPrey(h);
+      if (potato.active) { // Hawk-Potato: every bird goes after the marked frog, and nobody else
+        const mk = potato.mark?.state, mp = !mk ? null : mk === frogState ? playerPrey : mk.prey;
+        for (const h of hawks) if (h.on && h.state === 'soar') h.prey = mp ?? deadPrey;
+      }
     }
     // Never bite a frog that's still dazed: call off a strike already lined up on it.
     for (const b of basses) {
@@ -2176,7 +2217,10 @@ function animate(now) {
 
     // Camera frames midpoint between frog and tongue anchor while pulling back!
     if (frogState.respawnDrop && !frogState.isAirborne) frogState.respawnDrop = false;
-    const lookTarget = frogState.camHold
+    const spec = frogState.out && potato.active ? (potato.mark?.state ?? combatFrogs.find(v => !v.state.out)?.state) : null; // Hawk-Potato: out frogs watch the mark
+    const lookTarget = spec && spec !== frogState
+      ? new THREE.Vector3(spec.pos.x, spec.pos.y + 0.42, spec.pos.z)
+      : frogState.camHold
       ? controls.target.clone()
       : frogState.respawnDrop // falling in from respawn height: aim at the pad, not the falling frog
       ? new THREE.Vector3(frogState.pos.x, lilyPads.surfaceAt(0, frogState.pos.x, frogState.pos.z) + 0.42, frogState.pos.z)
@@ -2206,7 +2250,7 @@ function animate(now) {
 
     // Follow-behind: softly swing the camera's yaw to sit behind the frog's facing.
     // Paused while pulling back (frog faces the anchor) and while the player orbits.
-    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting && !frogState.camHold) {
+    if (camFollowEl.checked && !frogState.isPulling && !userOrbiting && !frogState.camHold && !spec) {
       _followOffset.copy(camera.position).sub(controls.target);
       const curAz = Math.atan2(_followOffset.x, _followOffset.z);
       const goalAz = frogState.yaw + Math.PI; // behind the frog; frog forward is (sin yaw, cos yaw), and it launches the way it faces
@@ -2222,7 +2266,7 @@ function animate(now) {
   if (net.role === 'client') puppetPads(rawDt);
   lilyPads.update(elapsedTime, camera.position);
   { const wasBoiling = eruption.boil > 0;
-    eruption.update(dt, ROUND_SECONDS - roundLeft, camera.position, elapsedTime);
+    eruption.update(dt, Math.max(0, ROUND_SECONDS - roundLeft - eruptDelay), camera.position, elapsedTime); // Hawk-Potato: the lava waits for the last third
     if (!wasBoiling && eruption.boil > 0 && roundNumber === 2) voices.call('q-boil'); } // only when the water really starts to boil
   driveEruptionTheme();
   // Hot Foot trophy: time alive in the round once the pond has turned to lava.
@@ -2230,6 +2274,7 @@ function animate(now) {
     achEv(t => t.tick(dt, true));
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   king.draw(dt, elapsedTime);
+  potato.draw(dt, elapsedTime);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
@@ -2465,6 +2510,7 @@ let rivals = null;
 const playerBody = { x: 0, z: 0, mass: 1, grounded: false };
 const loadBodies = [playerBody];
 const playerPrey = { pos: frogState.pos, bot: null };
+const deadPrey = { pos: new THREE.Vector3(), bot: null, available: false, grounded: false, padIndex: -1, count: 0 }; // Hawk-Potato with nobody marked: the flock idles
 // Hazard priorities: holding a pull-back too long, or just stomped, makes you the target.
 const PULL_HUNT = 1.0;      // s of pull-back before hazards prefer you
 const BASS_AFTER_STUN = 0.5; // s after a stun before the bass commits (+0.5 s warn → bite ≥ 1 s after)
@@ -2506,7 +2552,7 @@ function pickHawkPrey(self) {
 }
 
 /** Stunned or puffed up: no flinging, no tongue. */
-const frogBusy = () => frogState.stunT > 0 || frogState.puffT > 0;
+const frogBusy = () => frogState.stunT > 0 || frogState.puffT > 0 || !!frogState.out; // (Hawk-Potato: out of lives = no more flings)
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 function puffPlayer() {
   if (net.role === 'client') { net.send({ t: 'puff' }); return; }
@@ -2558,7 +2604,7 @@ function initCombat() {
         else youForce(b.state, 'stun', { x: r2(b.state.pos.x), y: r2(b.state.pos.y), z: r2(b.state.pos.z), pad: b.state.padIndex });
       }
       if (dethroned) splash.emit(b.state.pos.x, b.state.pos.z, 0.8);
-      else plague.mark(b.state, a.state); // a toad's stomp: the victim turns when the stun ends
+      else { plague.mark(b.state, a.state); potato.onStomp(a.state, b.state); } // a toad's stomp: the victim turns when the stun ends; the marked frog's stomp passes the mark
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
@@ -2576,6 +2622,7 @@ function initCombat() {
   rivals.onPuff = (bot, sinking) => combat.puff(bot.view, sinking);
   rivals.crown = king;
   rivals.plague = plague;
+  rivals.potato = potato;
   rivals.onLandShared = (bot) => combat.landOn(bot.view, combatFrogs);
   rivals.canStomp = (a, b) => combat.canStomp(a, b);
   window.__combat = combat; window.__combatFrogs = combatFrogs;
@@ -2619,14 +2666,17 @@ function updateScoreBoard(realDt) {
   }
   const meRow = scoreFrogs.find(f => !f.self);
   // Toad Plague: the HUD counter is greens vs toads; it ends when one green is left.
-  const hud = matchMode === 'toad' ? `${plague.greens(combatFrogs)} : ${plague.toads(combatFrogs)}🤢` : meRow && String(meRow.count);
+  const hud = matchMode === 'toad' ? `${plague.greens(combatFrogs)} : ${plague.toads(combatFrogs)}🤢`
+    : matchMode === 'potato' ? hearts(HawkPotato.livesOf(frogState)) || '💀' : meRow && String(meRow.count);
   if (hud != null && bugCountEl && bugCountEl.textContent !== hud) bugCountEl.textContent = hud;
   if (matchMode === 'toad' && plague.active && plague.clock > 0.5 && plague.greens(combatFrogs) <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
+  // Hawk-Potato: the round ends when one frog is left standing (or none: the last two went out together).
+  if (matchMode === 'potato' && potato.active && potato.clock > 0.5 && potato.alive() <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
   // King of the Pad: first to the target ends it (the host decides; friends follow its clock).
   if (matchMode === 'king' && lead && lead.count >= KING.target && !roundOver && net.role !== 'client') roundLeft = 0;
   if (meRow && leadHolder?.self) trailedBy = Math.max(trailedBy, leadHolder.count - meRow.count);
   // Lead changes hands (strictly ahead, a few bugs in): the new leader brags, or the dethroned rival sulks.
-  if (lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
+  if (matchMode !== 'potato' && lead !== leadHolder && lead.count >= LEAD_MIN_BUGS && lead.count > (leadHolder?.count ?? 0)) {
     const prev = leadHolder;
     leadHolder = lead;
     if (prev && !roundFrozen) {
@@ -2640,6 +2690,12 @@ function updateScoreBoard(realDt) {
   if ((boardTimer -= realDt) > 0) return;
   boardTimer = 0.25;
   for (const f of scoreFrogs) {
+    if (matchMode === 'potato') { // Hawk-Potato: the board shows lives (and who has the mark)
+      const st = f.self ?? frogState, left = HawkPotato.livesOf(st), shown = (st.marked ? '🪶' : '') + (left ? '❤️'.repeat(left) : '💀');
+      if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
+      f.row.classList.toggle('lead', false); f.row.classList.toggle('out', !!st.out);
+      continue;
+    }
     if (f.count !== f.shown) { f.shown = f.count; f.num.textContent = f.count; }
     const isLead = f === lead && f.count > 0;
     if (f.row.classList.contains('lead') !== isLead) f.row.classList.toggle('lead', isLead);
@@ -2660,6 +2716,7 @@ function nearestRespawnPad(x, z) {
 }
 
 function respawnFrog() {
+  if (frogState.out) { frogState.respawnT = Infinity; return; } // Hawk-Potato: out of lives, stays out
   voiceRespawn();
   ownRs++; // online friend: tells the host your frog dropped back in
   // Back in near where you died, so you can go after the bugs you coughed up.
@@ -2675,7 +2732,7 @@ function respawnFrog() {
   frogState.camHold = false;
   frogState.respawnDrop = true;
   frogState.sinkSafeT = SINK_IMMUNE_TIME;
-  frogState.graceT = RESPAWN_GRACE; // predators ignore the frog for a while after respawn
+  frogState.graceT = potato.active ? 3 : RESPAWN_GRACE; // predators ignore the frog for a while after respawn (Hawk-Potato: briefly)
   if (frogRoot) frogRoot.visible = true;
   frogState.isAirborne = true;
   frogState.pos.set(spawn.x, 4, spawn.z);
@@ -2977,14 +3034,16 @@ const bugIconEl = document.querySelector('.bug-counter .bug-icon');
 function setMatchMode(mode) {
   matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
   const kingMode = matchMode === 'king';
-  const toadMode = matchMode === 'toad';
-  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : 180;
-  MATCH_ROUNDS = kingMode || toadMode ? 1 : 3;
-  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : '🪰';
+  const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato';
+  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : 180;
+  MATCH_ROUNDS = kingMode || toadMode || potatoMode ? 1 : 3;
+  bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : '🪰';
   bugIconEl.parentElement.title = kingMode ? `Points: 2 a second alone on the golden pad, 1 per bug. First to ${KING.target}`
-    : toadMode ? 'Green frogs and toads left. The round ends when one green is left' : 'Bugs eaten';
+    : toadMode ? 'Green frogs and toads left. The round ends when one green is left'
+    : potatoMode ? `Your lives. Any death costs one; the flock hunts whoever is marked. Last frog standing wins` : 'Bugs eaten';
   document.body.classList.toggle('mode-king', kingMode);
   document.body.classList.toggle('mode-toad', toadMode);
+  document.body.classList.toggle('mode-potato', potatoMode);
 }
 /** Round start for the mode: King of the Pad places its golden pad (and its eruption is the final round's). */
 function startModeRound() {
@@ -2992,10 +3051,21 @@ function startModeRound() {
     king.stop();
     resetEruption(twists.k.lava ? 3 : 2);
     plague.start(combatFrogs, net.role !== 'client'); // friends get patient zero from the host
+    potato.stop(); syncHunters();
     roundLabelEl.textContent = '🤢';
     return;
   }
   plague.stop();
+  if (matchMode === 'potato') { // one round: it boils, and erupts if the slot rolled Eruption; the hawks become the flock
+    king.stop();
+    resetEruption(twists.k.lava ? 3 : 2, twists.k.lava ? POTATO.lavaAt : 0);
+    potato.start(combatFrogs, net.role !== 'client'); // friends get the mark from the host
+    syncHunters();
+    hawks.forEach((h, i) => { if (h.on) h.cool = POTATO.firstDelay + i * 1.1; }); // the first dive comes soon, one bird at a time
+    roundLabelEl.textContent = '🪶';
+    return;
+  }
+  potato.stop(); syncHunters();
   if (matchMode !== 'king') { king.stop(); return; }
   resetEruption(twists.k.lava ? 3 : 2); // one round: it boils, and erupts if the slot rolled Eruption
   king.start(combatFrogs.map(f => f.state));
@@ -3143,10 +3213,10 @@ function updateIntro(rawDt) {
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
-  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call(matchMode === 'king' ? 'call-king' : matchMode === 'toad' ? 'call-toad' : matchMode === 'potato' ? 'call-potato' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
-  if (matchMode === 'king' || matchMode === 'toad') return; // one round: no between-rounds scene-setting
+  if (matchMode === 'king' || matchMode === 'toad' || matchMode === 'potato') return; // one round: no between-rounds scene-setting
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;
@@ -3174,6 +3244,9 @@ function endRound() {
   if (matchMode === 'toad') { // Toad Plague: greens win (all of them share if time ran out); else the last infected
     ({ standings, winners } = plague.standings(scoreFrogs));
     standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
+  } else if (matchMode === 'potato') { // Hawk-Potato: last frog standing (or most lives at the hard stop)
+    ({ standings, winners } = potato.standings(scoreFrogs));
+    standings.forEach(f => { f.place = winners.includes(f) ? 0 : standings.indexOf(f); const pts = winners.includes(f) ? PLACE_POINTS[0] : 0; gained.set(f, pts); f.points += pts; });
   } else if (!exhibition) standings.forEach(f => {
     const place = standings.findIndex(o => o.count === f.count); // ties share the higher place
     const pts = f.count > 0 ? (PLACE_POINTS[place] ?? 0) : 0;
@@ -3189,8 +3262,8 @@ function endRound() {
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
   // Results panel.
-  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad';
-  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : exhibition
+  const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato';
+  document.getElementById('roKicker').textContent = kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
   const names = fs => fs.map(f => f.name === 'You' ? 'You' : f.name).join(' & ');
   const youIn = fs => fs.some(f => !f.self);
@@ -3199,6 +3272,9 @@ function endRound() {
     : toadMode ? (stOf(winners[0]).toad
       ? `The plague took the whole pond! ${names(winners)} held out longest`
       : `${names(winners)} ${winners.length > 1 ? 'stay' : youIn(winners) ? 'stay' : 'stays'} green to the end`)
+    : potatoMode ? (potato.alive() === 0
+      ? `Everyone went down together! ${names(winners)} held out longest`
+      : `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'are' : 'is'} the last frog standing`)
     : kingMode ? `${names(winners)} ${winners.length > 1 ? 'share' : youIn(winners) ? 'take' : 'takes'} the crown with ${winners[0].count} points`
     : `${names(winners)} ${winners.length > 1 ? 'tie for' : youIn(winners) ? 'win' : 'wins'} the round${exhibition ? ' (just for fun)' : ''}`;
   if (matchDone) {
@@ -3212,10 +3288,13 @@ function endRound() {
   }
   let html = kingMode ? '<tr><td></td><td class="n">👑</td><td class="n">🪰</td><td class="n">Points</td></tr>'
     : toadMode ? '<tr><td></td><td class="n">🤢 Infected</td><td class="n">🪰</td><td class="n"></td></tr>'
+    : potatoMode ? '<tr><td></td><td class="n">❤️ Lives</td><td class="n">🪰</td><td class="n"></td></tr>'
     : '<tr><td></td><td class="n">🪰</td><td class="n">+Pts</td><td class="n">Total</td></tr>';
   for (const f of standings) {
     const win = winners.includes(f) ? ' class="win"' : '';
-    html += toadMode
+    html += potatoMode
+      ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).out ? '💀' : HawkPotato.livesOf(stOf(f))}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).out ? '' : '🐸'}</td></tr>`
+      : toadMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${stOf(f).infections ?? 0}</td><td class="n">${f.bugs}</td><td class="n">${stOf(f).toad ? '🤢' : '🐸'}</td></tr>`
       : kingMode
       ? `<tr${win}${f.self ? '' : ' data-you'}><td><i style="background:${f.color}"></i>${f.name}</td><td class="n">${f.count - f.bugs}</td><td class="n">${f.bugs}</td><td class="n">${f.count}</td></tr>`
@@ -3226,10 +3305,11 @@ function endRound() {
   const meRow = standings.find(f => !f.self);
   const roCoins = document.getElementById('roCoins');
   if (meRow) {
-    const place = toadMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
+    const place = toadMode || potatoMode ? meRow.place : standings.findIndex(o => o.count === meRow.count);
     const pay = roundPayout(kingMode ? Math.round(meRow.count / 2) : meRow.count, place); // King of the Pad: a point pays half a bug's coins (one round, a lot more points)
     const infections = toadMode ? (frogState.infections ?? 0) : 0, infCoins = infections * TOAD.infectionCoins; // Toad Plague: a bonus per infection
-    const total = Math.round((pay.total + infCoins) * matchSlot.mul); // the slot's rarity multiplier
+    const livesLeft = potatoMode ? HawkPotato.livesOf(frogState) : 0, lifeCoins = livesLeft * POTATO.lifeCoins; // Hawk-Potato: a bonus per life left
+    const total = Math.round((pay.total + infCoins + lifeCoins) * matchSlot.mul); // the slot's rarity multiplier
     shop.earn(total);
     showerCoins(total);
     const placeName = ['1st', '2nd', '3rd'][place];
@@ -3237,6 +3317,7 @@ function endRound() {
     roCoins.innerHTML = `+${total} 🪙<small>${meRow.count} ${unit}${meRow.count === 1 ? '' : 's'} × ${kingMode ? 5 : 10} = ${pay.bugCoins}`
       + (pay.placeCoins ? ` · ${placeName} place +${pay.placeCoins}` : '')
       + (infCoins ? ` · ${infections} infection${infections === 1 ? '' : 's'} +${infCoins}` : '')
+      + (lifeCoins ? ` · ${livesLeft} ${livesLeft === 1 ? 'life' : 'lives'} +${lifeCoins}` : '')
       + (matchSlot.mul !== 1 ? ` · ${matchSlot.label} ×${matchSlot.mul}` : '') + ` · ${shop.coins.toLocaleString()} total</small>`;
   } else roCoins.textContent = '';
   // Achievements and the challenge link (single player): this round, then the match once it's decided.
@@ -3260,7 +3341,7 @@ function endRound() {
     }
     lastMatch = { result: matchRoll, bugs: matchBugs, count: setup.count, levels: [...setup.levels] };
   }
-  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode); // a challenge's score is bugs or crown points; the plague has neither
+  btnChallenge.hidden = !(matchDone && lastMatch && net.role === 'offline' && !toadMode && !potatoMode); // a challenge's score is bugs or crown points; the plague has neither
   btnNextRound.hidden = matchDone;
   btnNextRound.textContent = `Round ${roundNumber + 1}`;
   btnPlayAgain.hidden = !matchDone;
@@ -3279,7 +3360,7 @@ function endRound() {
   let res;
   const ate = me?.count ?? 0;
   if (winners.length === 0) res = 'result-nobody';
-  else if (kingMode || toadMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
+  else if (kingMode || toadMode || potatoMode) res = youWon ? (champs.length > 1 ? 'result-tie' : 'result-matchwin') : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
   else if (ate >= 100) res = 'result-retire'; // these two always land, win or lose
   else if (ate >= 50) res = 'result-bugpocalypse';
   else if (decided) res = youWon ? 'result-matchwin' : solo ? `result-matchlose-${(solo.self?.def.name ?? solo.name).toLowerCase()}` : 'result-roundlose';
@@ -3326,6 +3407,7 @@ function startRound() {
   bugCountEl.textContent = 0;
   frogState.padIndex = -1;
   frogState.deathX = null; // round start: back on the spawn pad
+  potato.stop(); // Hawk-Potato: frogs that went out last round come back before they're respawned (startModeRound starts it again)
   respawnFrog();
   rivals?.reset(frogState);
   startModeRound();
@@ -4257,6 +4339,7 @@ function hostNetTick(dt) {
     sk: sparkle?.alive ? [r2(sparkle.pos.x), r2(sparkle.pos.y), r2(sparkle.pos.z), sparkle.flying ? 1 : 0, sparkle.padIndex, r2(sparkle.mesh.rotation.y)] : 0,
     // King of the Pad: golden pad, next pad, s to the move, the king's index, then every frog's crown points.
     tp: plague.active ? frogs.map(st => ToadPlague.flags(st)) : 0, // Toad Plague: each frog's toad flag and infections
+    hp: potato.active ? [potato.flock, potato.sudden ? 1 : 0, ...frogs.map(st => HawkPotato.flags(st))] : 0, // Hawk-Potato: flock size, sudden death, then each frog's mark / out / lives
     kp: king.active ? [king.pad, king.next, r2(king.moveT), frogs.indexOf(king.king), ...frogs.map(st => KingOfPad.points(st))] : 0,
   });
 }
@@ -4460,6 +4543,13 @@ function applyPuppet(dt = 0) {
       if (hi === kp[3]) kingSt = st;
     });
     king.applyNet(kp[0], kp[1], kp[2], kingSt);
+  }
+  // Hawk-Potato: the host's mark, lives and flock.
+  const hp = snapNext.hp;
+  if (hp && matchMode === 'potato' && potato.active) {
+    frogs.forEach((st, li) => { const v = combatFrogs[li]; if (v) potato.applyNet(v, hp[2 + hostIndex(li)] ?? 0); });
+    if (hp[0] !== potato.flock) { potato.flock = hp[0]; syncHunters(); }
+    potato.sudden = hp[1] === 1;
   }
   // Toad Plague: the host's toad flags (the host decides every infection).
   const tp = snapNext.tp;

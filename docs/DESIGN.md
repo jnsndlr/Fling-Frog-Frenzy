@@ -112,7 +112,7 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **Online:** the host decides infections and sends them to friends.
 
 ## Hawk-Potato (party mode, decided 2026-12-08)
-- **One round, 3 lives each, last frog standing wins.** 4-minute cap: at 4:00 the flock's speed doubles (sudden death) until someone is out. If the cap ends it anyway, the most lives wins, then bugs eaten. Out frogs spectate the survivors.
+- **One round, 3 lives each, last frog standing wins.** Sudden death at 4:00 (the flock dives faster and waits half as long); a hard stop at 5:00 goes to the most lives, then bugs eaten. Out frogs spectate the marked frog. An Eruption twist's lava starts at 2:30 (the pond still boils from the start), so lava doesn't wipe everyone out in the first minute.
 - **The mark (the potato):** a random frog (you included) starts marked, shown by a glowing feather over its head and a ring on its pad. Only the marked frog is hunted by the flock.
 - **The flock:** the hawk model, several `Hawk` instances at once (like Hawk Season). 1 bird at the start, +1 every 25 s, up to 5. All of them go after the marked frog's pad, one pass each, staggered about a second apart, each with the usual shadow telegraph (about 1.2 s). The normal random hawk is off in this mode.
 - **A hit:** a bird catching the marked frog costs it 1 life (it's carried off and respawns on a safe pad like a hawk death does), and **the mark jumps to a random other living frog**. The frog that was hit is safe from the flock for the rest of that cycle because it isn't marked.

@@ -3,7 +3,7 @@
 // No DOM here: SlotUI.js (or the 3D machine that replaces it) only draws what this decides.
 //
 // Three reels, rolled once per match (before round 1; Play again rolls a fresh one):
-//   mode  — Classic or a party mode (King of the Pad, Toad Plague), weighted by MODE weight. Round Setup's Mode
+//   mode  — Classic or a party mode (King of the Pad, Toad Plague, Hawk-Potato), weighted by MODE weight. Round Setup's Mode
 //           pick locks it (setModeLock); a locked reel is shown but never spins.
 //   sky   — weather and light: Clear Skies (no modifier) or one Sky modifier, weighted by rarity.
 //   twist — one twist from the Modifiers.js registry, weighted by rarity, never one that clashes
@@ -25,6 +25,7 @@ export const MODES = [
   { id: 'classic', name: 'Classic', rarity: 'common', blurb: '3 rounds, most bugs wins', weight: 3 },
   { id: 'king', name: 'King of the Pad', rarity: 'common', blurb: 'Hold the golden pad. First to 100', weight: 1 },
   { id: 'toad', name: 'Toad Plague', rarity: 'common', blurb: 'One toad. Stay green to the end', weight: 1 },
+  { id: 'potato', name: 'Hawk-Potato', rarity: 'common', blurb: 'Pass the mark. 3 lives', weight: 1 },
 ];
 export const modeById = (id) => MODES.find(m => m.id === id) ?? null;
 // Round Setup's Mode pick: null = Random (the reel spins), else the mode id the reel is locked to.
