@@ -49,6 +49,7 @@ export const KNOB_DEFAULTS = Object.freeze({
   // Sky (weather and light). At most one Sky modifier is live; it also overlays the theme (Sky.js).
   sky: 'clear',   // which Sky look is on
   wind: 0,        // m/s of mean crosswind drift on frogs in flight (gusts add more)
+  electric: false, // Electric Storm: lightning every ~8 s on a random pad; it burns for the round and kills what's on or near it
   storm: false,   // rain + lightning that strikes the leader's pad
   fogView: 0,     // > 0: edge arrows only for frogs within this many metres (Fog)
   sparkleMul: 1,  // sparklebugs per round (Golden Hour = 2, and earlier)
@@ -122,6 +123,8 @@ export const SKIES = [
     apply: k => { k.sky = 'wind'; k.wind = 3.2; } }, // ~1.8 m/s lulls to ~4.6 m/s gusts
   { id: 'storm', name: 'Thunderstorm', rarity: 'spicy', blurb: 'Rain soaks the pads. Lightning finds the leader.',
     apply: k => { k.sky = 'storm'; k.storm = true; k.weight *= 1.25; } },
+  { id: 'electricStorm', name: 'Electric Storm', rarity: 'nasty', blurb: 'Lightning on random pads. They burn for good.',
+    excludes: ['heatwave', 'frozenPond', 'peacefulPond'], apply: k => { k.sky = 'electricStorm'; k.storm = true; k.electric = true; k.weight *= 1.25; } },
   { id: 'goldenHour', name: 'Golden Hour', rarity: 'common', blurb: 'Warm light. Two sparklebugs a round.',
     apply: k => { k.sky = 'goldenHour'; k.sparkleMul = 2; } },
   { id: 'bloodMoon', name: 'Blood Moon', rarity: 'nasty', blurb: 'Angry predators. Every bug counts double.',

@@ -311,7 +311,7 @@ export class LilyPads {
       if (!pad || pad.stone > 0) continue;
       pad.sink = o.sinkDepth; pad.sinkVel = 0; pad.sinking = false; pad.ripT = 0;
       if (pad.swallowed) pad.swallowed = false;
-      pad.fold = 0; pad.shrink = 0; pad.underTimer = o.burnRegrow; pad.heat = 0;
+      pad.fold = 0; pad.shrink = 0; pad.underTimer = pad.charred ? 1e9 : o.burnRegrow; pad.heat = 0; // Electric Storm: a charred pad stays gone for the round
       pad.stone = 1; this.anyStone = true;
       this.burned.push(i); sunk.push(i);
     }

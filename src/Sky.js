@@ -79,6 +79,8 @@ export const SKY_LOOKS = {
     },
   },
 };
+// Electric Storm: the Thunderstorm's look, but darker and violet.
+SKY_LOOKS.electricStorm = { ...SKY_LOOKS.storm, keys: { ...SKY_LOOKS.storm.keys, skyTop: '#16102c', skyHorizon: '#3f3262', skyGlow: '#9c88ff', exposure: 1.08 } };
 
 const _c = new THREE.Color();
 const _fwd = new THREE.Vector3();

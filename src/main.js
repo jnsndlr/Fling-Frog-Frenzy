@@ -1026,6 +1026,11 @@ storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
 window.addEventListener('resize', () => storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800));
 /** The leader's pad, if the leader is standing on one with bugs to lose (else -1: try again soon). */
 function pickLightningPad() {
+  if (twists.k.electric) { // Electric Storm: any pad that's still there, never the golden pad or a nest
+    const open = [];
+    lilyPads.pads.forEach((p, i) => { if (!p.charred && !p.nest && i !== lilyPads.crownPad && !(p.underTimer > 0) && !p.swallowed && p.shrink >= 0.9) open.push(i); });
+    return open.length ? open[Math.floor(Math.random() * open.length)] : -1;
+  }
   let best = null;
   for (const f of combatFrogs) {
     const st = f.state, n = f.fc?.bugsEaten ?? 0;
@@ -1043,8 +1048,35 @@ storm.onStrike = (pad) => {
   rivals.dangerPad = -1;
   if (net.role === 'host') net.send({ t: 'fx', k: 'ls', pad });
   strikeFx(pad);
+  if (twists.k.electric) { electricStrike(pad); return; }
   combat?.zap(combatFrogs, pad);
 };
+/** Electric Storm: the pad burns for the rest of the round, and every frog on it or in the air close by is killed. */
+function electricStrike(pad) {
+  const p = lilyPads.pads[pad];
+  if (!p) return;
+  const victims = [];
+  for (const f of combatFrogs) {
+    const st = f.state;
+    if (st.eaten || st.inWater || st.out || st.carried) continue;
+    const near = Math.hypot(st.pos.x - p.x, st.pos.z - p.z) < Math.max(4.5, p.r + 1.5);
+    if ((st.padIndex === pad && !st.isAirborne) || (st.isAirborne && near)) victims.push(f);
+  }
+  p.charred = true;
+  lilyPads.burnPad(pad);
+  for (const f of victims) electrocute(f);
+}
+function electrocute(f) {
+  const st = f.state;
+  if (f.isPlayer) {
+    if (st.capturePad >= 0) { st.capturePad = -1; frogController?.releaseTongue(); }
+    abortSlingshotPull();
+    playerDied('burn');
+  } else rivals.onBark?.(st, 'drown');
+  st.inWater = true; st.isAirborne = false; st.windupT = 0; st.waterT = 0; st.coughed = false; st.padIndex = -1;
+  frogBurn.start(st);
+  st.vel.set(st.vel.x * 0.2, 0, st.vel.z * 0.2);
+}
 /** What everyone sees and hears when lightning hits `pad` (host and friends). */
 function strikeFx(pad) {
   thunderClap();
@@ -1059,6 +1091,7 @@ const flashEl = document.createElement('div');
 flashEl.style.cssText = 'position:fixed;inset:0;background:#eef4ff;opacity:0;pointer-events:none;z-index:5';
 document.body.appendChild(flashEl);
 let flashShown = 0;
+const STORM_BASE = { warn: STORM.warn, every: STORM.every.slice(), first: STORM.first.slice() };
 // Whirlpool Storm and Snake Party retune the predators' tables; everything else resets to the base values.
 const TUNE_BASE = {
   whirl: { waitMin: WHIRLPOOL_TUNE.waitMin, waitMax: WHIRLPOOL_TUNE.waitMax, firstWait: WHIRLPOOL_TUNE.firstWait },
@@ -1084,6 +1117,7 @@ function applyTwists() {
   }
   sky.set(k.sky);
   storm.set(k.storm);
+  STORM.warn = k.electric ? 1.7 : STORM_BASE.warn; STORM.every = k.electric ? [6, 10] : STORM_BASE.every; STORM.first = k.electric ? [5, 8] : STORM_BASE.first;
   iceSheet.set(k.frozen);
   payback.active = k.payback; if (!k.payback) payback.reset();
   if (k.hunger > 0 && matchMode === 'classic' && !hunger.active && combatFrogs.length) hunger.start(combatFrogs);
