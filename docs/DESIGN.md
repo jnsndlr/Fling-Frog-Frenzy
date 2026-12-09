@@ -99,3 +99,14 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **HUD:** the score shows points; a crown marks the king; an edge arrow points to the golden pad.
 - **Online:** the host decides the golden pad, the crown and the points, and sends them to friends.
 - **As built:** the Mode reel is Classic 3 : King 1 (25% of random rolls); Round Setup's Mode pick (Random / Classic / King) is saved. Coins pay 5 per point (Classic pays 10 per bug) because one King round scores far more points than a Classic round scores bugs. The first golden pad is a hop or two from the start pad. All knobs: `KING` in `src/KingOfPad.js` (`window.__king`) and `CROWN` in `src/Rivals.js` (`window.__crownBots`). Narrator text for the mode is in `KING_LINES` (unrecorded). Challenge links carry the mode (`&m=king`).
+
+## Toad Plague (party mode, decided 2026-12-08)
+- **One round.** A random frog (you included) starts as patient zero, a toad. The round ends when only one green frog is left, or at the 3-minute buzzer. Last green frog wins; at the buzzer every surviving green shares the win. Ties break on bugs eaten. Coins pay by placing, plus a bonus per infection.
+- **Infection:** a toad landing on a green frog stomps it as usual (stun, 25% of its bugs coughed up). When the stun ends the victim turns into a toad. A puffed green frog bounces the toad off into the water instead (the normal puff rules). No cure.
+- **Toad powers:** flings go 25% farther; toads can't puff. They still eat bugs (a tiebreak and coins).
+- **Hazards** (bass, hawk, snake, twists, Sky) stay on. They can eat a frog but never infect it; an eaten toad respawns as a toad, an eaten green frog respawns green.
+- **Look:** a toad has a warty brown-green tint and glowing yellow eyes; its hat and skin pattern stay.
+- **Bots:** toads hunt the nearest green frog (up to 3 chasers on one target); greens spread out, run and puff. Grudges still apply.
+- **Picking the mode:** the slot's Mode reel and Round Setup's Mode setting, like King of the Pad. Payout multipliers and jackpots apply.
+- **HUD:** a greens-vs-toads count; a toad icon marks each infected frog.
+- **Online:** the host decides infections and sends them to friends.
