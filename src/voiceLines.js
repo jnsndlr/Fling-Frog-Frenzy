@@ -10,6 +10,7 @@ export const LINES = {
   'call-roundover': 1, 'call-matchover': 1,
   'call-2min': 1, 'call-1min': 1, 'call-30s': 1, 'call-10s': 1,
   'call-5': 1, 'call-4': 1, 'call-3': 1, 'call-2': 1, 'call-1': 1,
+  'call-king': 1, 'k-crown': 1, 'k-dethroned': 1, 'k-move': 1, 'k-sunk': 1, 'k-contested': 1,
   'call-sparkle': 2, 'call-sparkleeaten': 1, 'call-newleader': 2,
   'call-roundwin-player': 1, 'call-roundwin-brutus': 1, 'call-roundwin-sly': 1, 'call-roundwin-gulp': 1,
   'q-drown': 4, 'q-burn': 3, 'q-bass': 3, 'q-hawk': 3, 'q-stomp': 3, 'q-stunned': 3, 'q-puff': 2,

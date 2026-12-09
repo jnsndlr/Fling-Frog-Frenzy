@@ -211,8 +211,9 @@ const lilyPads = new LilyPads(pond, { seed: 1, density: parseFloat(document.getE
 const king = new KingOfPad(scene, lilyPads);
 window.__kingMode = king;
 // Crown changes and moves: the player's own get a banner; rivals brag; the narrator (once recorded) remarks.
-king.onCrown = (now, was) => {
+king.onCrown = (now, was, contested) => {
   if (roundFrozen) return;
+  if (contested) { voices.quip('k-contested'); return; }
   if (now === frogState) { announce('👑 KING!', `${KING.rate} points a second while you hold it`, { hold: 1.6 }); voices.quip('k-crown', { force: true }); }
   else if (was === frogState) { announce('DETHRONED!', 'Get back on the golden pad', { hold: 1.4 }); voices.quip('k-dethroned', { force: true }); }
   else if (now && now !== frogState) barkFor(now, 'lead');
@@ -3103,9 +3104,10 @@ function updateIntro(rawDt) {
 function voiceRoundStart() {
   voices.clear();
   roundDeaths = 0; deathTimes.length = 0; trailedBy = 0; lastDeathCause = null; roundStomps = 0; lastStompAt = -99; skippedThisRound = false;
-  voices.call(exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
+  voices.call(matchMode === 'king' ? 'call-king' : exhibition ? 'call-exhib' : roundNumber >= MATCH_ROUNDS ? 'call-final' : `call-round${roundNumber}`, { stale: 9 });
   startRoundMusic(exhibition ? MATCH_ROUNDS : roundNumber);
   beginIntro();
+  if (matchMode === 'king') return; // one round: no between-rounds scene-setting
   // Between rounds he sets the scene (once play is going, a short intro line).
   const me = scoreFrogs.find(f => !f.self), best = Math.max(0, ...scoreFrogs.filter(f => f.self).map(f => f.points));
   const nFrogs = scoreFrogs.length;

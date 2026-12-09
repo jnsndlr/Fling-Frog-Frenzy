@@ -264,8 +264,8 @@ function makeCrown() {
 }
 
 /**
- * Narrator lines for the mode (text only until recorded: add each key to voiceLines.js once its
- * take exists as voice/doc3-<key>-1.mp3; until then voices.call is a quiet no-op).
+ * Narrator lines for the mode (recorded: voice/doc3-<key>-1.mp3, keys in voiceLines.js; the same
+ * text is in tools/doc-v3-lines.tsv with its delivery tags). Kept here as the script.
  */
 export const KING_LINES = {
   'call-king': 'King of the Pad. One golden lily pad, one crown, and a great many frogs who want it.',
