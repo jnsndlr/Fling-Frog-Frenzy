@@ -81,7 +81,7 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 12. **Party mode: Hawk-Potato.** Tag: the marked frog is chased by a flock that grows over time; pass the mark by stomping (no tag-backs for 3 s). 3 lives each, last frog standing.
 13. **Party mode: team bug bank (name TBD, e.g. Pantry Raid).** Teams bring bugs back to their base to bank them; an undefended base can be broken into and raided.
 14. **Twist batch 2:** Snow/Frozen Pond, Heatwave, Drifting Pads, Lotus Bloom, Bug Rain, Snake Party, Whirlpool Storm, Hungry, No Puff, Big Heads.
-15. **Perks (single player).** Separate from skins (cosmetics stay cosmetic); unlocked through achievements. Online play stays vanilla.
+15. **Perks (single player).** Separate from skins (cosmetics stay cosmetic); unlocked through achievements. Online play stays vanilla. **TABLED 2026-12-09 (user): not building perks for now; the perk roster and the slot, unlock and bot questions were never answered.**
 16. **Permanent stat upgrades (single player).** A second coin sink next to the respin.
 
 **Tabled (needs a fairness design first):** point values per bug type + combo meter (banked combo points make a frog that gets ganged up on worse off; big-value bugs should stay vulnerable so pile-ups are real), and mini-mission races during a round ("first frog to stomp the glowing frog gets a bonus"; needs example tasks and a fair rotation so the same frog isn't always the target).
