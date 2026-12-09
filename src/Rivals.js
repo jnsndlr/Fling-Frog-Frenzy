@@ -144,6 +144,26 @@ export const PLAGUE = {
 };
 window.__plagueBots = PLAGUE;
 
+/**
+ * STASHBOTS — Stash Smash (StashSmash.js; live-editable: window.__stashBots). Bots forage as usual, but a bot
+ * carrying homeAt bugs (any, with homeLate s left) heads for its own nest and sits there until it has unloaded; a
+ * bot whose team stash is being raided goes to stomp the raider (at most maxGuards teammates per raid); and the
+ * raider on each team (its first bot) trips to the enemy nest when that stash is worth raiding and sits there
+ * stealing until its mouth is full.
+ */
+export const STASHB = {
+  homeAt: 4,       // bugs in the mouth that send a bot home to bank
+  homeLate: 45,    // s left in the round when any bug is worth banking
+  homeW: 6,        // pad-score pull toward its own nest while carrying enough
+  homeNear: 3,     // ...and toward pads on the way (within homeR m of the nest)
+  homeR: 40,
+  raidW: 4.5,      // raider: pull toward an enemy nest with a stash worth raiding
+  raidMin: 3,      // smallest enemy stash worth a trip
+  guardW: 6,       // pull toward a raider sitting on its own nest
+  maxGuards: 2,    // most teammates going after the same raider
+};
+window.__stashBots = STASHB;
+
 /** A frog's identity for grudges: the bot itself, or the player's / an online friend's state. */
 const keyOf = (f) => f.self ?? f.state;
 
@@ -366,6 +386,26 @@ export class Rivals {
     const sp = this._sparkleGoal(b, frogs);
     const pl = this.plague?.active ? this.plague : null;
     const po = this.potato?.active ? this.potato : null; // Hawk-Potato
+    const sm = this.stash?.active && b.team >= 0 ? this.stash : null; // Stash Smash: where to bank, whom to rob, whom to guard against
+    let carry = 0, needHome = false, home = -1, away = -1, raiding = false, guardPad = -1, guardK = 1;
+    if (sm) {
+      carry = b.fc.mouth?.length ?? 0;
+      home = sm.nests[b.team]; away = sm.nests[1 - b.team];
+      needHome = carry >= STASHB.homeAt || (carry > 0 && this.roundLeft != null && this.roundLeft <= STASHB.homeLate);
+      // The team's raider is its first bot (the player may play it too): it robs a worthwhile stash while its mouth has room.
+      const mates = this.bots.filter(o => o.team === b.team && !o.human);
+      raiding = mates[0] === b && sm.stash[1 - b.team] >= STASHB.raidMin && !needHome;
+      // Someone of the other team is sitting on my nest: go and stomp them (a couple of teammates at most).
+      for (const f of frogs) {
+        const fs = f.self ?? f.state;
+        if (!fs || f.gone || fs.team === b.team || fs.padIndex !== home || fs.isAirborne) continue;
+        guardPad = home;
+        let n = 0;
+        for (const o of this.bots) if (o !== b && o.team === b.team && !o.eaten && (o.targetPad === home || o.padIndex === home)) n++;
+        guardK = n >= STASHB.maxGuards ? 0.1 : 1;
+        break;
+      }
+    }
     // King of the Pad: how many other bots are already going for (or sitting on) the golden pad.
     const kg = this.crown?.active && this.crown.pad >= 0 ? this.crown : null;
     const gold = kg ? pads[kg.pad] : null;
@@ -405,6 +445,17 @@ export class Rivals {
         if (sp.exact >= 0 && i === sp.exact) s += sp.w;          // its pad: jump in now
         else s += sp.w * 0.6 * Math.max(0, 1 - gd / sp.r);       // get near it
       }
+      if (sm) {
+        if (needHome && home >= 0) {
+          if (i === home) s += STASHB.homeW;
+          else { const hp = pads[home]; if (hp) s += STASHB.homeNear * Math.max(0, 1 - Math.hypot(hp.x - p.x, hp.z - p.z) / STASHB.homeR); }
+        }
+        if (raiding && away >= 0) {
+          if (i === away) s += STASHB.raidW;
+          else { const ap = pads[away]; if (ap) s += STASHB.raidW * 0.4 * Math.max(0, 1 - Math.hypot(ap.x - p.x, ap.z - p.z) / STASHB.homeR); }
+        }
+        if (guardPad >= 0 && i === guardPad) s += STASHB.guardW * guardK;
+      }
       for (const c of this.coughSites) if (c.t > 0) {
         const cd = Math.hypot(c.x - p.x, c.z - p.z);
         if (cd < 8) s += w.loose * (1 - cd / 8) * 1.5;
@@ -417,6 +468,7 @@ export class Rivals {
       // Aggression: get close to the leader / any rival.
       for (const f of frogs) {
         if (f.self === b || f.gone) continue;
+        if (sm && (f.self ?? f.state)?.team === b.team) continue; // teammates aren't prey
         const fd = Math.hypot(f.pos.x - p.x, f.pos.z - p.z);
         const near = Math.max(0, 1 - fd / 10);
         s += w.rival * near;
@@ -446,6 +498,11 @@ export class Rivals {
       const sunk = here.ripT > 0 || here.sink >= o.sinkDepth * o.noReturn * CROWN.leaveSink;
       const moving = kg.next >= 0 && kg.moveT <= CROWN.leaveMove;
       stayS = sunk || moving ? -Infinity : 1e3;
+    }
+    // Stash Smash: sit on the nest while unloading; the raider sits on the enemy nest while it still has room and loot.
+    if (sm && here && b.padIndex !== this.dangerPad && !here.sinking && !b.stunT) {
+      if (b.padIndex === home && carry > 0) stayS = 1e3;
+      else if (b.padIndex === away && raiding && sm.stash[1 - b.team] > 0) stayS = 1e3;
     }
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
@@ -545,14 +602,15 @@ export class Rivals {
       return;
     }
     let best = null, bestH = MOOD.grudgeMin, why = '';
+    const mate = (f) => this.stash?.active && b.team >= 0 && (f.self ?? f.state)?.team === b.team; // Stash Smash: teammates
     for (const f of frogs) {
-      if (f.self === b || f.gone) continue;
+      if (f.self === b || f.gone || mate(f)) continue;
       const k = keyOf(f), h = mood.grudge.get(k) ?? 0;
       if (h >= bestH && this._chasers(k, b) < MOOD.maxChasers) { best = k; bestH = h; why = 'grudge'; }
     }
     if (!best && mood.behind > 0) {
       const leader = Rivals.leaderOf(frogs);
-      if (leader && leader.self !== b && leader.count > 0 && this._chasers(keyOf(leader), b) < MOOD.maxChasers) { best = keyOf(leader); why = 'comeback'; }
+      if (leader && leader.self !== b && !mate(leader) && leader.count > 0 && this._chasers(keyOf(leader), b) < MOOD.maxChasers) { best = keyOf(leader); why = 'comeback'; }
     }
     mood.chase = best; mood.why = why;
   }
@@ -626,6 +684,7 @@ export class Rivals {
     for (const f of frogs) {
       const s = f.self ?? f.state;
       if (f.self === self || f.gone || !s || s.padIndex !== i || s.isAirborne || s.stunT > 0) continue;
+      if (this.stash?.active && s.team === self.team && self.team >= 0) continue; // Stash Smash: a teammate is no one to stomp (or avoid)
       if (!this._canStomp(self, f)) { out.cooled = true; continue; }
       out.n++; out.bugs += f.count;
       if (f === leader && f.count > 0) out.leader = true;
