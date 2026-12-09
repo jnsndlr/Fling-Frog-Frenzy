@@ -96,6 +96,7 @@ export class LilyPads {
   }
 
   /** Twists: scale every pad's radius by k (buoyancy scales linearly, so smaller pads are touchier). */
+  current = 0; // m/s of circulating current (Drifting Pads)
   setSizeMul(k) {
     this.sizeMul = k;
     for (const pad of this.pads) {
@@ -219,8 +220,13 @@ export class LilyPads {
   _drift(dt) {
     const o = this.opts, pads = this.pads, bumps = [];
     const drag = Math.exp(-o.waterDrag * dt);
+    const cur = this.current || 0;
     for (const p of pads) {
       p.vx *= drag; p.vz *= drag;
+      if (cur > 0 && !p.nest && !p.swallowed) { // Drifting Pads: a slow gyre carries every pad round the pond
+        const d = Math.hypot(p.x, p.z) || 1;
+        p.vx += o.waterDrag * cur * (-p.z / d) * dt; p.vz += o.waterDrag * cur * (p.x / d) * dt;
+      }
       const sp = Math.sqrt(p.vx * p.vx + p.vz * p.vz);
       if (sp > o.maxDrift) { p.vx *= o.maxDrift / sp; p.vz *= o.maxDrift / sp; }
       if (p.swallowed) { p.vx = p.vz = 0; continue; }

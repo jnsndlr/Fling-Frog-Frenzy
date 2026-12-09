@@ -204,6 +204,7 @@ export class Combat {
   puff(f, sinkingPad = false) {
     const S = f.state;
     if (S.toad) return false; // Toad Plague: toads can't puff
+    if (twists.k.noPuff) return false; // No Puff twist
     if (S.isPulling || S.puffT > 0 || S.puffCd > 0 || S.stunT > 0 || S.eaten || S.inWater || S.carried) return false;
     S.puffCd = PUFF_COOLDOWN;
     if (S.puffSaved) { // can't save you twice in a row: a sad little pfft

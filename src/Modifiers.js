@@ -33,6 +33,18 @@ export const KNOB_DEFAULTS = Object.freeze({
   predators: true, // false: no bass, hawk or snake at all
   hitShare: 0,    // a stomp takes at least this share of the bugs still in the mouth
   weight: 1,      // × how heavily frogs press on pads (sinking)
+  current: 0,     // m/s of steady circulating current that carries every pad around the pond (Drifting Pads)
+  whirlStorm: false, // whirlpools form every ~12-20 s instead of every 40-60 s
+  snakeSwift: false, // the snake sets off the moment a frog touches the bank, and strikes fast
+  noPuff: false,  // nobody can puff
+  puffParty: false, // puffs last 4x, almost no cooldown, and a puffed frog floats and may fling
+  heat: false,    // pads dry out and shrink over the round (to ~60%)
+  hunger: 0,      // > 0: a frog that eats nothing for this many seconds loses a life (3 lives a round)
+  payback: false, // a stomped frog sees a line to its stomper for 10 s
+  bigHead: 1,     // × frog head size (and tongue reach)
+  skittish: false, // bugs bolt away when a frog is close
+  bugRain: false, // bursts of bugs drop onto random pads every ~20 s
+  frozen: false,  // the water freezes: no drowning, ice slide, snow, and fish that crack through
   lava: false,    // the final round boils over into lava (Eruption.js); without it round 3 only boils
   // Sky (weather and light). At most one Sky modifier is live; it also overlays the theme (Sky.js).
   sky: 'clear',   // which Sky look is on
@@ -67,8 +79,18 @@ export const TWISTS = [
     apply: k => { k.hitShare = 0.5; } },
   { id: 'fatFrogs', name: 'Fat Frogs', rarity: 'spicy', blurb: 'Frogs weigh double on pads',
     apply: k => { k.weight *= 2; } },
+  { id: 'drifting', name: 'Drifting Pads', rarity: 'common', blurb: 'A current carries the pads round the pond',
+    apply: k => { k.current = 1.3; } },
+  { id: 'whirlStorm', name: 'Whirlpool Storm', rarity: 'nasty', blurb: 'Whirlpools every few seconds',
+    apply: k => { k.whirlStorm = true; } },
+  { id: 'snakeParty', name: 'Snake Party', rarity: 'spicy', blurb: 'The snake is waiting in the grass. Right now.',
+    excludes: ['peacefulPond'], notIn: [], apply: k => { k.snakeSwift = true; } },
+  { id: 'noPuff', name: 'No Puff', rarity: 'spicy', blurb: 'Nobody can puff. Stomps always land.',
+    excludes: ['puffParty'], notIn: ['toad', 'potato'], apply: k => { k.noPuff = true; } },
+  { id: 'heatwave', name: 'Heatwave', rarity: 'spicy', blurb: 'The pads dry out and shrink',
+    excludes: ['frozenPond', 'eruption', 'storm', 'electricStorm'], apply: k => { k.heat = true; } },
   { id: 'eruption', name: 'Eruption', rarity: 'nasty', blurb: 'The final round boils over into lava',
-    apply: k => { k.lava = true; } },
+    excludes: ['heatwave', 'frozenPond'], apply: k => { k.lava = true; } },
 ];
 
 /**

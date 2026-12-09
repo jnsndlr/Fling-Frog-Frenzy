@@ -40,7 +40,7 @@ import { Combat, puffAmount, PUFF_LOAD, PUFF_TIME, STUN_TIME } from './Combat.js
 import { Barks } from './Barks.js';
 import { Voices } from './Voices.js';
 import { Snake, SNAKE_TUNE } from './Snake.js';
-import { Whirlpool } from './Whirlpool.js';
+import { Whirlpool, WHIRLPOOL_TUNE } from './Whirlpool.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
@@ -210,6 +210,7 @@ const pond = new Pond({ radius: ARENA_RADIUS, depth: 16, bankWidth: 32 });
 scene.add(pond.group);
 
 const lilyPads = new LilyPads(pond, { seed: 1, density: parseFloat(document.getElementById('padDensity').value) });
+window.__lilyPads = lilyPads;
 // King of the Pad (party mode): the golden pad, the crown and the trail. Idle in Classic.
 const king = new KingOfPad(scene, lilyPads);
 window.__kingMode = king;
@@ -1037,6 +1038,22 @@ const flashEl = document.createElement('div');
 flashEl.style.cssText = 'position:fixed;inset:0;background:#eef4ff;opacity:0;pointer-events:none;z-index:5';
 document.body.appendChild(flashEl);
 let flashShown = 0;
+// Whirlpool Storm and Snake Party retune the predators' tables; everything else resets to the base values.
+const TUNE_BASE = {
+  whirl: { waitMin: WHIRLPOOL_TUNE.waitMin, waitMax: WHIRLPOOL_TUNE.waitMax, firstWait: WHIRLPOOL_TUNE.firstWait },
+  snake: { approach: SNAKE_TUNE.approach, approachFrom: SNAKE_TUNE.approachFrom, pause: SNAKE_TUNE.pause },
+};
+function applyTwistTunes(k) {
+  const w = TUNE_BASE.whirl;
+  WHIRLPOOL_TUNE.waitMin = k.whirlStorm ? 12 : w.waitMin; WHIRLPOOL_TUNE.waitMax = k.whirlStorm ? 20 : w.waitMax;
+  WHIRLPOOL_TUNE.firstWait = k.whirlStorm ? 8 : w.firstWait;
+  const sn = TUNE_BASE.snake;
+  SNAKE_TUNE.approach = k.snakeSwift ? 0.5 : sn.approach; SNAKE_TUNE.approachFrom = k.snakeSwift ? 8 : sn.approachFrom;
+  SNAKE_TUNE.pause = k.snakeSwift ? 0.35 : sn.pause;
+  SNAKE_TUNE.shoreLimit = k.snakeSwift ? 0.3 : FURY_BASE.snakeLimit / k.fury;
+  SNAKE_TUNE.cooldown = k.snakeSwift ? 1.5 : FURY_BASE.snakeCool / k.fury;
+}
+let heatT = 0, heatNow = 1;
 function applyTwists() {
   const k = twists.k;
   if (eruption.lava !== k.lava) { // the Eruption twist; turned off mid-eruption, the pond goes back to water
@@ -1048,8 +1065,10 @@ function applyTwists() {
   if (!k.storm) rivals && (rivals.dangerPad = -1);
   applyFury(k.fury);
   FrogController.bugValue = k.bugValue;
-  lilyPads.setSizeMul(k.padSize);
+  heatNow = 1; lilyPads.setSizeMul(k.padSize);
   lilyPads.weightMul = k.weight;
+  lilyPads.current = k.current;
+  applyTwistTunes(k);
   bugs?.setMul(k.bugMul);
   syncHunters();
   renderTwistPickers();
@@ -2287,6 +2306,12 @@ function animate(now) {
   }
 
   if (net.role === 'client') puppetPads(rawDt);
+  heatT -= dt;
+  if (heatT <= 0) { // Heatwave: the pads dry out and shrink to ~62% by the end of the round (checked twice a second)
+    heatT = 0.5;
+    const hk = twists.k.heat ? 1 - 0.38 * Math.min(1, Math.max(0, (ROUND_SECONDS - roundLeft) / ROUND_SECONDS)) : 1;
+    if (Math.abs(hk - heatNow) > 0.004) { heatNow = hk; lilyPads.setSizeMul(twists.k.padSize * hk); }
+  }
   lilyPads.update(elapsedTime, camera.position);
   { const wasBoiling = eruption.boil > 0;
     eruption.update(dt, Math.max(0, ROUND_SECONDS - roundLeft - eruptDelay), camera.position, elapsedTime); // Hawk-Potato: the lava waits for the last third
