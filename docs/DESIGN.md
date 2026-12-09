@@ -82,10 +82,11 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 13. **Party mode: team bug bank (name TBD, e.g. Pantry Raid).** Teams bring bugs back to their base to bank them; an undefended base can be broken into and raided.
 14. **Twist batch 2:** Snow/Frozen Pond, Heatwave, Drifting Pads, Lotus Bloom, Bug Rain, Snake Party, Whirlpool Storm, Hungry, No Puff, Big Heads.
 15. **Perks (single player).** Separate from skins (cosmetics stay cosmetic); unlocked through achievements. Online play stays vanilla. **TABLED 2026-12-09 (user): not building perks for now; the perk roster and the slot, unlock and bot questions were never answered.**
-16. **Permanent stat upgrades (single player).** A second coin sink next to the respin.
+16. **Permanent stat upgrades (single player).** A second coin sink next to the respin. **TABLED 2026-12-09 (user): not building for now.**
+17. **Party mode: Lily Rally (next up).** A gate race around the pond: first frog through a gate scores, stomp or be stomped, and the further ahead you are the bigger a target you become. Rules to be decided with the user before building.
 
 **Tabled (needs a fairness design first):** point values per bug type + combo meter (banked combo points make a frog that gets ganged up on worse off; big-value bugs should stay vulnerable so pile-ups are real), and mini-mission races during a round ("first frog to stomp the glowing frog gets a bonus"; needs example tasks and a fair rotation so the same frog isn't always the target).
-**Later:** Lily Rally (gate race; first through a gate scores but becomes the target), Infinite mode (a new stacking reel every 60 s).
+**Later:** Infinite mode (a new stacking reel every 60 s).
 **Dropped:** a daily table (pads move, so a fixed layout means little in this game).
 
 ## King of the Pad (party mode, decided 2026-12-08)
