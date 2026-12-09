@@ -87,3 +87,14 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 **Tabled (needs a fairness design first):** point values per bug type + combo meter (banked combo points make a frog that gets ganged up on worse off; big-value bugs should stay vulnerable so pile-ups are real), and mini-mission races during a round ("first frog to stomp the glowing frog gets a bonus"; needs example tasks and a fair rotation so the same frog isn't always the target).
 **Later:** Lily Rally (gate race; first through a gate scores but becomes the target), Infinite mode (a new stacking reel every 60 s).
 **Dropped:** a daily table (pads move, so a fixed layout means little in this game).
+
+## King of the Pad (party mode, decided 2026-12-08)
+- **One round, first to 100 points**, with a 4-minute limit (most points at the buzzer wins; ties share). No 3-round match.
+- **Points:** 2 per second for the **king**, the one frog *alone* on the golden pad (two or more on it = contested, nobody scores). Each bug in your mouth is worth 1, so bugs still help a little; crown points are banked, while bugs can still be stomped out of you.
+- **Stomping the king bounces it off** into the water (respawn as usual) and leaves the attacker alone on the pad, so the crown changes hands. A king who puffs in time bounces the attacker off instead. Stomps anywhere else work as normal.
+- **The golden pad sinks under the king:** about 8 s of reign (faster when heavy) takes it under; the king drops in and the pad moves at once. It also moves every 20 s regardless. A golden trail and an edge arrow show the next spot 3 s ahead.
+- **Bugs and power-ups stay on.** Hazards stay on, except that the bass never ambushes the golden pad (the sinking does that job). The hawk and lightning go for the points leader as usual. Slot Sky and twists apply; the golden pad never burns in an eruption.
+- **Picking the mode:** the slot's Mode reel spins between Classic and King of the Pad; Round Setup has Mode: Random / Classic / King, which locks the reel. Payout multipliers and jackpots apply; coins come from points.
+- **Bots** go for the golden pad (or its next spot once the trail shows), stomp the king (2-chaser cap still applies), and puff when someone is landing on them.
+- **HUD:** the score shows points; a crown marks the king; an edge arrow points to the golden pad.
+- **Online:** the host decides the golden pad, the crown and the points, and sends them to friends.
