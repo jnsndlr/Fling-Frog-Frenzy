@@ -176,21 +176,27 @@ export class Combat {
 
   /** Stomper hit a puffed frog: it's flung off into the water and coughs up bugs. */
   _repel(a, b) {
-    const A = a.state, B = b.state;
+    const n = this._lose(a, STOMP_SHARE);
+    this._flingOff(a, b);
+    this.hooks.onRepel?.(a, b, n);
+  }
+
+  /** Throw frog `f` off its pad, away from frog `from`, straight into the water (no pad grab). */
+  _flingOff(f, from) {
+    const A = f.state, B = from.state;
     let ax = A.pos.x - B.pos.x, az = A.pos.z - B.pos.z;
     const l = Math.hypot(ax, az);
     if (l < 1e-3) { const y = Math.random() * Math.PI * 2; ax = Math.sin(y); az = Math.cos(y); } else { ax /= l; az /= l; }
-    const n = this._lose(a, STOMP_SHARE);
+    const pad = A.isAirborne ? B.padIndex : A.padIndex;
     A.vel.set(ax * REPEL_H, REPEL_VY, az * REPEL_H);
     A.isAirborne = true;
     A.centerSlide = false;
     A.pos.y = Math.max(A.pos.y, B.pos.y + 0.4);
     A.squashY = 0.6;
     A.puffedOff = true; // no pad grab, no landing: straight into the drink
-    A.launchPad = B.padIndex;
+    A.launchPad = pad;
     A.targetPad = -1;
-    if (A.capturePad >= 0) { A.capturePad = -1; a.fc.releaseTongue(); }
-    this.hooks.onRepel?.(a, b, n);
+    if (A.capturePad >= 0) { A.capturePad = -1; f.fc.releaseTongue(); }
   }
 
   /** Shift / right-click / bot: puff up. Returns true if it puffed (false on cooldown or a dud). */
@@ -242,13 +248,19 @@ export class Combat {
     let m = this.lastHit.get(A);
     if (!m) this.lastHit.set(A, m = new Map());
     m.set(B, this.t);
+    // The attacker keeps falling and lands on the shared pad (resolved once per landing).
+    A.landedOn = B.padIndex;
+    // King of the Pad: stomping the king bounces it off the golden pad (no stun) and leaves the crown to the attacker.
+    if (this.hooks.isCrownPad?.(B.padIndex)) {
+      this._flingOff(b, a);
+      this.hooks.onStomp?.(a, b, n, true);
+      return;
+    }
     B.stunT = STUN_TIME;
     B.windupT = 0;
     B.squashY = 0.55;
     this._wear(B);
-    // The attacker keeps falling and lands on the shared pad (resolved once per landing).
-    A.landedOn = B.padIndex;
-    this.hooks.onStomp?.(a, b, n);
+    this.hooks.onStomp?.(a, b, n, false);
   }
 
   /**

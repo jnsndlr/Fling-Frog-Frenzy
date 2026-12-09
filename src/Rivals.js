@@ -114,6 +114,22 @@ export const MOOD = {
   maxChasers: 2,        // most bots hunting the same frog at once
   revengeBarkGap: 8,    // s between revenge barks from one bot
 };
+/**
+ * CROWN — King of the Pad (KingOfPad.js; live-editable: window.__crownBots). Bots want the golden
+ * pad (or its next spot once the trail shows), stomp whoever holds it, and a bot that is king stays
+ * put until its pad is nearly under or about to move. The 2-chaser cap applies to the golden pad
+ * too: past it, the rest wait near the pad (or its next spot) instead of piling on.
+ */
+export const CROWN = {
+  goldW: 7,          // pad-score pull of the golden pad itself
+  nextW: 5,          // ...of the pad it's about to move to
+  nearW: 2.5,        // ...of pads within nearR of the golden pad (closer = more)
+  nearR: 20,
+  leaveSink: 0.7,    // a king hops off once its pad has sunk this fraction of the way to ripping
+  leaveMove: 1.2,    // ...or when the move is this close (s)
+};
+window.__crownBots = CROWN;
+
 /** A frog's identity for grudges: the bot itself, or the player's / an online friend's state. */
 const keyOf = (f) => f.self ?? f.state;
 
@@ -333,6 +349,12 @@ export class Rivals {
     const leader = Rivals.leaderOf(frogs);
     const here = pads[b.padIndex];
     const sp = this._sparkleGoal(b, frogs);
+    // King of the Pad: how many other bots are already going for (or sitting on) the golden pad.
+    const kg = this.crown?.active && this.crown.pad >= 0 ? this.crown : null;
+    const gold = kg ? pads[kg.pad] : null;
+    let goldCrowd = 0;
+    if (kg) for (const o of this.bots) if (o !== b && !o.eaten && !o.human && (o.targetPad === kg.pad || o.padIndex === kg.pad)) goldCrowd++;
+    const goldK = goldCrowd >= MOOD.maxChasers ? 0.15 : 1;
     let best = -1, bestS = -Infinity;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
@@ -356,6 +378,11 @@ export class Rivals {
         if (bug.flying) s += w.loose * 0.6;
         if (bug.hover) s += 0.8 + w.loose * 0.9; // pile-up: everyone rushes it, Sly hardest
       }
+      if (kg) {
+        if (i === kg.pad) s += CROWN.goldW * goldK;
+        else if (i === kg.next) s += CROWN.nextW;
+        else if (gold) s += CROWN.nearW * Math.max(0, 1 - Math.hypot(gold.x - p.x, gold.z - p.z) / CROWN.nearR);
+      }
       if (sp) {
         const gd = Math.hypot(sp.x - p.x, sp.z - p.z);
         if (sp.exact >= 0 && i === sp.exact) s += sp.w;          // its pad: jump in now
@@ -368,7 +395,7 @@ export class Rivals {
       // Safety: will this pad hold me? (load ratio once I'm aboard, sinking, size)
       const ratio = (p.load + b.fc.mass) / p.capacity;
       s -= w.safety * Math.max(0, ratio - 0.6) * 2;
-      if (p.sinking) s -= w.safety * 2;
+      if (p.sinking && !(kg && i === kg.pad)) s -= w.safety * 2; // the golden pad always sinks under its king: worth it
       if (ratio > 1) s -= 1 + w.safety * 2;
       // Aggression: get close to the leader / any rival.
       for (const f of frogs) {
@@ -384,7 +411,14 @@ export class Rivals {
       if (s > bestS) { bestS = s; best = i; }
     }
     // Staying put is an option for careful frogs on a healthy pad.
-    const stayS = here && !here.sinking && here.loadRatio < 0.9 && b.padIndex !== this.dangerPad ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
+    let stayS = here && !here.sinking && here.loadRatio < 0.9 && b.padIndex !== this.dangerPad ? (w.safety - 1) * 0.15 - Math.random() * 0.6 : -Infinity;
+    // The king stays on its throne until it's nearly under or about to move.
+    if (kg && b.padIndex === kg.pad && kg.king === b && here && b.padIndex !== this.dangerPad) {
+      const o = lilyPads.opts;
+      const sunk = here.ripT > 0 || here.sink >= o.sinkDepth * o.noReturn * CROWN.leaveSink;
+      const moving = kg.next >= 0 && kg.moveT <= CROWN.leaveMove;
+      stayS = sunk || moving ? -Infinity : 1e3;
+    }
     if (best < 0 || bestS < stayS) return false;
     const p = pads[best];
     const err = b.def.aimErr * dk(b,'aimErrMul');

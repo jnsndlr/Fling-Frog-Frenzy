@@ -91,6 +91,7 @@ export class LilyPads {
     this.anyStone = false;
     this.sizeMul = 1;   // twists: × every pad's radius (Tiny Pads)
     this.weightMul = 1; // twists: × how hard frogs press on pads (Fat Frogs)
+    this.crownPad = -1; // King of the Pad: the golden pad (never burns; KingOfPad.js sets pad.drain to sink it)
     this.regenerate();
   }
 
@@ -281,7 +282,7 @@ export class LilyPads {
   }
 
   /** Eruption: lava reached pad i; it goes up in flames on the next step (see step()). */
-  burnPad(i) { if (!this.pendingBurn.includes(i)) this.pendingBurn.push(i); }
+  burnPad(i) { if (i !== this.crownPad && !this.pendingBurn.includes(i)) this.pendingBurn.push(i); } // King of the Pad: the golden pad never burns
 
   /**
    * Float physics. Stable pads (load ≤ capacity) spring toward a resting dip
@@ -358,6 +359,21 @@ export class LilyPads {
         continue;
       }
       const L = pad.loadRatio;
+      if (pad.drain > 0 && stone <= 0) {
+        // King of the Pad: the golden pad sinks under its king at `drain` m/s (set each frame by
+        // KingOfPad.js, cleared here), and rips at the point of no return like an overloaded pad.
+        if (!pad.sinking) pad.sinkFrom = pad.sink;
+        pad.sinking = true;
+        pad.sink = Math.max(pad.sink, o.restSinkAtFull * Math.min(1, L)) + pad.drain * dt;
+        pad.sinkVel = pad.drain;
+        pad.drain = 0;
+        if (pad.sink >= o.sinkDepth * o.noReturn) {
+          pad.sink = o.sinkDepth * o.noReturn;
+          pad.sinkVel = 0;
+          pad.ripT = o.ripGrace;
+        }
+        continue;
+      }
       if (stone > 0) {
         // Stone never sinks under load (so no panic flail): it only heats, and burns through at heat 1.
         pad.sinking = false;
