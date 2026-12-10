@@ -8,16 +8,18 @@ import { FX } from './fxQuality.js';
 //   water. Both are one draw each with every bit of motion in the vertex shader: the CPU only
 //   writes a time and a centre per frame. The Graphics preset (FX.k) trims how many draw.
 //
+//   Over a Frozen Pond the rain and rings are off (setSnow): IceSheet draws heavy snow instead.
+//
 //   Lightning (host decides; friends get 'fx' messages):
 //     idle  — a quiet spell, 16–26 s (the first comes 10–16 s into the round).
-//     warn  — WARN s: the target pad (the leader's) gets a crackling blue ring that tightens and
-//             pulses faster, and a hum builds. Frogs that hop off in time are fine.
+//     warn  — WARN s: tiny static sparks and arcs crackle on the target pad (usually the leader's,
+//             but it can be anyone's), and a hum builds. Frogs that hop off in time are fine.
 //     strike — a jagged bolt, a white flash, thunder; every frog still on the pad is zapped
 //             (stunned and coughs up bugs like a stomp: Combat.zap).
 // ==============================================================================
 
 export const STORM = {
-  warn: 2.2,          // s of warning on the target pad
+  warn: 1,            // s of static on the target pad before the bolt
   first: [10, 16],    // s into the round before the first strike can start
   every: [16, 26],    // s between strikes
   rain: 2200,         // streaks at full quality
@@ -27,11 +29,15 @@ export const STORM = {
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
+const SPARKS = 44, ARCS = 7, ARC_SEGS = 4, STATIC_R = 1.5; // the warning static
 
 export class Storm {
-  /** `pads()` = the pad list; `pickTarget()` = pad index to strike (or -1); hooks: onWarn(pad), onStrike(pad). */
-  constructor(scene, { pads, pickTarget, waterLevel }) {
+  /** `pads()` = the pad list; `surfaceY(i)` = a pad's top; `pickTarget()` = pad index to strike (or -1); hooks: onWarn(pad), onStrike(pad). */
+  constructor(scene, { pads, surfaceY, pickTarget, waterLevel }) {
     this.pads = pads;
+    this.surfaceY = surfaceY;
+    this.snowy = false;
+    this._zapT = 0;
     this.pickTarget = pickTarget;
     this.waterLevel = waterLevel;
     this.on = false;
@@ -110,14 +116,15 @@ void main(){
     this.rings.visible = false;
     scene.add(this.rings);
 
-    // --- warning ring on the target pad.
-    this.warnRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({
-      color: '#b8dcff', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-    }));
-    this.warnRing.rotation.x = -Math.PI / 2;
-    this.warnRing.visible = false;
-    this.warnRing.renderOrder = 6;
-    scene.add(this.warnRing);
+    // --- warning static on the target pad: flickering sparks and a few tiny arcs.
+    const zap = (obj) => { obj.frustumCulled = false; obj.visible = false; obj.renderOrder = 11; scene.add(obj); return obj; };
+    const additive = { color: '#cfe6ff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false };
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3));
+    this.sparks = zap(new THREE.Points(pg, new THREE.PointsMaterial({ ...additive, size: 0.7 })));
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARCS * ARC_SEGS * 2 * 3), 3));
+    this.arcs = zap(new THREE.LineSegments(lg, new THREE.LineBasicMaterial(additive)));
 
     // --- the bolt: one jagged line strip from the clouds to the pad (rebuilt in place per strike).
     this.boltPts = new Float32Array(16 * 3);
@@ -135,14 +142,20 @@ void main(){
   set(on) {
     if (on === this.on) return;
     this.on = on;
-    this.rain.visible = this.rings.visible = on;
+    this.setSnow(this.snowy);
     this.reset();
+  }
+
+  /** Snow instead of rain (Frozen Pond): the lightning stays, the water drops don't. */
+  setSnow(snowy) {
+    this.snowy = snowy;
+    this.rain.visible = this.rings.visible = this.on && !snowy;
   }
 
   /** New round: a fresh quiet spell before the first strike. */
   reset() {
     this.phase = 'idle'; this.t = rand(...STORM.first); this.pad = -1;
-    this.warnRing.visible = false; this.bolt.visible = false; this.flash = 0;
+    this.sparks.visible = this.arcs.visible = false; this.bolt.visible = false; this.flash = 0;
   }
 
   setPixelRatio(px) { this.rings.material.uniforms.uPx.value = px; }
@@ -164,16 +177,7 @@ void main(){
     }
     this.flash = Math.max(0, this.flash - dt * 3.2);
 
-    if (this.phase === 'warn') {
-      const pad = this.pads()[this.pad];
-      const k = 1 - this.t / STORM.warn; // 0 → 1 over the warning
-      if (pad) {
-        const r = pad.r * (1.6 - 0.45 * k);
-        this.warnRing.position.set(pad.x, this.waterLevel + 0.12 + (pad.y ?? 0) * 0, pad.z);
-        this.warnRing.scale.setScalar(r);
-        this.warnRing.material.opacity = (0.35 + 0.5 * k) * (0.6 + 0.4 * Math.sin(time * (8 + 26 * k)));
-      }
-    }
+    if (this.phase === 'warn') this._static(dt);
     if (!host || !active) return;
     this.t -= dt;
     if (this.t > 0) return;
@@ -189,16 +193,42 @@ void main(){
     }
   }
 
+  /** Re-scatter the warning static ~20 times a second so it jitters. */
+  _static(dt) {
+    const pad = this.pads()[this.pad];
+    if (!pad || (this._zapT -= dt) > 0) return;
+    this._zapT = 0.05;
+    const y = this.surfaceY(this.pad) + 0.15, build = 1 - this.t / STORM.warn; // 0 → 1: thicker as it nears
+    const P = this.sparks.geometry.attributes.position, A = this.arcs.geometry.attributes.position;
+    for (let i = 0; i < SPARKS; i++) {
+      const a = rand(0, Math.PI * 2), r = rand(0, STATIC_R);
+      P.setXYZ(i, pad.x + Math.cos(a) * r, y + rand(0, 0.9), pad.z + Math.sin(a) * r);
+    }
+    this.sparks.geometry.setDrawRange(0, Math.round(SPARKS * (0.4 + 0.6 * build)));
+    let v = 0;
+    for (let i = 0; i < ARCS; i++) {
+      let a = rand(0, Math.PI * 2), r = rand(0, STATIC_R * 0.8);
+      let x = pad.x + Math.cos(a) * r, z = pad.z + Math.sin(a) * r, h = y + rand(0, 0.4);
+      for (let k = 0; k < ARC_SEGS; k++) {
+        A.setXYZ(v++, x, h, z);
+        x += rand(-0.35, 0.35); z += rand(-0.35, 0.35); h = Math.max(y, h + rand(-0.25, 0.35));
+        A.setXYZ(v++, x, h, z);
+      }
+    }
+    P.needsUpdate = A.needsUpdate = true;
+  }
+
   /** Start the warning on `pad` (the host's call, or a friend following it). */
   warn(pad) {
     this.phase = 'warn'; this.t = STORM.warn; this.pad = pad;
-    this.warnRing.visible = true;
+    this._zapT = 0; this._static(0);
+    this.sparks.visible = this.arcs.visible = true;
   }
 
   /** Draw the strike on `pad` (the zap itself is main.js's onStrike, host only). */
   strike(pad) {
     this.phase = 'idle'; this.t = rand(...STORM.every);
-    this.warnRing.visible = false;
+    this.sparks.visible = this.arcs.visible = false;
     const p = this.pads()[pad];
     if (!p) return;
     const P = this.boltPts, n = P.length / 3, top = 60;

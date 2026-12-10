@@ -16,8 +16,8 @@
 // ==============================================================================
 
 export const JACKPOTS = [
-  { id: 'nightmarePond', name: 'Nightmare Pond', sky: 'night', twist: 'hawkSeason', bonus: 1, hard: true,
-    blurb: 'Two hawks, no moon to see them by', say: '[hushed, ominous] Night falls. And two hawks are hungry. Nightmare Pond.' },
+  { id: 'nightmarePond', name: 'Nightmare Pond', sky: 'foggyNight', twist: 'hawkSeason', bonus: 1, hard: true,
+    blurb: 'Two hawks, fog and no light to see them by', say: '[hushed, ominous] Night falls. And two hawks are hungry. Nightmare Pond.' },
   { id: 'somethingInTheWater', name: 'Something in the Water', sky: 'fog', twist: 'doubleBass', bonus: 1, hard: true,
     blurb: 'You can\'t see them. They can see you.', say: '[uneasy] Thick fog... and two bass below. There\'s something in the water.' },
   { id: 'blownAway', name: 'Blown Away', sky: 'wind', twist: 'lowGravity', bonus: 0.5,

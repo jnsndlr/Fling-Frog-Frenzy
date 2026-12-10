@@ -309,6 +309,14 @@ export function thunderClap() {
   noiseBurst(t + 0.05, 2.6, 0.8, 220, 1, 0.08);
   noiseBurst(t + 0.4, 2.2, 0.45, 120, 1, 0.3);
 }
+/** Frozen Pond: a fish bursts up through the ice (a hard crack, then falling chunks). */
+export function iceCrack() {
+  if (!slotReady()) return;
+  const t = ctx.currentTime;
+  noiseBurst(t, 0.12, 0.9, 5200, 1, 0.002);
+  noiseBurst(t + 0.03, 0.5, 0.6, 900, 1, 0.005);
+  for (let i = 0; i < 6; i++) noiseBurst(t + 0.3 + i * 0.09 + Math.random() * 0.05, 0.07, 0.25, 3000 + Math.random() * 3000, 3, 0.002);
+}
 /** Far-off thunder between strikes. */
 export function thunderRumble() { if (slotReady()) noiseBurst(ctx.currentTime, 3, 0.25, 140, 1, 0.6); }
 let _rain = null;

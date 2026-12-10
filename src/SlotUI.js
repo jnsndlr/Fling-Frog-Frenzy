@@ -13,7 +13,7 @@
 // one glows and says which face it needs.
 //   onJackpot(jackpot) — set by main.js: runs once the reels land on one (narrator, save).
 // ==============================================================================
-import { REELS, reelFaces, faceFor, isLocked, RESPIN_COST, payoutOf, modeLocked } from './Slot.js';
+import { REELS, reelFaces, faceFor, skyFace, isLocked, RESPIN_COST, payoutOf, modeLocked } from './Slot.js';
 const lockedFace = (id) => id === 'mode' && modeLocked() ? faceFor('mode', modeLocked()) : reelFaces(id)[0];
 import { slotTick, slotClunk, slotLever, slotWin, slotJackpot } from './Heartbeat.js';
 import { jackpotsWith } from './Jackpots.js';
@@ -274,7 +274,8 @@ export class SlotUI {
 
   _showResult(result) {
     const pay = payoutOf(result);
-    const tw = faceFor('twist', result.twist), sky = faceFor('sky', result.sky);
+    const tw = faceFor('twist', result.twist), sky = skyFace(result);
+    this._setFace('sky', sky); // a frozen storm renames itself once both reels are down
     const combo = result.sky === 'clear' ? tw.name : `${sky.name} + ${tw.name}`;
     const blurb = result.sky === 'clear' ? tw.blurb : `${sky.blurb} ${tw.blurb}`;
     const jp = pay.jackpot;

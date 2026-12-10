@@ -73,6 +73,7 @@ export class PadRipples {
 
   /** Frog landed on a pad at (x, z) of radius padR: two crisp staggered rings. */
   land(x, z, padR, strength = 1) {
+    if (this.muted) return; // Frozen Pond
     for (let k = 0; k < 2; k++) {
       this._spawn({
         x, z, delay: k * 0.25, dur: 1.3,

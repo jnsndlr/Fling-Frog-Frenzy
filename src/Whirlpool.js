@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { themeUniforms } from './themes.js';
+import { iceHole } from './Ice.js';
 
 // WHIRLPOOL — ported from Fling Frog (gameplay/Whirlpool.ts + shaders/whirlpool.frag.ts).
 // Every so often a vortex forms somewhere in the pond: it gathers, then drains — pads inside
@@ -7,9 +8,13 @@ import { themeUniforms } from './themes.js';
 // and any pad that crosses the drain lip is sucked under along with every frog on it. After a
 // short hold the swallowed pads are spat back out round the rim and the whirlpool settles.
 // On a lava pond it becomes a molten vortex (theme lavaMix recolours it: crusted walls, glowing
-// eye, ember spray). Never forms mid-eruption. Distances are Fling Frog's px scaled to this pond (1800 px → 80 m).
+// eye, ember spray). Never forms mid-eruption. On a Frozen Pond it has to break
+// through first: cracks spread (the warning), the ice shatters into a hole, the vortex turns in it,
+// and the ice closes over as it settles. Distances are Fling Frog's px scaled to this pond (1800 px → 80 m).
 export const WHIRLPOOL_TUNE = {
   radius: 16,        // m, full-grown pull radius
+  iceRadius: 11,     // m, on a Frozen Pond: the size of the hole (and the pull), full-size from the start
+  crack: 3,          // s of cracks spreading before the ice gives way
   core: 2.6,         // m, drain lip: a pad centre inside this goes under (draining phase)
   gather: 5, drain: 15, hold: 2, release: 4, settle: 3, // phase seconds
   waitMin: 40, waitMax: 60, // s between whirlpools
@@ -31,8 +36,8 @@ export const WHIRLPOOL_TUNE = {
   sprayRate: 90,     // droplets/s at full strength
 };
 const T = WHIRLPOOL_TUNE;
-const PHASES = ['gathering', 'draining', 'holding', 'releasing', 'settling'];
-const DUR = [T.gather, T.drain, T.hold, T.release, T.settle];
+const PHASES = ['cracking', 'gathering', 'draining', 'holding', 'releasing', 'settling'];
+const DUR = [T.crack, T.gather, T.drain, T.hold, T.release, T.settle];
 
 export class Whirlpool {
   constructor(pond) {
@@ -46,6 +51,8 @@ export class Whirlpool {
     this.lastQuadrant = undefined;
     this.drained = [];     // pad indices currently down the drain
     this.releaseClock = 0;
+    this.frozen = false;   // the pond is ice (set with the twists)
+    this.ice = false;      // this whirlpool broke through ice
     this.onForm = null;    // (x, z)
     this.onSwallow = null; // (padIndex, x, z): a pad went under (callers drown its riders)
     this.onSpit = null;    // (padIndex, x, z)
@@ -131,6 +138,7 @@ export class Whirlpool {
   get isActive() { return this.phase !== 'inactive'; }
   get pulling() { return this.phase === 'gathering' || this.phase === 'draining'; }
   get radius() {
+    if (this.ice) return T.iceRadius;
     const age = this.phase === 'gathering' ? this.elapsed
       : this.phase === 'draining' ? T.gather + this.elapsed : T.gather + T.drain;
     return T.radius * (0.35 + 0.65 * Math.min(1, age / (T.gather + 4)));
@@ -140,6 +148,11 @@ export class Whirlpool {
     if (this.phase === 'draining' || this.phase === 'holding') return 1;
     if (this.phase === 'releasing') return 1 - Math.min(1, this.elapsed / T.release);
     return 0;
+  }
+  /** Radius of the open water it has broken in the ice (0: no hole). Closes as it settles. */
+  get holeRadius() {
+    if (!this.ice || !this.isActive || this.phase === 'cracking') return 0;
+    return this.phase === 'settling' ? this.radius * Math.max(0, 1 - this.elapsed / T.settle) : this.radius;
   }
   /** Funnel surface offset below the water level at (x, z) (<= 0). Mirrors funnelH() in VERT. */
   heightAt(x, z) {
@@ -155,12 +168,14 @@ export class Whirlpool {
     this.drained.length = 0;
     this.phase = 'inactive'; this.elapsed = 0; this.wait = T.firstWait;
     this.mesh.visible = false; this.depthNow = 0;
+    this.ice = false; iceHole.r = 0;
     if (this.pond.vortex) this.pond.vortex.value.set(0, 0, 1, 0);
     for (const p of lilyPads?.pads ?? []) p.wy = p.wtx = p.wtz = 0;
   }
 
   start(x, z) {
-    this.x = x; this.z = z; this.elapsed = 0; this.rotation = 0; this.phase = 'gathering';
+    this.x = x; this.z = z; this.elapsed = 0; this.rotation = 0;
+    this.ice = this.frozen; this.phase = this.ice ? 'cracking' : 'gathering';
     this.onForm?.(x, z);
   }
 
@@ -195,6 +210,7 @@ export class Whirlpool {
       if (allowed) this.wait = Math.max(0, this.wait - dt);
       if (allowed && this.wait === 0) this.startInPond();
     } else this._tick(dt);
+    iceHole.x = this.x; iceHole.z = this.z; iceHole.r = this.holeRadius;
     const pads = lilyPads.pads;
     if (this.pulling) {
       for (let i = 0; i < pads.length; i++) {
@@ -259,14 +275,14 @@ export class Whirlpool {
   }
 
   _draw(waterY) {
-    if (!this.isActive) {
+    if (!this.isActive || this.phase === 'cracking') {
       this.mesh.visible = false; this.depthNow = 0;
       this.pond.vortex?.value.set(0, 0, 1, 0);
       return;
     }
     const fade = this.phase === 'settling' ? 1 - this.elapsed / T.settle
       : this.phase === 'gathering' ? Math.min(1, this.elapsed / 1.5) : 1;
-    const R = this.radius;
+    const R = this.ice ? Math.max(0.01, this.holeRadius) : this.radius;
     this.mesh.visible = true;
     // Funnel deepens with the pull (a shallow dimple while it gathers), flattens as it settles.
     this.depthNow = T.depth * fade * (0.15 + 0.85 * this.strength);

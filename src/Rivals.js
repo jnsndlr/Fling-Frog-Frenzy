@@ -441,9 +441,12 @@ export class Rivals {
     if (kg) for (const o of this.bots) if (o !== b && !o.eaten && !o.human && (o.targetPad === kg.pad || o.padIndex === kg.pad)) goldCrowd++;
     const goldK = goldCrowd >= MOOD.maxChasers ? 0.15 : 1;
     let best = -1, bestS = -Infinity;
+    const br = this.ctx.getIceBreak?.(); // a whirlpool breaking the ice: nowhere inside it is safe
+    const fleeing = br && Math.hypot(b.pos.x - br.x, b.pos.z - br.z) < br.r;
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
       if (i === b.padIndex || i === this.dangerPad || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
+      if (br && Math.hypot(p.x - br.x, p.z - br.z) < br.r) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
       let s = -w.dist * d / maxR * stray + Math.random() * dk(b,'choiceNoise') * stray;
@@ -537,8 +540,13 @@ export class Rivals {
       if (b.padIndex === home && carry > 0) stayS = 1e3;
       else if (b.padIndex === away && raiding && sm.stash[1 - b.team] > 0) stayS = 1e3;
     }
-    if (best < 0 || bestS < stayS) return false;
-    const p = pads[best];
+    if (fleeing) stayS = -Infinity;
+    let p = pads[best];
+    if (fleeing && best < 0) { // no pad in reach: hop straight out onto sound ice
+      const ox = b.pos.x - br.x, oz = b.pos.z - br.z, od = Math.hypot(ox, oz) || 1;
+      const out = Math.min(br.r + 3, od + maxR * 0.95);
+      p = { x: br.x + ox / od * out, z: br.z + oz / od * out };
+    } else if (best < 0 || bestS < stayS) return false;
     const err = b.def.aimErr * dk(b,'aimErrMul');
     let dx = p.x - b.pos.x, dz = p.z - b.pos.z;
     let d = Math.hypot(dx, dz) * (1 + (Math.random() * 2 - 1) * err);
@@ -569,7 +577,7 @@ export class Rivals {
     }
     this._launchVel(b, Math.sin(a), Math.cos(a), power, b.launchVel);
     const mood = b.mood;
-    if (mood.why === 'grudge' && mood.chase?.padIndex === best && !mood.chase.isAirborne) { // committed to a revenge stomp
+    if (best >= 0 && mood.why === 'grudge' && mood.chase?.padIndex === best && !mood.chase.isAirborne) { // committed to a revenge stomp
       mood.revenges++;
       if (this.t - mood.revengeT > MOOD.revengeBarkGap) { mood.revengeT = this.t; this.onBark?.(b, 'revenge'); }
     }
@@ -771,6 +779,12 @@ export class Rivals {
           b.dodgeT = (b.dodgeT ?? 0) + dt;
           if (b.dodgeT >= (b.dodgeAt ??= dk(b, 'dodgeDelay') * (0.7 + Math.random() * 0.6))) b.thinkT = Math.min(b.thinkT, 0);
         } else b.dodgeT = 0, b.dodgeAt = undefined;
+        // The ice is breaking under it: same reaction delay, then get out.
+        const br = this.ctx.getIceBreak?.();
+        if (br && Math.hypot(b.pos.x - br.x, b.pos.z - br.z) < br.r) {
+          b.iceT = (b.iceT ?? 0) + dt;
+          if (b.iceT >= (b.iceAt ??= dk(b, 'dodgeDelay') * (0.7 + Math.random() * 0.6))) b.thinkT = Math.min(b.thinkT, 0);
+        } else b.iceT = 0, b.iceAt = undefined;
         if (b.windupT > 0) {
           b.windupT -= dt;
           const t = 1 - b.windupT / WINDUP;
@@ -1165,7 +1179,7 @@ export class Rivals {
         }
       }
       if (!b.isAirborne && !b.inWater && !b.eaten) {
-        if (b.onIce && iceStep(b, dt, (x, z) => this.ctx.pond.radiusToward(x, z) - 0.6)) this._enterWater(b, 0.3); // the puff ended
+        if (b.onIce && iceStep(b, dt, (x, z) => this.ctx.pond.radiusToward(x, z) - 0.6, this.ctx.physics.wind)) this._enterWater(b, 0.3); // the puff ended
         if (b.padIndex >= 0) { b.onShore = false; b.onIce = false; b.pos.y = lilyPads.surfaceAt(b.padIndex, b.pos.x, b.pos.z); }
         else if (b.onShore) b.pos.y = this.ctx.pond.groundAt(b.pos.x, b.pos.z) ?? this.ctx.pond.waterLevel;
         else if (!b.carried) this._enterWater(b, 0.3); // stranded (pad gone from under it)

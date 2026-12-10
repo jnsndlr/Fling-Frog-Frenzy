@@ -46,7 +46,7 @@ export const KNOB_DEFAULTS = Object.freeze({
   bugRain: false, // bursts of bugs drop onto random pads every ~20 s
   frozen: false,  // the water freezes: no drowning, ice slide, snow, and fish that crack through
   lava: false,    // the final round boils over into lava (Eruption.js); without it round 3 only boils
-  // Sky (weather and light). At most one Sky modifier is live; it also overlays the theme (Sky.js).
+  // Sky (weather and light). At most one Sky is live (a combo sky is one); it also overlays the theme (Sky.js).
   sky: 'clear',   // which Sky look is on
   wind: 0,        // m/s of mean crosswind drift on frogs in flight (gusts add more)
   electric: false, // Electric Storm: lightning every ~8 s on a random pad; it burns for the round and kills what's on or near it
@@ -94,8 +94,8 @@ export const TWISTS = [
     excludes: ['puffParty'], notIn: ['toad', 'potato'], apply: k => { k.noPuff = true; } },
   { id: 'puffParty', name: 'Puff Party', rarity: 'common', blurb: 'Puffs last 4x. Puffed frogs float and still fling.',
     excludes: ['noPuff'], notIn: ['toad', 'potato'], apply: k => { k.puffParty = true; } },
-  { id: 'frozenPond', name: 'Frozen Pond', rarity: 'nasty', blurb: 'Solid ice. No drowning. Something swims beneath.',
-    excludes: ['heatwave', 'eruption', 'peacefulPond', 'doubleBass', 'storm', 'electricStorm'],
+  { id: 'frozenPond', name: 'Frozen Pond', rarity: 'nasty', blurb: 'Solid ice. Whirlpools and something below can break it.',
+    excludes: ['heatwave', 'eruption', 'peacefulPond', 'doubleBass', 'electricStorm'],
     apply: k => { k.frozen = true; k.bassCount = 3; } },
   { id: 'hungry', name: 'Hungry', rarity: 'spicy', blurb: 'Eat or lose a life. 3 lives a round.',
     notIn: ['king', 'toad', 'stash', 'potato', 'rally'], apply: k => { k.hunger = 15; } },
@@ -121,7 +121,8 @@ export const SKIES = [
     apply: k => { k.sky = 'fog'; k.fogView = 25; } },
   { id: 'wind', name: 'Wind', rarity: 'common', blurb: 'Gusts push you sideways mid-air',
     apply: k => { k.sky = 'wind'; k.wind = 3.2; } }, // ~1.8 m/s lulls to ~4.6 m/s gusts
-  { id: 'storm', name: 'Thunderstorm', rarity: 'spicy', blurb: 'Rain soaks the pads. Lightning finds the leader.',
+  { id: 'storm', name: 'Thunderstorm', rarity: 'spicy', blurb: 'Rain soaks the pads. Lightning favours the leader.',
+    ice: { name: 'Thundersnow', blurb: 'Heavy snow. Lightning favours the leader.' },
     apply: k => { k.sky = 'storm'; k.storm = true; k.weight *= 1.25; } },
   { id: 'electricStorm', name: 'Electric Storm', rarity: 'nasty', blurb: 'Lightning on random pads. They burn for good.',
     excludes: ['heatwave', 'frozenPond', 'peacefulPond'], apply: k => { k.sky = 'electricStorm'; k.storm = true; k.electric = true; k.weight *= 1.25; } },
@@ -130,6 +131,31 @@ export const SKIES = [
   { id: 'bloodMoon', name: 'Blood Moon', rarity: 'nasty', blurb: 'Angry predators. Every bug counts double.',
     excludes: ['peacefulPond'], apply: k => { k.sky = 'bloodMoon'; k.bugValue = 2; k.fury = 1.6; } },
 ];
+
+/**
+ * Combo skies: two or three of the skies above at once, still one Sky reel face. A combo runs every
+ * part's rules and clashes with whatever any part clashes with; only its look is its own (Sky.js).
+ * At most one time of day (night, goldenHour, bloodMoon) and one kind of lightning per combo.
+ */
+const COMBO_SKIES = [
+  { id: 'foggyNight', name: 'Foggy Night', parts: ['night', 'fog'], rarity: 'nasty', blurb: 'Dark and thick. Follow the glow.' },
+  { id: 'nightStorm', name: 'Night Storm', parts: ['night', 'storm'], rarity: 'nasty', blurb: 'Lightning in the dark, mostly for the leader' },
+  { id: 'downpour', name: 'Downpour', parts: ['fog', 'storm'], rarity: 'nasty', blurb: 'Blinding rain, and lightning in it' },
+  { id: 'squall', name: 'Squall', parts: ['wind', 'storm'], rarity: 'nasty', blurb: 'Gusts, soaked pads and lightning',
+    ice: { name: 'Blizzard', blurb: 'Snow, lightning and gusts across the ice' } },
+  { id: 'howlingNight', name: 'Howling Night', parts: ['night', 'wind'], rarity: 'spicy', blurb: 'Crosswind jumps in the dark' },
+  { id: 'ghostWind', name: 'Ghost Wind', parts: ['fog', 'wind'], rarity: 'nasty', blurb: 'Drifting toward pads you can\'t see' },
+  { id: 'mistyMorning', name: 'Misty Morning', parts: ['goldenHour', 'fog'], rarity: 'spicy', blurb: 'Two sparklebugs, hidden in the haze' },
+  { id: 'harvestBreeze', name: 'Harvest Breeze', parts: ['goldenHour', 'wind'], rarity: 'spicy', blurb: 'Chase sparklebugs through the gusts' },
+  { id: 'bloodStorm', name: 'Blood Storm', parts: ['bloodMoon', 'storm'], rarity: 'nasty', blurb: 'Double bugs, fury and lightning' },
+  { id: 'wildfire', name: 'Wildfire', parts: ['electricStorm', 'wind'], rarity: 'nasty', blurb: 'Pads burn while gusts throw you' },
+  { id: 'deadOfNight', name: 'Dead of Night', parts: ['night', 'fog', 'storm'], rarity: 'nasty', blurb: 'Dark, fog and lightning. All of it.' },
+];
+const BASE_SKY = new Map(SKIES.map(s => [s.id, s]));
+for (const c of COMBO_SKIES) {
+  c.apply = k => { for (const p of c.parts) BASE_SKY.get(p).apply(k); k.sky = c.id; };
+  SKIES.push(c);
+}
 for (const s of SKIES) s.kind = 'sky';
 for (const t of TWISTS) t.kind = 'twist';
 /** Every modifier (Sky first, then twists): what the pickers list. */
@@ -137,12 +163,15 @@ export const MODIFIERS = [...SKIES, ...TWISTS];
 
 const BY_ID = new Map(MODIFIERS.map(t => [t.id, t]));
 export const twistById = id => BY_ID.get(id);
+/** The single modifiers `id` is made of: a combo sky's parts, otherwise just itself. */
+export const partsOf = id => BY_ID.get(id)?.parts ?? [id];
+const excluded = (a, b) => !!(BY_ID.get(a)?.excludes?.includes(b) || BY_ID.get(b)?.excludes?.includes(a));
 
 /** Does `id` clash with any twist in `ids`? (exclusions work both ways) */
 export function clashes(id, ids) {
   const t = BY_ID.get(id);
   return ids.some(o => o !== id && ((t?.kind === 'sky' && BY_ID.get(o)?.kind === 'sky') // one sky at a time
-    || t?.excludes?.includes(o) || BY_ID.get(o)?.excludes?.includes(id)));
+    || partsOf(id).some(a => partsOf(o).some(b => excluded(a, b)))));
 }
 
 /**

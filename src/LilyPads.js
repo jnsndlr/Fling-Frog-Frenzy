@@ -326,7 +326,8 @@ export class LilyPads {
         pad.bendPts.length = 0;
         for (let k = 0; k < pad.contacts.length && k < MAX_CONTACTS; k++) pad.bendPts.push(pad.contacts[k]);
       }
-      const dentTarget = o.bendDepth * Math.min(1.5, pad.loadRatio);
+      // Frozen Pond (`stiff`): a frozen leaf doesn't bow, or its middle would dip under the ice.
+      const dentTarget = this.stiff ? 0 : o.bendDepth * Math.min(1.5, pad.loadRatio);
       pad.dentVel += (o.bendK * (dentTarget - pad.dent) - o.bendDamp * pad.dentVel) * dt;
       pad.dent = Math.max(-0.05, pad.dent + pad.dentVel * dt);
       // While swallowed the bass drives fold/shrink/lift; afterwards the pad unfurls back in place.
@@ -431,10 +432,12 @@ export class LilyPads {
       let margin = 0;
       for (let i = 0; i < pads.length; i++) {
         const pad = pads[i];
-        const t = time * 0.8 + pad.phase;
+        const t = this.stiff ? 0 : time * 0.8 + pad.phase;
         const bob = (1 - Math.min(1, pad.sink / this.opts.sinkDepth)) * Math.sin(t) * 0.02;
-        pad.bob = bob + this.pond.swellAt(pad.x, pad.z);
+        // Frozen Pond: pads sit still and a little proud of the ice (no bob, no swell).
+        pad.bob = this.stiff ? FROZEN_LIFT : bob + this.pond.swellAt(pad.x, pad.z);
         this.pond.swellSlope(pad.x, pad.z, undefined, swellGradient);
+        if (this.stiff) swellGradient[0] = swellGradient[1] = 0;
         const sx = swellGradient[0], sz = swellGradient[1]; // (destructuring allocates an iterator)
         const lift = pad.swallowed ? pad.lift : 0;
         padPosition.set(pad.x, this.pond.waterLevel + 0.03 - pad.sink + pad.bob + pad.wy + lift, pad.z);
@@ -566,6 +569,7 @@ export class LilyPads {
 const CURL_START = 0.86;  // fraction of radius where the lip begins to lift
 const CURL_HEIGHT = 0.13; // lift at the very edge (m, unscaled by pad radius)
 const THICK = 0.06;
+const FROZEN_LIFT = 0.07; // m a pad rides above the waterline when the pond is ice
 // Stone pads (lava): a thick craggy rock (rockGeometry + rockMaterial). The top is a
 // shallow dome; stoneDomeH is its height above the leaf top, mirrored in ROCK_GLSL.
 const STONE_H = 0.62, STONE_DROP = 0.2, STONE_BASE = -0.7, STONE_RISE = 1.6;

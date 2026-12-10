@@ -18,6 +18,11 @@
 //   say (narrator line; plays once recorded as key 'ach-<id>' in voiceLines.js).
 // ==============================================================================
 
+import { partsOf } from './Modifiers.js';
+
+/** The achievement for winning under each sky. */
+const SKY_WINS = { night: 'nightOwl', fog: 'foghorn', wind: 'weathervane', storm: 'stormChaser', goldenHour: 'sundowner', bloodMoon: 'bloodMoonWin' };
+
 export const ACHIEVEMENTS = [
   // --- Deaths and disasters ---
   { id: 'frogLegs', name: 'Frog Legs', desc: 'Drown 10 times.', stat: 'drowns', goal: 10,
@@ -126,7 +131,7 @@ export const ACHIEVEMENTS = [
     color: '#ffd23f', shape: 'star', reward: { coins: 200 },
     trophy: 'A tiny slot machine with lily pads for cherries, coins spilling out of the tray.',
     say: '[excited] The reels line up. Jackpot!' },
-  { id: 'nightmareWin', name: 'Nightmare Pond', desc: 'Win a match on the Nightmare Pond jackpot.', hint: 'Win on Night + Hawk Season.',
+  { id: 'nightmareWin', name: 'Nightmare Pond', desc: 'Win a match on the Nightmare Pond jackpot.', hint: 'Win on Foggy Night + Hawk Season.',
     color: '#26254a', shape: 'obelisk', reward: { coins: 500 },
     trophy: 'A frog sleeping in a bed while two hawk shadows loom on the wall behind it.',
     say: '[hushed] Two hawks in the dark, and you won. You survived the Nightmare Pond.' },
@@ -273,8 +278,7 @@ export class AchievementTracker {
     if (!this.match.stomped) this.unlock('cleanPlate');
     if (this.match.roundWins[0] === false) this.unlock('comebackKid');
     if (c.allBrutal) this.unlock('brutalHonesty');
-    const skyWin = { night: 'nightOwl', fog: 'foghorn', wind: 'weathervane', storm: 'stormChaser', goldenHour: 'sundowner', bloodMoon: 'bloodMoonWin' }[c.sky];
-    if (skyWin) this.unlock(skyWin);
+    for (const part of partsOf(c.sky)) if (SKY_WINS[part]) this.unlock(SKY_WINS[part]); // a combo sky counts for each part
     if (c.jackpot === 'nightmarePond') this.unlock('nightmareWin');
   }
 

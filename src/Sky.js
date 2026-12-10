@@ -82,6 +82,30 @@ export const SKY_LOOKS = {
 // Electric Storm: the Thunderstorm's look, but darker and violet.
 SKY_LOOKS.electricStorm = { ...SKY_LOOKS.storm, keys: { ...SKY_LOOKS.storm.keys, skyTop: '#16102c', skyHorizon: '#3f3262', skyGlow: '#9c88ff', exposure: 1.08 } };
 
+// Combo skies (Modifiers.js): one part's look with the others' motion and fog distances laid over it.
+// Merging two whole looks would just let the later one's colours win, so each is picked by hand.
+const FOG = { fogNear: 28, fogFar: 64 };
+const GUST_LEAD = 1.5; // s of warning the reeds and air streaks give before a gust
+const GALE = { windBreeze: 0.75, windGust: 1.4, reedSway: 1.35 };
+const ROUGH = { // a storm's water and reeds, without its grey daylight
+  glintGain: 0.04, causticGain: 0.15, capGain: 0.45, capCover: 0.7, waveSpeed: 1.8,
+  windBreeze: 0.6, windGust: 1.2, reedSway: 1.3, moteSize: 0,
+};
+const combo = (base, ...over) => ({ ...SKY_LOOKS[base], keys: Object.assign({}, SKY_LOOKS[base].keys, ...over) });
+Object.assign(SKY_LOOKS, {
+  foggyNight: combo('night', FOG, { skyTop: '#121a2c', skyHorizon: '#2c3850' }), // fog takes the horizon colour
+  nightStorm: combo('night', ROUGH, { fogNear: 40, fogFar: 170 }),
+  downpour: combo('storm', { fogNear: 28, fogFar: 68, skyTop: '#59636a', skyHorizon: '#78848a' }),
+  squall: combo('storm', GALE, { windGust: 1.7, reedSway: 1.5 }),
+  howlingNight: combo('night', GALE),
+  ghostWind: combo('fog', GALE),
+  mistyMorning: combo('goldenHour', FOG, { skyTop: '#a8aec0', skyHorizon: '#e8c8a8' }),
+  harvestBreeze: combo('goldenHour', GALE),
+  bloodStorm: combo('bloodMoon', ROUGH, { fogNear: 40, fogFar: 170 }),
+  wildfire: combo('electricStorm', GALE),
+});
+SKY_LOOKS.deadOfNight = combo('foggyNight', ROUGH);
+
 const _c = new THREE.Color();
 const _fwd = new THREE.Vector3();
 
@@ -92,6 +116,8 @@ export class Sky {
     this.id = 'clear';
     /** Crosswind drift right now (m/s, world x/z). Frogs in flight add it to their position. */
     this.windV = { x: 0, z: 0 };
+    /** The wind GUST_LEAD s from now, so reeds and air streaks stir before a gust pushes. */
+    this.windLead = { x: 0, z: 0 };
     this.gust = 0; // 0..1 how hard it's gusting (HUD)
     this._sock = null;
   }
@@ -113,6 +139,7 @@ export class Sky {
   /** Per frame: the wind for this moment of the round, and the HUD windsock. */
   update(dt, roundTime, round, show) {
     this.gust = this.windAt(roundTime, round, this.windV);
+    this.windAt(roundTime + GUST_LEAD, round, this.windLead);
     this._drawSock(show && this.ctx.knobs().wind > 0);
   }
 

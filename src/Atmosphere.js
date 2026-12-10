@@ -524,7 +524,7 @@ export class Reeds {
    * Per frame: advance the wind and refresh pushers from the frogs (array of frog
    * states with pos, vel, isAirborne, inWater, onShore) and pad bumps ({x, z, speed}).
    */
-  update(dt, frogs, bumps) {
+  update(dt, frogs, bumps, skyWind, skyLead) {
     const scorched = U.uReedScorch.value > 0 || eruptUniforms.uSweep.value.y > 0;
     for (const tr of this.trees) tr.visible = scorched;
     const t = this.pond.rippleTime.value, r = this._rand, g = this._gust;
@@ -537,16 +537,25 @@ export class Reeds {
       g.peak = 0.6 + r() * 0.35;
     }
     this._breezeA += (this._prevail - this._breezeA) * Math.min(1, dt / 25);
-    const a = this._breezeA + 0.5 * Math.sin(t * 0.05) * Math.sin(t * 0.031 + 1);
-    const breeze = U.uWindBreeze.value * (0.7 + 0.3 * Math.sin(t * 0.07));
+    let a = this._breezeA + 0.5 * Math.sin(t * 0.05) * Math.sin(t * 0.031 + 1);
+    let breeze = U.uWindBreeze.value * (0.7 + 0.3 * Math.sin(t * 0.07));
+    let gustPeak = g.peak * U.uWindGust.value;
+    // A Wind sky pushes frogs, so the reeds show that wind and nothing else: they lean its way,
+    // as hard as it blows, and start stirring just before a gust (skyLead).
+    const v = skyWind ? Math.hypot(skyWind.x, skyWind.z) : 0;
+    if (v > 0) {
+      a = Math.atan2(skyWind.z, skyWind.x);
+      breeze = 0.36 * Math.max(v, 0.85 * Math.hypot(skyLead.x, skyLead.z));
+      gustPeak = 0;
+    }
     reedU.uBreeze.value.set(Math.cos(a), Math.sin(a), breeze);
-    reedU.uGust.value.set(Math.cos(g.dir), Math.sin(g.dir), t - g.blowAt, g.peak * U.uWindGust.value);
+    reedU.uGust.value.set(Math.cos(g.dir), Math.sin(g.dir), t - g.blowAt, gustPeak);
     reedU.uGustBlow.value = g.blow;
     // Wind at the pond centre (same shape as reedWind) integrated into a drift for the embers.
     {
       const lt = t - g.blowAt - 120 / 45;
       const env = lt < 0 ? 0.3 * smoothstep(-2, 0, lt) : lt < g.blow ? 0.3 + 0.7 * smoothstep(0, 0.5, lt) : 1 - smoothstep(g.blow, g.blow + 1.6, lt);
-      const gs = g.peak * U.uWindGust.value * env;
+      const gs = gustPeak * env;
       const wx = Math.cos(a) * breeze + Math.cos(g.dir) * gs, wz = Math.sin(a) * breeze + Math.sin(g.dir) * gs;
       const d = windDrift.value, k = 9 * Math.min(dt, 0.1);
       d.x += wx * k; d.y += wz * k;

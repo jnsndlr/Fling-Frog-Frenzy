@@ -42,11 +42,12 @@ import { Voices } from './Voices.js';
 import { Snake, SNAKE_TUNE } from './Snake.js';
 import { Whirlpool, WHIRLPOOL_TUNE } from './Whirlpool.js';
 import { iceFor, startSlide, iceStep } from './Ice.js';
+import { WindStreaks } from './WindStreaks.js';
 import { IceSheet } from './IceSheet.js';
 import { Hunger } from './Hunger.js';
 import { Payback } from './Payback.js';
 import { Eruption, ERUPT } from './Eruption.js';
-import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
+import { twists, TWISTS, MODIFIERS, RARITY, clashes, partsOf } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, plainResult, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { ToadPlague, TOAD } from './ToadPlague.js';
@@ -58,9 +59,11 @@ import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievement
 import { TrophyShelf } from './TrophyShelf.js';
 import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge, scoreWord } from './Challenge.js';
 import { Sky } from './Sky.js';
+import { PadSnow } from './PadSnow.js';
+import { Mist } from './Mist.js';
 import { Storm, STORM } from './Storm.js';
 import { SlotUI } from './SlotUI.js';
-import { achievementChime, zapCrackle, thunderClap, rainLoop, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume, slotTick, slotWin } from './Heartbeat.js';
+import { achievementChime, zapCrackle, thunderClap, rainLoop, iceCrack, heartbeat, stopHeartbeat, fishSplash, roundChime, landingSplat, hawkScreech, launchSwish, eatGulp, waterSplash, unlockAudio, preloadAudio, reedSwish, startRoundMusic, getVolume, setVolume, slotTick, slotWin } from './Heartbeat.js';
 
 // ==============================================================================
 // FLING FROG FRENZY — Tongue-Slingshot Pull-Back + Trailing Spring-Limbs Demo
@@ -544,7 +547,7 @@ const whirlpool = new Whirlpool(pond);
 scene.add(whirlpool.mesh, whirlpool.spray);
 let whirlTug = 0; // 0..1 smoothed: how far down the funnel the player's pad is (camera pull)
 window.__whirlpool = whirlpool; // debug: __whirlpool.wait = 0
-whirlpool.onForm = (x, z) => { pond.addRipple(x, z, 0.3); camShake = Math.max(camShake, 0.15); };
+whirlpool.onForm = (x, z) => { pond.addRipple(x, z, 0.3); camShake = Math.max(camShake, 0.15); if (whirlpool.ice) iceCrack(); };
 whirlpool.onSwallow = (i, x, z) => {
   pond.addRipple(x, z, 0.25);
   if (theme.lavaMix < 0.5) { splash.emit(x, z, 2.5); waterSplash(); }
@@ -959,7 +962,7 @@ function makeBass(gltf, lavaGltf) {
     if (net.role === 'host') net.send({ t: 'fx', k: 'ic', x: r2(x), z: r2(z) });
     bubbles.stop();
     stopHeartbeat();
-    fishSplash();
+    if (twists.k.frozen) iceCrack(); else fishSplash();
     splash.emit(x, z, 5);
     pond.addRipple(x, z, 0.45);
     camShake = 0.45;
@@ -1048,27 +1051,37 @@ function applyFury(f) {
 }
 const sky = new Sky({ scene, camera, knobs: () => twists.k, reapplyTheme: () => applyTheme(theme, themeTargets) });
 window.__sky = sky;
-// Thunderstorm: rain everywhere; lightning warns, then strikes the leader's pad (host decides).
-const storm = new Storm(scene, { pads: () => lilyPads.pads, waterLevel: pond.waterLevel, pickTarget: pickLightningPad });
+// Thunderstorm: rain everywhere; static warns, then lightning strikes a pad, usually the leader's (host decides).
+const storm = new Storm(scene, { pads: () => lilyPads.pads, surfaceY: (i) => lilyPads.surfaceY(i), waterLevel: pond.waterLevel, pickTarget: pickLightningPad });
 window.__storm = storm;
 const iceSheet = new IceSheet(scene, pond); // Frozen Pond
+iceSheet.onShatter = () => { iceCrack(); camShake = Math.max(camShake, 0.3); }; // a whirlpool broke through
 window.__iceSheet = iceSheet;
+const padSnow = new PadSnow(scene); // Frozen Pond: drifts on the lily pads
+const mist = new Mist(scene, pond.waterLevel); // Fog skies: the thick bank around the player
+const windStreaks = new WindStreaks(scene, pond.waterLevel); // Wind skies: air lines showing direction and strength
 storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800);
 window.addEventListener('resize', () => storm.setPixelRatio(renderer.getPixelRatio() * window.innerHeight / 800));
 /** The leader's pad, if the leader is standing on one with bugs to lose (else -1: try again soon). */
+const LEADER_PULL = 3; // with four frogs standing, the leader takes half the strikes
 function pickLightningPad() {
   if (twists.k.electric) { // Electric Storm: any pad that's still there, never the golden pad or a nest
     const open = [];
     lilyPads.pads.forEach((p, i) => { if (!p.charred && !p.nest && i !== lilyPads.crownPad && !(p.underTimer > 0) && !p.swallowed && p.shrink >= 0.9) open.push(i); });
     return open.length ? open[Math.floor(Math.random() * open.length)] : -1;
   }
-  let best = null;
+  // Thunderstorm: any frog standing on a pad can be hit; the leader's pad is LEADER_PULL times likelier.
+  const standing = [];
+  let lead = 0;
   for (const f of combatFrogs) {
-    const st = f.state, n = f.fc?.bugsEaten ?? 0;
-    if (n > 0 && (!best || n > best.n)) best = { st, n };
+    const st = f.state;
+    lead = Math.max(lead, f.fc?.bugsEaten ?? 0);
+    if (st.padIndex >= 0 && !st.isAirborne && !st.inWater && !st.eaten && !st.carried && !st.out) standing.push(f);
   }
-  const st = best?.st;
-  return st && st.padIndex >= 0 && !st.isAirborne && !st.inWater && !st.eaten && !st.carried ? st.padIndex : -1;
+  const weight = f => lead > 0 && (f.fc?.bugsEaten ?? 0) === lead ? LEADER_PULL : 1;
+  let r = Math.random() * standing.reduce((t, f) => t + weight(f), 0);
+  for (const f of standing) if ((r -= weight(f)) < 0) return f.state.padIndex;
+  return -1;
 }
 storm.onWarn = (pad) => {
   zapCrackle(STORM.warn);
@@ -1122,7 +1135,7 @@ const flashEl = document.createElement('div');
 flashEl.style.cssText = 'position:fixed;inset:0;background:#eef4ff;opacity:0;pointer-events:none;z-index:5';
 document.body.appendChild(flashEl);
 let flashShown = 0;
-const STORM_BASE = { warn: STORM.warn, every: STORM.every.slice(), first: STORM.first.slice() };
+const STORM_BASE = { every: STORM.every.slice(), first: STORM.first.slice() };
 // Whirlpool Storm and Snake Party retune the predators' tables; everything else resets to the base values.
 const TUNE_BASE = {
   whirl: { waitMin: WHIRLPOOL_TUNE.waitMin, waitMax: WHIRLPOOL_TUNE.waitMax, firstWait: WHIRLPOOL_TUNE.firstWait },
@@ -1148,8 +1161,15 @@ function applyTwists() {
   }
   sky.set(k.sky);
   storm.set(k.storm);
-  STORM.warn = k.electric ? 1.7 : STORM_BASE.warn; STORM.every = k.electric ? [6, 10] : STORM_BASE.every; STORM.first = k.electric ? [5, 8] : STORM_BASE.first;
+  STORM.every = k.electric ? [6, 10] : STORM_BASE.every; STORM.first = k.electric ? [5, 8] : STORM_BASE.first;
   iceSheet.set(k.frozen);
+  storm.setSnow(k.frozen);
+  pond.frozen = splash.muted = padRipples.muted = k.frozen;
+  padSnow.set(k.frozen);
+  lilyPads.stiff = k.frozen;
+  whirlpool.frozen = k.frozen;
+  windStreaks.setIce(k.frozen);
+  mist.set(k.fogView > 0);
   payback.active = k.payback; if (!k.payback) payback.reset();
   if (k.hunger > 0 && matchMode === 'classic' && !hunger.active && combatFrogs.length) hunger.start(combatFrogs);
   else if (!(k.hunger > 0) && hunger.active) hunger.stop();
@@ -1260,6 +1280,9 @@ loader.load(
         flingScale: (b) => parseFloat(document.getElementById('flingPower').value) / 2.2 * (b?.flingMul ?? 1), // Toad Plague: toads fling farther
         loftScale: () => parseFloat(document.getElementById('arcLoft').value) / 0.7,
         wind: sky.windV }, // Wind sky: drift in flight (m/s); bots lead into it
+      // A whirlpool breaking the Frozen Pond: bots get off that patch of ice.
+      getIceBreak: () => whirlpool.ice && whirlpool.isActive && whirlpool.phase !== 'settling'
+        ? { x: whirlpool.x, z: whirlpool.z, r: whirlpool.radius * 1.15 } : null,
       getBugs: () => bugs,
       getSparkle: () => sparkle,
       coughBubble: () => coughBubble,
@@ -2211,7 +2234,7 @@ function animate(now) {
     { const n = rivals ? rivals.bots.length + 1 : 1;
       if (snake) { reedFrogs[n] = snake.pushers[0]; reedFrogs[n + 1] = snake.pushers[1]; }
       reedFrogs.length = snake ? n + 2 : n; }
-    reeds.update(dt, reedFrogs, lilyPads.bumps);
+    reeds.update(dt, reedFrogs, lilyPads.bumps, sky.windV, sky.windLead);
     for (const b of lilyPads.bumps || []) if (b.speed > 0.3) pond.addRipple(b.x, b.z, Math.min(0.2, b.speed * 0.05));
     for (const i of frogBurn.lava ? [] : sunkPads) {
       const p = lilyPads.pads[i];
@@ -2233,7 +2256,10 @@ function animate(now) {
       }
     }
     if (frogState.onShore && (frogState.isAirborne || frogState.inWater || frogState.padIndex >= 0)) frogState.onShore = false;
-    if (frogState.onIce && iceStep(frogState, dt, (x, z) => pond.radiusToward(x, z) - 0.6)) enterWater(frogController.mass * 0.3);
+    if (frogState.onIce && iceStep(frogState, dt, (x, z) => pond.radiusToward(x, z) - 0.6, sky.windV)) {
+      if (frogState.isPulling) abortSlingshotPull(); // the ice went from under a drawn sling
+      enterWater(frogController.mass * 0.3);
+    }
     if (!frogState.isAirborne && !frogState.inWater && !frogState.isPulling) {
       frogState.pos.y = frogState.onShore ? pond.groundAt(frogState.pos.x, frogState.pos.z) ?? pond.waterLevel
         : lilyPads.surfaceAt(frogState.padIndex, frogState.pos.x, frogState.pos.z);
@@ -2447,14 +2473,18 @@ function animate(now) {
   rally.draw(dt, elapsedTime, frogState);
   if (rally.active && (rallyMapT -= dt) <= 0) { rallyMapT = 0.1; rally.drawMap(rallyMapCtx, rallyMapEl.width, rallyMapEl.height, scoreFrogs.map(f => ({ state: f.self ?? frogState, color: f.color })), frogState); }
   stash.draw(dt, elapsedTime);
-  iceSheet.update(dt, controls.target, null);
+  iceSheet.update(dt, controls.target, sky.windV, twists.k.storm);
+  iceSheet.updateWhirlpool(whirlpool);
+  padSnow.update(lilyPads, twists.k.storm);
+  mist.update(dt, frogState.pos, scene.fog.color, sky.windV);
+  windStreaks.update(dt, controls.target, sky.windV, sky.windLead, twists.k.wind);
   payback.update(dt, elapsedTime);
   if (storm.on) {
     storm.update(dt, elapsedTime, controls.target, sky.windV, net.role !== 'client', !roundFrozen && !roundOver && titleEl.hidden && !gamePaused);
     const f = storm.flash * 0.6;
     if (Math.abs(f - flashShown) > 0.01) { flashShown = f; flashEl.style.opacity = f.toFixed(2); }
   } else if (flashShown) { flashShown = 0; flashEl.style.opacity = '0'; }
-  rainLoop(storm.on && titleEl.hidden && !gamePaused);
+  rainLoop(storm.on && !twists.k.frozen && titleEl.hidden && !gamePaused);
   frogBurn.zone = eruption.ventOn ? eruption : null;
   if (theme.padBoil > 0 || theme.padHeat > 0) syncPadRing();
   drawPadCountdown(dt);
@@ -3806,7 +3836,8 @@ function initEdgeArrows() {
 }
 function updateEdgeArrows() { // (each hawk adds its own arrow in makeHawk)
   const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
-  const fogView = twists.k.fogView;
+  // A frozen storm is a whiteout: it hides far-off arrows the way fog does.
+  const fogView = twists.k.fogView || (twists.k.frozen && twists.k.storm ? 25 : 0);
   for (const t of edgeTargets) {
     let show = !roundFrozen && (!t.active || t.active());
     // Fog: only frogs close by get an arrow, and the hawk none (its shadow is the warning).
@@ -4165,7 +4196,7 @@ const saveSetup = () => { try { localStorage.setItem(SETUP_KEY, JSON.stringify(s
  * Debug tab modifier chips: toggle the live set mid-match (testing only; a regular match always
  * rolls its rules on the slot). Online, only the host's set counts.
  */
-const SKY_ICON = { night: '🌙', fog: '🌫️', wind: '💨', storm: '⛈️', goldenHour: '🌅', bloodMoon: '🩸' };
+const SKY_ICON = { night: '🌙', fog: '🌫️', wind: '💨', storm: '⛈️', electricStorm: '⚡', goldenHour: '🌅', bloodMoon: '🩸' };
 function renderTwistChips(el) {
   if (!el) return;
   const on = twists.ids;
@@ -4173,7 +4204,7 @@ function renderTwistChips(el) {
   for (const t of MODIFIERS) {
     const b = document.createElement('button');
     const isOn = on.includes(t.id);
-    b.textContent = (t.kind === 'sky' ? SKY_ICON[t.id] + ' ' : '') + t.name;
+    b.textContent = (t.kind === 'sky' ? partsOf(t.id).map(p => SKY_ICON[p]).join('') + ' ' : '') + t.name;
     b.title = `${t.blurb} (${RARITY[t.rarity].label})`;
     b.className = t.rarity;
     b.classList.toggle('on', isOn);

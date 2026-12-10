@@ -1,3 +1,4 @@
+import { inIceHole } from './Ice.js';
 import * as THREE from 'three';
 import { FX } from './fxQuality.js';
 
@@ -50,6 +51,7 @@ export class Splash {
 
   /** Spawn a splash at world (x, z). */
   emit(x, z, strength = 1) {
+    if (this.muted && !inIceHole(x, z)) return; // Frozen Pond: only a hole in the ice has water to splash
     const s = THREE.MathUtils.clamp(strength, 0.2, 4);
     const count = Math.round((14 + s * 22) * FX.k);
     for (let n = 0; n < count; n++) {

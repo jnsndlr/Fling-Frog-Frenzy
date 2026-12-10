@@ -426,6 +426,7 @@ export class Pond {
   }
 
   addRipple(x, z, amp = 0.1, ringRadius = 0) {
+    if (this.frozen) return; // Frozen Pond: ice doesn't ripple
     this.rippleRadii[this._rippleNext] = ringRadius;
     const slot = this.rippleUniforms[this._rippleNext];
     this._rippleNext = (this._rippleNext + 1) % MAX_RIPPLES;

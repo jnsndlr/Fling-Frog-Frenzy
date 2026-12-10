@@ -14,7 +14,7 @@
 //     r, lv     rival count and one letter per rival: e(asy) n(ormal) h(ard) b(rutal)
 //     n         name, up to 16 characters (optional)
 // ==============================================================================
-import { SKIES, faceFor, modeById } from './Slot.js';
+import { SKIES, faceFor, skyFace, modeById } from './Slot.js';
 import { TWISTS, clashes } from './Modifiers.js';
 import { jackpotOf } from './Jackpots.js';
 import { RIVAL_DEFS, SKILL_LEVELS } from './Rivals.js';
@@ -76,7 +76,7 @@ export function comboName(result) {
   const jp = jackpotOf(result);
   if (jp) return pre + jp.name;
   const tw = faceFor('twist', result.twist).name;
-  return pre + (result.sky === 'clear' ? tw : `${faceFor('sky', result.sky).name} + ${tw}`);
+  return pre + (result.sky === 'clear' ? tw : `${skyFace(result).name} + ${tw}`);
 }
 
 /** The rivals line: "Brutus (Hard), Sly (Normal), Gulp (Brutal)". */

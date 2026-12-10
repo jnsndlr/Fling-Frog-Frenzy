@@ -9,7 +9,8 @@
 // Pond Slots has three reels, rolled once per match (before round 1; Play again rolls a fresh one):
 //   mode  — Classic or a party mode (King of the Pad, Toad Plague, Hawk-Potato, Stash Smash, Lily Rally), weighted by MODE weight. A friend's challenge
 //           link locks it (setModeLock); a locked reel is shown but never spins.
-//   sky   — weather and light: Clear Skies (no modifier) or one Sky modifier, weighted by rarity.
+//   sky   — weather and light: Clear Skies (no modifier) or one Sky modifier (some are combos of
+//           two or three), weighted by rarity.
 //   twist — one twist from the Modifiers.js registry, weighted by rarity, never one that clashes
 //           with a held result.
 // Payout: the match's coin payouts are multiplied by the rarest result on the reels
@@ -42,12 +43,17 @@ export const modeLocked = () => modeLock;
 export const CLEAR = { id: 'clear', name: 'Clear Skies', rarity: 'common', blurb: 'A lovely day for it' };
 export const SKIES = [CLEAR, ...SKY_MODS];
 /** Clear Skies lands about as often as all the other skies together. */
-const CLEAR_WEIGHT = 12;
+const CLEAR_WEIGHT = SKY_MODS.reduce((s, f) => s + RARITY_WEIGHT[f.rarity], 0);
 
 export const REELS = ['mode', 'sky', 'twist'];
 /** Every face a reel can show (the strip the UI spins through), as { id, name, rarity, blurb, soon? }. */
 export const reelFaces = (reel) => reel === 'mode' ? MODES : reel === 'sky' ? SKIES : TWISTS;
 export const faceFor = (reel, id) => reelFaces(reel).find(f => f.id === id) ?? reelFaces(reel)[0];
+/** The result's sky face; some skies go by another name over a Frozen Pond (Thundersnow, Blizzard). */
+export function skyFace(result) {
+  const f = faceFor('sky', result.sky);
+  return result.twist === 'frozenPond' && f.ice ? { ...f, ...f.ice } : f;
+}
 export const isLocked = (reel) => reel === 'mode' && (MODES.length < 2 || !!modeLock);
 
 const weightOf = f => f === CLEAR ? CLEAR_WEIGHT : f.weight ?? RARITY_WEIGHT[f.rarity];
