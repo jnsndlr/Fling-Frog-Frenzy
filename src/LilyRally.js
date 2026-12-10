@@ -35,6 +35,8 @@ export const RALLY = {
   hop: 10,              // pad spacing along a lane (m); a full fling is ~16 m
   hoopH: 2.4,           // hoop centre above the water (m)
   hoopR: 3.4,           // fly-through radius (m)
+  cpHalf: 10,           // a checkpoint arch spans the whole track: this far either side of its centre (m)
+  takeLead: 0.08,       // how far ahead (in hoops, ~4 m) you must be to take the lead, so it doesn't flicker
   landR: 4.6,           // landing inside this far from a hoop's centre counts too (m, on the water plane)
   points: [3, 2, 1],    // scoring gate: 1st, 2nd, 3rd through
   finishBonus: 3,       // the first frog to finish
@@ -95,6 +97,7 @@ export class LilyRally {
     this.matArrow = new THREE.MeshBasicMaterial({ color: CP, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide });
     const ringGeo = new THREE.TorusGeometry(1, 0.07, 8, 56);
     const discGeo = new THREE.CircleGeometry(1, 40);
+    const archGeo = new THREE.TorusGeometry(1, 0.022, 8, 64, Math.PI);
     const beamGeo = new THREE.CylinderGeometry(0.12, 0.12, 1, 6, 1, true); beamGeo.translate(0, 0.5, 0);
     const s = new THREE.Shape(); s.moveTo(0, 1); s.lineTo(0.7, -0.6); s.lineTo(0, -0.2); s.lineTo(-0.7, -0.6); s.lineTo(0, 1);
     const arrowGeo = new THREE.ShapeGeometry(s);
@@ -110,8 +113,9 @@ export class LilyRally {
       arrow.rotation.x = -Math.PI / 2;
       u.add(disc, ring, f1, f2);
       g.add(u);
-      g.add(beam); g.add(arrow);
-      this.units.push({ u, ring, f1, f2, disc, beam, arrow });
+      const arch = new THREE.Mesh(archGeo, this.matCp); // checkpoints: a wide arch across the track instead of a hoop
+      g.add(beam, arrow, arch);
+      this.units.push({ u, ring, f1, f2, disc, beam, arrow, arch });
     }
     // Leader: a halo and a spinning star ring over the head.
     this.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: GLOW, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
@@ -165,6 +169,10 @@ export class LilyRally {
       u.arrow.rotation.set(-Math.PI / 2, 0, Math.atan2(h.nx, h.nz) + Math.PI); // points along the travel direction
       u.arrow.scale.setScalar(R * 0.55);
       u.ring.material = h.score ? this.matGate : this.matCp;
+      u.arch.position.set(h.x, this.ctx.waterLevel, h.z);
+      u.arch.rotation.set(0, Math.atan2(h.nx, h.nz), 0);
+      u.arch.scale.set(RALLY.cpHalf, 5.5, RALLY.cpHalf);
+      u.u.visible = h.score; u.arch.visible = !h.score;
     }
   }
 
@@ -173,7 +181,8 @@ export class LilyRally {
   isGate(i) { return i % 4 === 3; }
   gateNo(i) { return Math.floor(i / 4); }
   static lapOf(st) { return Math.min(RALLY.laps, Math.floor((st?.rlNext ?? 0) / RALLY.perLap) + 1); }
-  static progress(st) { return st?.rlNext ?? 0; }
+  /** How far round the course (in hoops, with the fraction of the way to the next one). */
+  static progress(st) { return st?.rlRace ?? st?.rlNext ?? 0; }
   static points(st) { return st?.rlPts ?? 0; }
 
   // ------------------------------------------------------------------ rules
@@ -200,6 +209,7 @@ export class LilyRally {
   _reset(st) {
     st.rlNext = 0; st.rlPts = 0; st.rlLast = -1; st.rlDone = false; st.rlAt = -1; st.rlBounty = 0; st.rlGates = 0;
     st.rlPx = st.rlPy = st.rlPz = NaN;
+    st.rlRace = 0;
     st.massMul = 1; st.flingMul = 1;
   }
 
@@ -237,15 +247,21 @@ export class LilyRally {
     if (!h || s.inWater) return;
     const y = this.ctx.waterLevel + RALLY.hoopH;
     let hit = false;
-    if (s.isAirborne && !Number.isNaN(s.rlPx)) {
-      // Forward through the hoop's plane, inside its radius.
+    if (!h.score && !Number.isNaN(s.rlPx) && Math.hypot(s.pos.x - s.rlPx, s.pos.z - s.rlPz) < 8) {
+      // Checkpoint: forward across its line anywhere on the track, at any height (a respawn jump doesn't count).
+      const d0 = (s.rlPx - h.x) * h.nx + (s.rlPz - h.z) * h.nz, d1 = (s.pos.x - h.x) * h.nx + (s.pos.z - h.z) * h.nz;
+      if (d0 < 0 && d1 >= 0 && Math.abs((s.pos.x - h.x) * h.nz - (s.pos.z - h.z) * h.nx) <= RALLY.cpHalf + 0.3) hit = true;
+    }
+    if (!hit && h.score && s.isAirborne && !Number.isNaN(s.rlPx)) {
+      // Scoring gate: forward through the hoop's plane, inside its radius.
       const d0 = (s.rlPx - h.x) * h.nx + (s.rlPz - h.z) * h.nz, d1 = (s.pos.x - h.x) * h.nx + (s.pos.z - h.z) * h.nz;
       if (d0 < 0 && d1 >= 0) {
         const t = d0 / (d0 - d1);
         const cx = s.rlPx + (s.pos.x - s.rlPx) * t, cy = s.rlPy + (s.pos.y - s.rlPy) * t, cz = s.rlPz + (s.pos.z - s.rlPz) * t;
-        if (Math.hypot(cx - h.x, cy - y, cz - h.z) <= RALLY.hoopR * (h.score ? 1.25 : 0.85) + 0.3) hit = true;
+        if (Math.hypot(cx - h.x, cy - y, cz - h.z) <= RALLY.hoopR * 1.25 + 0.3) hit = true;
       }
-    } else if (!s.isAirborne && Math.hypot(s.pos.x - h.x, s.pos.z - h.z) <= RALLY.landR * (h.score ? 1.15 : 1)) {
+    }
+    if (!hit && !s.isAirborne && Math.hypot(s.pos.x - h.x, s.pos.z - h.z) <= RALLY.landR * (h.score ? 1.15 : 1)) {
       hit = true; // landed inside the ring
     }
     if (hit) this._pass(v, s, i);
@@ -270,20 +286,49 @@ export class LilyRally {
     }
   }
 
-  /** The leader (strictly ahead of everyone, at least one hoop in), catch-up for the rest, extra weight for the front. */
+  /** True if `st` has gone past its next gate or checkpoint without it counting (the HUD says go back). */
+  missed(st) {
+    const h = st && !st.rlDone ? this.hoop(st.rlNext ?? 0) : null;
+    if (!h || st.eaten) return false;
+    const dx = st.pos.x - h.x, dz = st.pos.z - h.z, past = dx * h.nx + dz * h.nz;
+    return past > 4 && past < 35 && Math.abs(dx * h.nz - dz * h.nx) < 22;
+  }
+
+  /** Hoops done plus the fraction of the way to the next (a frog that overshot it is only as far as its last one). */
+  _race(s) {
+    const i = s.rlNext ?? 0;
+    if (s.rlDone) return this.total + 1 - (s.rlAt > 0 ? s.rlAt / 1e4 : 0); // finishers by time
+    const h = this.hoop(i), from = this.hoop(i + RALLY.perLap - 1);
+    if (!h) return i;
+    if (s.eaten || this.missed(s)) return i;
+    const seg = Math.hypot(h.x - from.x, h.z - from.z) || 1;
+    return i + Math.max(0, Math.min(0.99, 1 - Math.hypot(s.pos.x - h.x, s.pos.z - h.z) / seg));
+  }
+
+  /** Race order from track position: the leader, catch-up for the rest, extra weight for the front. */
   _rank() {
     let top = null, topP = -1, second = -1;
     for (const v of this._views) {
-      const p = v.state.rlNext;
+      const p = v.state.rlRace = this._race(v.state);
       if (p > topP) { second = topP; topP = p; top = v; } else if (p > second) second = p;
     }
-    const lead = top && topP >= 1 && topP > second && !top.state.rlDone ? top : null;
+    // The lead is taken by getting clearly ahead of whoever holds it.
+    const held = this.leader && !this.leader.state.rlDone ? this.leader : null;
+    let lead = top && !top.state.rlDone && top.state.rlNext >= 1 ? top : null;
+    if (held && lead !== held && topP - held.state.rlRace <= RALLY.takeLead) lead = held;
     if (lead !== this.leader) { const was = this.leader; this.leader = lead; this.onLeader?.(lead, was); }
+    this.front = topP;
     for (const v of this._views) {
-      const s = v.state, gap = Math.max(0, topP - s.rlNext);
+      const s = v.state, gap = Math.max(0, topP - s.rlRace);
       s.flingMul = s.rlDone ? 1 : 1 + Math.min(RALLY.catchMax, RALLY.catchUp * gap);
-      s.massMul = v === lead ? 1 + Math.min(RALLY.heavyMax, RALLY.heavy * (topP - Math.max(0, second))) : 1;
+      s.massMul = v === lead ? 1 + Math.min(RALLY.heavyMax, RALLY.heavy * Math.max(0, topP - Math.max(0, second))) : 1;
     }
+  }
+
+  /** Metres behind the front of the race (roughly: hoops behind × the spacing). */
+  behind(st) {
+    const a = this.hoops[0], b = this.hoops[1];
+    return a && b ? Math.round(Math.max(0, (this.front ?? 0) - (st.rlRace ?? 0)) * Math.hypot(a.x - b.x, a.z - b.z)) : 0;
   }
 
   /** Friend's view: apply the host's flags. */
@@ -315,10 +360,10 @@ export class LilyRally {
     return { standings: list, winners };
   }
 
-  /** Position of frog state `st` among `views` (1-based), by progress then points. */
+  /** Position of frog state `st` among `views` (1-based): who is further round the course. */
   place(st, views = this._views) {
     let n = 1;
-    for (const v of views) { const o = v.state; if (o !== st && ((o.rlNext ?? 0) > (st.rlNext ?? 0) || ((o.rlNext ?? 0) === (st.rlNext ?? 0) && (o.rlPts ?? 0) > (st.rlPts ?? 0)))) n++; }
+    for (const v of views) if (v.state !== st && (v.state.rlRace ?? 0) > (st.rlRace ?? 0)) n++;
     return n;
   }
 
@@ -334,9 +379,11 @@ export class LilyRally {
       if (!h) continue;
       const isNext = i === next;
       u.ring.material = isNext ? this.matNext : h.score ? this.matGate : this.matCp;
-      u.beam.visible = u.arrow.visible = isNext || h.score;
+      u.beam.visible = h.score;
+      u.arrow.visible = isNext || h.score;
+      u.arch.material = isNext ? this.matNext : this.matCp;
       const near = me && Math.hypot(me.pos.x - h.x, me.pos.z - h.z) < 10; // no funnel or disc round the frog standing on a hoop
-      u.f1.visible = u.f2.visible = u.disc.visible = isNext && !near;
+      u.f1.visible = u.f2.visible = u.disc.visible = isNext && h.score && !near;
       if (isNext) u.u.scale.setScalar((h.score ? RALLY.hoopR * 1.25 : RALLY.hoopR * 0.85) * (1 + 0.06 * pulse));
     }
     this.matNext.opacity = 0.6 + 0.4 * pulse;

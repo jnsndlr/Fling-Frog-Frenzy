@@ -307,7 +307,10 @@ rally.onGate = (v, g, place, pts) => {
 rally.onLeader = (v, was) => {
   if (roundFrozen) return;
   if (v?.isPlayer) { announce('🏁 YOU LEAD!', 'The leader glows. Hawks, fish and stompers will come for you', { hold: 1.8 }); voices.quip('r-lead', { force: true }); }
-  else if (was?.isPlayer && !was.state.rlDone) { announce('LEAD LOST', 'You fling farther while you trail', { hold: 1.4 }); voices.quip('r-lost'); }
+  else if (was?.isPlayer && !was.state.rlDone) {
+    announce('LEAD LOST', rally.missed(was.state) ? 'You missed one. Go back through it' : v ? `${v.name} got in front of you` : 'Someone caught you up', { hold: 1.4 });
+    voices.quip('r-lost');
+  }
 };
 rally.onBounty = (a, b) => {
   if (roundFrozen) return;
@@ -2855,7 +2858,7 @@ function updateScoreBoard(realDt) {
   if (hud != null && bugCountEl && bugCountEl.textContent !== hud) bugCountEl.textContent = hud;
   if (matchMode === 'rally') { // Lily Rally: lap, hoop and finish countdown
     const nx = frogState.rlNext ?? 0, t = rally.left >= 0 ? ` · ${Math.ceil(rally.left)}s` : '';
-    const line = frogState.rlDone ? `🏁 Finished${t}` : `Lap ${LilyRally.lapOf(frogState)}/${RALLY.laps} · Hoop ${nx + 1}/${rally.total}${rally.isGate(nx) ? ' ⭐' : ''}${t}`;
+    const line = frogState.rlDone ? `🏁 Finished${t}` : rally.missed(frogState) ? `↩ Missed ${rally.isGate(nx) ? 'the gold hoop' : 'a checkpoint'}! Go back${t}` : `Lap ${LilyRally.lapOf(frogState)}/${RALLY.laps} · Hoop ${nx + 1}/${rally.total}${rally.isGate(nx) ? ' ⭐' : ''}${t}`;
     if (line !== rallyLineShown) { rallyLineShown = line; rallyLineEl.textContent = line; }
   }
   if (matchMode === 'toad' && plague.active && plague.clock > 0.5 && plague.greens(combatFrogs) <= 1 && !roundOver && net.role !== 'client') roundLeft = 0;
@@ -2888,9 +2891,12 @@ function updateScoreBoard(realDt) {
       f.row.classList.toggle('lead', false);
       continue;
     }
-    if (matchMode === 'rally') { // Lily Rally: the board shows race points, with the leader's flag and a chequered flag for finishers
-      const st = f.self ?? frogState, shown = `${LilyRally.points(st)}${st.rlDone ? ' 🏁' : ''}`;
+    if (matchMode === 'rally') { // Lily Rally: rows in race order, each with its distance off the front, and its points
+      const st = f.self ?? frogState, shown = `${LilyRally.points(st)}★`;
       if (f.shown !== shown) { f.shown = shown; f.num.textContent = shown; }
+      const place = rally.place(st), back = rally.behind(st);
+      f.row.style.order = place;
+      f.pips.textContent = st.rlDone ? `${rallyOrd(place)} 🏁` : back > 0 ? `${rallyOrd(place)} · ${back} m back` : rallyOrd(place);
       f.row.classList.toggle('lead', rally.leader?.state === st);
       continue;
     }

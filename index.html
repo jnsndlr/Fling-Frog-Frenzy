@@ -484,6 +484,8 @@
     }
     .score-board div { display: flex; justify-content: space-between; gap: 12px; }
     .score-board .lead { color: #ffd23a; font-weight: 700; }
+    body.mode-rally .score-board { display: flex; flex-direction: column; }  /* Lily Rally: rows in race order */
+    body.mode-rally .score-board .pips { color: rgba(255,255,255,0.7); }
     .score-board i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
     .bug-mouth { font-size: 15px; font-weight: 700; color: #ffb35c; opacity: 0.9; }
     .bug-mouth[hidden] { display: none; }
