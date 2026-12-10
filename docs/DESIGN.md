@@ -110,7 +110,7 @@ Work straight down the list. The jam cut line is wherever we are at feature free
 - **Infection:** a toad landing on a green frog stomps it as usual (stun, 25% of its bugs coughed up). When the stun ends the victim turns into a toad. A puffed green frog bounces the toad off into the water instead (the normal puff rules). No cure.
 - **Toad powers:** flings go 25% farther; toads can't puff. They still eat bugs (a tiebreak and coins).
 - **Hazards** (bass, hawk, snake, twists, Sky) stay on. They can eat a frog but never infect it; an eaten toad respawns as a toad, an eaten green frog respawns green.
-- **Look:** a toad has a warty brown-green tint and glowing yellow eyes; its hat and skin pattern stay.
+- **Look:** a toad's skin turns corpse grey over whatever skin it wears (the pattern shows as light and dark), with glowing yellow eyes and a floating mushroom-toad head overhead; its hat stays. (Changed 2026-12-10: the first brown-green tint didn't show.)
 - **Bots:** toads hunt the nearest green frog (up to 3 chasers on one target); greens spread out, run and puff. Grudges still apply.
 - **Picking the mode:** the slot's Mode reel and Round Setup's Mode setting, like King of the Pad. Payout multipliers and jackpots apply.
 - **HUD:** a greens-vs-toads count; a toad icon marks each infected frog.

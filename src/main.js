@@ -238,7 +238,7 @@ king.onMove = (from, to, why) => {
   if (why === 'sunk' && !roundFrozen) voices.quip('k-sunk');
 };
 // Toad Plague (party mode): patient zero, infections, the toad look. Idle in the other modes.
-const plague = new ToadPlague();
+const plague = new ToadPlague(scene);
 window.__plague = plague;
 plague.onGo = (zero) => { // play has started: say who has it
   if (zero.isPlayer) { announce('🤢 PATIENT ZERO!', `You're the toad. Flings go ${Math.round((TOAD.flingMul - 1) * 100)}% farther; stomp the greens, no puffing`, { hold: 2.4 }); voices.quip('t-zero', { force: true }); }
@@ -1310,9 +1310,10 @@ loader.load(
     pond.addSubmersible(frogRoot);
     frogController = new FrogController(frogRoot);
     frogBurn.attach(frogState, frogRoot);
+    ToadPlague.paint(frogState, frogRoot);
     playerOutfit = new FrogOutfit(frogRoot, frogController.bones.Head, pond);
     playerOutfit.onChange = warmShaders;
-    for (const b of rivals.bots) frogBurn.attach(b, b.root);
+    for (const b of rivals.bots) { frogBurn.attach(b, b.root); ToadPlague.paint(b, b.root); }
     rivalSkinsReady = rivals.applySkins().then(warmShaders);
     frogController.setMass(parseFloat(document.getElementById('frogMass').value));
     document.getElementById('status').textContent = 'Drag frog BACK — tongue sticks like a slingshot! Release to fling!';
@@ -2471,6 +2472,7 @@ function animate(now) {
     achEv(t => t.tick(dt, true));
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   king.draw(dt, elapsedTime);
+  plague.draw(elapsedTime, camera);
   potato.draw(dt, elapsedTime);
   rally.draw(dt, elapsedTime, frogState);
   if (rally.active && (rallyMapT -= dt) <= 0) { rallyMapT = 0.1; rally.drawMap(rallyMapCtx, rallyMapEl.width, rallyMapEl.height, scoreFrogs.map(f => ({ state: f.self ?? frogState, color: f.color })), frogState); }

@@ -10,38 +10,94 @@
 // so Combat, the bots, the fling maths and the snapshot all just read it. The host runs the rules;
 // friends get the toad flags from the snapshot ('tp') and only draw the look.
 //
-// Look: a warty brown-green tint over the frog's own skin and eyelids, and glowing yellow eyes.
-// The hat and the skin pattern stay. Fixed work only: materials are tinted in place, no per-frame cost.
+// Look: skin and eyelids repainted corpse grey (whatever skin the frog wears, its pattern showing as
+// light and dark) and glowing yellow eyes. The hat stays. The repaint is a shader switch built into
+// every frog's skin at load (ToadPlague.paint), so turning toad never recompiles anything.
+// Over every toad's head floats the mark (toad-mark.glb, a mushroom
+// zombie-toad head) turned to the camera, so you can pick the toads out across the pond.
 // ==============================================================================
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const TOAD = {
   seconds: 180,        // round limit
   flingMul: 1.25,      // toads fling this much farther
-  skin: '#7b7a35',     // the warty tint...
-  skinMix: 0.55,       // ...and how strongly it's laid over the frog's own look
+  skin: '#a9a6bd',     // the corpse grey...
+  skinMix: 0.92,       // ...and how much of the frog's own colour it replaces
   eye: '#ffd21f',      // glowing eyes
   eyeGlow: 0.9,
   infectionCoins: 25,  // coins per infection you made
+  markScale: 0.28,     // the floating head's size (x the frog's size)...
+  markHeight: 1.5,     // ...and how high it rides over the frog (low enough to see over your own)
+  markFar: 10,         // beyond this far from the camera the head grows, to stay readable...
+  markMaxGrow: 4,      // ...up to this many times
+  markGlow: 0.35,      // self-light, so it still reads at night and in mist
 };
 window.__toad = TOAD;
 
-const _skin = new THREE.Color();
+// One colour shared by every frog; each frog's skin gets its own strength (uToadK).
+const toadColor = { value: new THREE.Color(TOAD.skin) };
+const TOAD_DECL = 'uniform vec3 uToadColor;\nuniform float uToadK;';
+// The skin's brightness picks the shade of grey; sqrt keeps dark patterns visible.
+const TOAD_GLSL = 'diffuseColor.rgb = mix(diffuseColor.rgb, uToadColor * (0.2 + 1.5 * sqrt(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)))), uToadK);';
+// Night and lava skies self-light a frog by its own texture: grey that too, or the old colour shines through.
+const TOAD_GLOW_GLSL = 'totalEmissiveRadiance = mix(totalEmissiveRadiance, uToadColor * dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114)) * 2.0, uToadK);';
+
+const _up = new THREE.Vector3();
+
+// The mark's model, loaded once and shared by every toad's copy.
+let markProto = null;
+new GLTFLoader().loadAsync('./toad-mark.glb').then(g => {
+  markProto = g.scene;
+  markProto.traverse(o => {
+    if (!o.isMesh) return;
+    o.material.metalness = 0;
+    o.material.emissive.set('#ffffff'); o.material.emissiveMap = o.material.map;
+    o.material.emissiveIntensity = TOAD.markGlow;
+  });
+}).catch(err => console.warn('toad-mark.glb failed to load', err));
 
 export class ToadPlague {
-  constructor() {
+  constructor(scene) {
+    this.scene = scene;
+    this._marks = new Map();   // frog state → { mark, view }
     this.active = false;
     this.clock = 0;            // s of play since the round started
     this.zero = null;          // patient zero's view
     this.onInfect = null;      // (victim view, by state | null, patientZero) — host and friends both
     this.onGo = null;          // (patient zero's view) once play starts, for the announcement
     this._went = false;
-    this._looks = new Map();   // frog state → [{ m, color, emissive }] to put back
+    this._looks = new Map();   // frog state → [{ m, emissive }] eyes to put back
     this._views = [];
   }
 
   static isToad(st) { return !!st?.toad; }
+
+  /** At load, after FrogBurn.attach (it gives each frog its own materials): build the toad repaint in. */
+  static paint(st, root) {
+    const u = { uToadColor: toadColor, uToadK: { value: 0 } };
+    const done = new Set(); // the eyelid meshes share one material: patch it once
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) {
+        if (done.has(m) || (m.name !== 'Mat_Frog_Skin' && m.name !== 'Mat_Frog_Eyelid')) continue;
+        done.add(m);
+        const prev = m.onBeforeCompile, key = m.customProgramCacheKey?.bind(m);
+        m.onBeforeCompile = (sh, r) => {
+          prev?.call(m, sh, r);
+          Object.assign(sh.uniforms, u);
+          sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', `#include <common>\n${TOAD_DECL}`)
+            .replace('#include <color_fragment>', `#include <color_fragment>\n${TOAD_GLSL}`)
+            .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${TOAD_GLOW_GLSL}`);
+        };
+        m.customProgramCacheKey = () => (key ? key() : '') + '|toad';
+        m.needsUpdate = true;
+      }
+    });
+    st.toadU = u;
+  }
 
   /** Round start: everyone green, then a random frog is patient zero. */
   start(views, pickZero = true, rand = Math.random) {
@@ -57,9 +113,11 @@ export class ToadPlague {
 
   /** Back to a plain pond: every frog green, every look restored. */
   stop() {
-    for (const v of this._views) this._reset(v.state);
+    for (const v of this._views) { this._reset(v.state); if (v.state.toadU) v.state.toadU.uToadK.value = 0; }
     for (const [, rec] of this._looks) this._restore(rec);
     this._looks.clear();
+    for (const [, r] of this._marks) this.scene.remove(r.mark);
+    this._marks.clear();
     this.active = false; this.zero = null; this._views = [];
   }
 
@@ -92,6 +150,34 @@ export class ToadPlague {
     for (const v of views) {
       const s = v.state;
       if (s.infectPend && !(s.stunT > 0)) this.infect(v, s.infectBy);
+    }
+  }
+
+  /** Every frame (host and friends): float the mark over each toad, facing the camera. */
+  draw(time, camera) {
+    if (!this.active || !markProto) return;
+    // "Over its head" means toward the top of the screen: straight up would cover the toad when the camera looks down.
+    _up.setFromMatrixColumn(camera.matrixWorld, 1);
+    for (const v of this._views) {
+      const st = v.state;
+      let r = this._marks.get(st);
+      if (!st.toad) { if (r) r.mark.visible = false; continue; }
+      if (!r) {
+        r = { mark: markProto.clone() };
+        this.scene.add(r.mark);
+        this._marks.set(st, r);
+      }
+      r.mark.visible = !st.eaten && v.fc?.root?.visible !== false;
+      if (!r.mark.visible) continue;
+      const size = v.fc?.size ?? st.shownSize ?? 1;
+      const grow = THREE.MathUtils.clamp(camera.position.distanceTo(st.pos) / TOAD.markFar, 1, TOAD.markMaxGrow);
+      const scale = TOAD.markScale * Math.max(0.8, size) * grow;
+      // Grown marks lift by their extra half-height, so they never sink into the frog.
+      const y = TOAD.markHeight * size + 0.76 * (scale - TOAD.markScale) + 0.08 * Math.sin(time * 3 + st.infectedAt);
+      const body = 0.5 * size; // the frog's middle
+      r.mark.position.copy(st.pos).addScaledVector(_up, y - body).y += body;
+      r.mark.lookAt(camera.position);
+      r.mark.scale.setScalar(scale);
     }
   }
 
@@ -132,31 +218,27 @@ export class ToadPlague {
   // ------------------------------------------------------------------ look
   _look(view, on) {
     const st = view.state;
+    if (st.toadU) st.toadU.uToadK.value = on ? TOAD.skinMix : 0;
     if (!on) { const rec = this._looks.get(st); if (rec) { this._restore(rec); this._looks.delete(st); } return; }
     if (this._looks.has(st)) return;
     const root = view.fc?.root;
     if (!root) return;
+    toadColor.value.set(TOAD.skin); // picks up a live edit of window.__toad
     const rec = [], seen = new Set();
-    _skin.set(TOAD.skin);
     root.traverse(o => {
       if (!o.isMesh) return;
       for (const m of [].concat(o.material)) {
-        if (!m || seen.has(m) || !m.color) continue;
+        if (!m || seen.has(m) || m.name !== 'Mat_Frog_Eye' || !m.emissive) continue;
         seen.add(m);
-        if (m.name === 'Mat_Frog_Skin' || m.name === 'Mat_Frog_Eyelid') {
-          rec.push({ m, color: m.color.clone(), emissive: null });
-          m.color.lerp(_skin, TOAD.skinMix);
-        } else if (m.name === 'Mat_Frog_Eye' && m.emissive) {
-          rec.push({ m, color: null, emissive: m.emissive.clone() });
-          m.emissive.set(TOAD.eye).multiplyScalar(TOAD.eyeGlow);
-        }
+        rec.push({ m, emissive: m.emissive.clone() });
+        m.emissive.set(TOAD.eye).multiplyScalar(TOAD.eyeGlow);
       }
     });
     this._looks.set(st, rec);
   }
 
   _restore(rec) {
-    for (const r of rec) { if (r.color) r.m.color.copy(r.color); if (r.emissive) r.m.emissive.copy(r.emissive); }
+    for (const r of rec) r.m.emissive.copy(r.emissive);
   }
 }
 
