@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { takeLoss } from './Fairness.js';
 import { showerCoins } from './CoinShower.js';
 import { shop, roundPayout, FrogOutfit, initShopUI } from './Shop.js';
+import { MenuScene } from './MenuScene.js';
 import { initShopCoin, bakeCoinSprite } from './ShopCoin.js';
 import { Net, makeRoomCode, cleanRoomCode } from './Net.js';
 import { randomFrogName, savedFrogName, rememberFrogName } from './netNames.js';
@@ -1294,8 +1295,9 @@ loader.load(
       burn: frogBurn, burnFloat: (b, dt) => burnFloat(b, dt),
       onSplash: (x, z, s) => { if (frogBurn.lava) return; if (s > 0) { splash.emit(x, z, s); reeds.splash(x, z, s); } pond.addRipple(x, z, 0.05 + 0.04 * Math.min(s, 3)); },
     });
+    menu?.setFrog(frogRoot); // copied before it's posed, like the rivals
     loader.loadAsync('./frog-hat-kit.glb')
-      .then(({ scene: kit }) => { hatKit = kit; rivals.equipHats(kit); playerOutfit?.setKit(kit); for (const b of rivals.bots) b.outfit?.setKit(kit); })
+      .then(({ scene: kit }) => { hatKit = kit; menu?.setHatKit(kit); rivals.equipHats(kit); playerOutfit?.setKit(kit); for (const b of rivals.bots) b.outfit?.setKit(kit); })
       .catch(err => console.error('Failed to equip rival hats', err));
     rivals.spawnAll(frogState);
     initCombat();
@@ -2526,11 +2528,13 @@ function animate(now) {
     camera.position.z += (dz / d * 1.4 + dx / d * sway) * whirlTug;
     camera.position.y -= 1.2 * whirlTug;
   }
-  for (const h of hawks) if (h.on) h.renderShadow(renderer);
+  if (!menu?.active) { for (const h of hawks) if (h.on) h.renderShadow(renderer); }
+  else if (shopPreview.canvas) menu.releaseTheme(); // the shop's close-up is of the game's pond, in its own light
   renderShopPreview();
   if (net.role === 'host') hostNetTick(rawDt);
   else if (net.role === 'client') { poseFromPuppet(); clientNetTick(rawDt); }
-  renderer.render(scene, camera);
+  if (menu?.active) { menu.update(rawDt, elapsedTime); menu.render(); }
+  else renderer.render(scene, camera);
   if (shook) camera.position.copy(shook);
 }
 
@@ -3992,6 +3996,12 @@ window.__barks = barks;
 const titleEl = document.getElementById('title');
 if (new URLSearchParams(location.search).has('skipTitle')) titleEl.hidden = true;
 else { roundOver = true; roundFrozen = true; }
+// The menu pond is drawn instead of the game until the first match starts (MenuScene.js).
+const menu = titleEl.hidden ? null : new MenuScene({
+  renderer, titleEl, loadGlb: (url) => makeLoader().loadAsync(url),
+  restoreTheme: () => applyTheme(theme, themeTargets), onSplash: waterSplash,
+});
+window.__menu = menu;
 // Title screen: the Documentarian muses every ~22 s while it's up (audio starts on the first click/key).
 let titleVoiceT = null, titleShownAt = performance.now();
 // It keeps running for the whole session and muses about whichever menu is up: settings,
@@ -4279,14 +4289,14 @@ function applyRoster() {
 }
 document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
-  titleEl.hidden = true;
-  renderSetup();
-  setupEl.hidden = false;
+  const open = () => { titleEl.hidden = true; renderSetup(); setupEl.hidden = false; };
+  if (menu) menu.leapThen(open); else open();
 });
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
 /** The first match of the page: settle its rules, then drop the frogs in (Round Setup Start, or a challenge). */
 function startFirstMatch(challenge) {
   withRules(() => {
+    menu?.stop();
     applyRoster();
     layPads();
     rivals.reset(frogState);
@@ -4519,13 +4529,16 @@ async function goOnline(code) {
   showLobby();
   sendProfile();
 }
-document.getElementById('btnOnline').addEventListener('click', () => {
-  unlockAudio();
+function openOnline() {
   titleEl.hidden = true;
   onlineEl.hidden = false;
   onlinePickEl.hidden = false;
   onlineLobbyEl.hidden = true;
   onlineMsg('');
+}
+document.getElementById('btnOnline').addEventListener('click', () => {
+  unlockAudio();
+  if (menu) menu.leapThen(openOnline); else openOnline();
 });
 document.getElementById('btnOnlineBack').addEventListener('click', () => {
   net.leave();
@@ -4546,10 +4559,11 @@ joinCodeEl.addEventListener('input', () => {
 // ?join=CODE opens straight into that room (for invite links).
 {
   const j = cleanRoomCode(new URLSearchParams(location.search).get('join'));
-  if (j) { document.getElementById('btnOnline').click(); joinCodeEl.value = j; goOnline(j); }
+  if (j) { openOnline(); joinCodeEl.value = j; goOnline(j); }
 }
 
 function startMatch(count, levels, twistIds = twists.ids) {
+  menu?.stop();
   setup.count = count;
   if (levels) setup.levels = levels;
   onlineEl.hidden = true;

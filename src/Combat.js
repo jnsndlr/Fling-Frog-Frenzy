@@ -92,9 +92,11 @@ export class Combat {
       g.computeBoundingSphere(); g.scale(STAR_R / g.boundingSphere.radius, STAR_R / g.boundingSphere.radius, STAR_R / g.boundingSphere.radius);
       const mat = mesh.material;
       mat.emissive?.set('#5a3a00');
-      const old = this.stars.geometry, oldMat = this.stars.material;
+      const old = this.stars.geometry;
       this.stars.geometry = g; this.stars.material = mat;
-      old.dispose(); oldMat.dispose();
+      // The placeholder material is left alone: disposing it while the shader warm-up still waits on
+      // it throws inside three.js, and the warm-up's hidden objects then stay visible for good.
+      old.dispose();
     }).catch(err => console.warn('gold-star.glb failed to load', err));
     this.stars = new THREE.InstancedMesh(starGeometry(),
       new THREE.MeshLambertMaterial({ color: '#ffd21f', emissive: '#a06a00', flatShading: true }),

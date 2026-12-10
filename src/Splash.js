@@ -66,6 +66,7 @@ export class Splash {
       d.v.set(Math.cos(a) * out, up, Math.sin(a) * out);
       d.size = (0.03 + Math.random() * 0.05) * (0.8 + s * 0.25);
     }
+    if (this.dropsOnly) return; // the menu pond draws its own, wider rings
     // Two staggered rings: a fast crown and a slower outer swell.
     this._addRing(x, z, 0.9 * (0.7 + s * 0.5), 0.55);
     this._addRing(x, z, 2.0 * (0.7 + s * 0.5), 1.3);

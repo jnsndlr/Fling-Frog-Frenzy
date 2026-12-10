@@ -737,6 +737,9 @@ export function generatePadLayout(pond, o) {
   const between = (a, b) => a + rand() * (b - a);
   const pads = [];
 
+  // A hand-placed set (the main menu pond).
+  if (o.layout) return o.layout.map(pad => ({ kind: 'set', rot: 0, phase: 0, tint: 0, ...pad }));
+
   const randRadius = () => between(o.radiusMin, o.radiusMax);
   const insidePond = (x, z, r) => Math.hypot(x, z) + r + o.shoreMargin <= pond.radiusToward(x, z);
   const fits = (x, z, r) =>

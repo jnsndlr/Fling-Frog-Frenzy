@@ -91,13 +91,38 @@
       text-shadow: 0 5px 0 #2f5a17, 0 12px 30px rgba(0,0,0,0.6); }
     .title-card .tag { font-size: 18px; opacity: 0.8; margin: 0 0 22px; }
     /* Start screen (concept): straight title, white tagline, every button the same width, dark pills with a lime rim. */
-    #title .tag { font: 500 clamp(15px, 2vw, 20px)/1.3 'Fredoka', system-ui, sans-serif; color: #fff; opacity: 1; margin: 10px 0 0; }
     #title .title-buttons { width: min(340px, 86vw); margin: 34px auto 0; align-items: stretch; gap: 16px; }
     #title .title-buttons button { width: 100%; }
     #title .btn-play { font-size: 38px; padding: 18px 0; --btn-glow: 0 0 26px rgba(183,242,75,0.45); }
     #title .btn-settings { font: 600 22px/1 'Fredoka', system-ui, sans-serif; padding: 15px 0; color: #fff;
       background: rgba(10,50,36,0.82); border: 3px solid #b7f24b; box-shadow: 0 0 12px rgba(183,242,75,0.35); transition: transform .12s, box-shadow .12s, background .12s; }
     #title .btn-settings:hover { background: rgba(20,72,46,0.92); transform: translateY(-2px); box-shadow: 0 0 20px rgba(183,242,75,0.6); }
+    /* The menu pond (MenuScene.js): the 3D models are the buttons; these are clear hit areas laid over them.
+       If the models fail to load, #title never gets .pond and the plain list above stays. */
+    #title.loading { visibility: hidden; }
+    #title.pond { display: block; padding: 0; overflow: hidden; background: none; backdrop-filter: none; }
+    #title.pond[hidden] { display: none; }
+    #title.pond .title-logo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #title.pond .title-buttons { display: contents; }
+    #title.pond .title-buttons button:not(.menu-corner) { position: absolute; width: auto; margin: 0; padding: 0; border: 0; border-radius: 24px;
+      background: none; box-shadow: none; transform: none; filter: none; transition: none; font-size: 0; color: transparent; cursor: pointer; }
+    #title.pond .title-buttons button:not(.menu-corner)::before, #title.pond .title-buttons button:not(.menu-corner)::after { content: none; }
+    #title.pond .title-buttons button:focus-visible { outline: 3px solid #ffe08a; outline-offset: 2px; }
+    #title.pond .menu-pill { position: absolute; transform: translate(-50%, 0); display: flex; align-items: center; gap: .3em; padding: .12em .7em;
+      border-radius: 999px; background: rgba(52,26,8,.82); color: #fff; font: 600 14px/1.35 'Fredoka', system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+    #title.pond .menu-pill .trophy-n { font: inherit; opacity: 1; margin: 0; color: #fff; }
+    #title.pond .menu-pill .btn-coin { width: 1em; height: 1em; margin: 0; }
+    #title.pond .title-buttons .menu-corner { position: absolute; top: max(14px, env(safe-area-inset-top)); width: 52px; height: 52px; padding: 0;
+      border-radius: 14px; font-size: 0; }
+    #title.pond .menu-corner.left { left: 16px; }
+    #title.pond .menu-corner.right { right: 16px; }
+    #title.pond .menu-corner::after { content: '⚙\FE0E'; font: 600 30px/1 'Fredoka', system-ui, sans-serif; color: #ffe9b0; }
+    #title.pond .menu-corner.right::after { content: '?'; }
+    #menuWipe { position: fixed; inset: 0; z-index: 90; display: none; pointer-events: none; transition: opacity .35s ease-out;
+      background: radial-gradient(circle at 50% 45%, #8fd33f, #4d9a24 55%, #25590f); }
+    /* Nothing of the match shows over the menu pond. */
+    body.in-menu .hud, body.in-menu .round-timer, body.in-menu .bug-counter, body.in-menu .edge-arrows, body.in-menu .bark-layer,
+    body.in-menu .pile-arrow, body.in-menu .pile-callout, body.in-menu #scoreBoard, body.in-menu .touch-btns { display: none !important; }
     .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .rival { border-radius: 14px; padding: 12px 14px; text-align: left; background: rgba(20,22,26,0.85);
       border-left: 6px solid var(--tint); animation: rivalIn 0.4s ease-out backwards; }
@@ -596,17 +621,16 @@
   <div class="bark-layer" id="barkLayer"></div>
   <div class="pile-callout" id="pileCallout">PILE-UP!<small></small></div>
   <div class="pile-arrow" id="pileArrow"><i></i><b></b></div>
-  <div class="title" id="title">
+  <div class="title loading" id="title">
     <div class="title-card">
       <h1 class="title-logo"><img src="logo.svg" alt="Fling Frog Frenzy"></h1>
-      <p class="tag">A frog flinging, bug eating, arena combat, arcade frenzy.</p>
       <div class="title-buttons">
         <button class="btn-play" id="btnPlay">Play</button>
         <button class="btn-settings" id="btnOnline">Play with friends</button>
-        <button class="btn-settings" id="btnShop">Shop <span class="coin price-coin btn-coin"></span><span class="coin-count">0</span></button>
-        <button class="btn-settings" id="btnTrophies">Trophies <span class="trophy-n" id="trophyN"></span></button>
-        <button class="btn-settings" id="btnSettings">Settings</button>
-        <button class="btn-settings" id="btnHelp">Help</button>
+        <button class="btn-settings" id="btnShop">Shop <span class="menu-pill"><span class="coin price-coin btn-coin"></span><span class="coin-count">0</span></span></button>
+        <button class="btn-settings" id="btnTrophies">Trophies <span class="menu-pill"><span class="trophy-n" id="trophyN"></span></span></button>
+        <button class="btn-settings menu-corner left" id="btnSettings" title="Settings">Settings</button>
+        <button class="btn-settings menu-corner right" id="btnHelp" title="Help">Help</button>
       </div>
     </div>
   </div>
