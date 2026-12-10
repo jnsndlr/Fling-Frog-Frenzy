@@ -2943,6 +2943,7 @@ function respawnFrog() {
   frogState.pos.set(spawn.x, 4, spawn.z);
   frogState.prevPos.copy(frogState.pos);
   frogState.vel.set(0, 0, 0);
+  if (rl) { const h = rally.hoop(frogState.rlNext ?? 0); if (h) frogState.yaw = Math.atan2(h.x - spawn.x, h.z - spawn.z); } // facing down the track
   frogState.pitch = 0;
   frogState.roll = 0;
 }
@@ -3261,7 +3262,7 @@ function startModeRound() {
   if (matchMode === 'rally') { // one round: it boils (an Eruption twist opts out); the loop of hoops goes up and the hawks wait less
     king.stop(); plague.stop(); potato.stop(); stash.stop(); syncHunters();
     resetEruption(2);
-    rally.start(combatFrogs, net.role === 'client' ? 0 : undefined); // friends get the course seed from the host's snapshot
+    rally.start(combatFrogs, rallySeed ?? undefined); // the seed the pads were laid out from
     roundLabelEl.textContent = '🏁';
     return;
   }
@@ -3646,6 +3647,28 @@ function endRound() {
   }
 }
 
+let rallySeed = null;
+/** Fresh pads for the mode: Lily Rally's are a race track round the outer ring, laid out from the course's seed (friends get it from the host). */
+function layPads() {
+  rallySeed = matchMode === 'rally' ? (net.role === 'client' ? 0 : LilyRally.newSeed()) : null;
+  lilyPads.regenerate({ seed: padSeed, track: rallySeed === null ? null : LilyRally.track(rallySeed) });
+}
+/** Lily Rally start: bots on the grid round the start pad, everyone (and the camera) facing down the track. */
+function lineUpRally() {
+  const pad = lilyPads.pads[0]; // you on the start pad
+  frogState.pos.set(pad.x, lilyPads.surfaceAt(0, pad.x, pad.z) + 0.05, pad.z);
+  frogState.prevPos.copy(frogState.pos);
+  frogState.vel.set(0, 0, 0);
+  frogState.padIndex = -1; frogState.isAirborne = false; frogState.respawnDrop = false;
+  rivals?.spawnAll(frogState); // the course is up now, so they drop in round the start line
+  const h = rally.hoop(0);
+  for (const b of rivals?.bots ?? []) b.yaw = Math.atan2(h.x - b.pos.x, h.z - b.pos.z);
+  frogState.yaw = Math.atan2(h.x - frogState.pos.x, h.z - frogState.pos.z);
+  const off = camera.position.clone().sub(controls.target);
+  off.applyAxisAngle(_UP, frogState.yaw + Math.PI - Math.atan2(off.x, off.z));
+  controls.target.copy(frogState.pos);
+  camera.position.copy(frogState.pos).add(off);
+}
 /** Reset bugs, positions and pads for a fresh round (bug counts reset; match points kept). */
 function startRound() {
   roundLeft = ROUND_SECONDS; roundOver = false; roundFrozen = false; shownSecond = -1; phaseIndex = -1;
@@ -3659,7 +3682,7 @@ function startRound() {
   resetEruption(roundNumber);
   eatenKinds.length = 0;
   for (const id of [...powerUps.active.keys()]) powerUps.active.get(id).remaining = 0;
-  lilyPads.regenerate({ seed: padSeed }); // fresh pads (sunk / ripped / swallowed ones back)
+  layPads(); // fresh pads (sunk / ripped / swallowed ones back)
   whirlpool.reset();
   frogState.whirled = false;
   for (const b of rivals?.bots ?? []) b.whirled = false;
@@ -3674,6 +3697,7 @@ function startRound() {
   respawnFrog();
   rivals?.reset(frogState);
   startModeRound();
+  if (matchMode === 'rally') lineUpRally();
   if (twists.k.hunger > 0 && matchMode === 'classic') hunger.start(combatFrogs);
   updateScoreBoard(1);
   // Online: friends start the same round (fresh = match points were just reset).
@@ -4221,8 +4245,10 @@ function startFirstMatch(slotOpts) {
   setModeLock(slotOpts?.mode ?? (setup.mode === 'random' ? null : setup.mode));
   withSlot(() => {
     applyRoster();
+    layPads();
     rivals.reset(frogState);
     startModeRound();
+    if (matchMode === 'rally') lineUpRally();
     roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
     voiceRoundStart();
   }, slotOpts);
@@ -4474,8 +4500,10 @@ function startMatch(count, levels, twistIds = twists.ids) {
   titleEl.hidden = true;
   twists.set(twistIds); // the host's twists (friends get them with 'start')
   applyRoster();
+  layPads();
   rivals.reset(frogState);
   startModeRound();
+  if (matchMode === 'rally') lineUpRally();
   roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
   voiceRoundStart();
   netMatchStarted = true;
@@ -4817,7 +4845,11 @@ function applyPuppet(dt = 0) {
   // Lily Rally: the host's course, progress and points.
   const rl = snapNext.rl;
   if (rl && matchMode === 'rally' && rally.active) {
-    if (rl[0] !== rally.seed) rally.setSeed(rl[0]);
+    if (rl[0] !== rally.seed) { // the host's course: lay the same track out, then drop onto its start line
+      lilyPads.regenerate({ seed: padSeed, track: LilyRally.track(rl[0]) });
+      rally.setSeed(rl[0]);
+      lineUpRally();
+    }
     rally.applyClock(rl[1], rl[2]);
     frogs.forEach((st, li) => { const v = combatFrogs[li]; if (v) rally.applyNet(v, rl[3 + hostIndex(li)] ?? [0, 0, 0, 0]); });
   }

@@ -743,6 +743,13 @@ export function generatePadLayout(pond, o) {
     return pad;
   };
 
+  // Lily Rally: a race track round the outer ring instead of the wandering layout.
+  if (o.track) {
+    raceTrack(pond, o, rand, between, fits, add, randRadius);
+    stitch(pads, o, rand, fits, add, randRadius);
+    return pads;
+  }
+
   // --- 0. Spawn pad: big and dependable ---
   const spawn = add(o.spawn.x, o.spawn.z, o.radiusMax, 'spawn');
 
@@ -797,6 +804,53 @@ export function generatePadLayout(pond, o) {
   stitch(pads, o, rand, fits, add, randRadius);
 
   return pads;
+}
+
+/** A point on the race track at angle `a`, `off` metres outward of the centre line (which follows the shore, `inset` in). */
+export function trackPoint(pond, track, a, off = 0) {
+  const R = pond.radiusAt(a) - track.inset + off;
+  return { x: Math.cos(a) * R, z: Math.sin(a) * R };
+}
+
+/** Angle of checkpoint k (1..count) of a track; k = count (the lap line) is the start. */
+export const trackAngle = (track, k, count) => track.a0 + track.dir * k * TAU / count;
+
+// The race track: a big pad on the start line and under every hoop, two or three staggered lanes of pads
+// between them (always a hop ahead, with a choice of line), and only a few pads out in the middle.
+function raceTrack(pond, o, rand, between, fits, add, randRadius) {
+  const t = o.track;
+  const start = trackPoint(pond, t, t.a0);
+  add(start.x, start.z, o.radiusMax, 'spawn'); // pads[0]: the start line
+  for (let k = 1; k < t.hoops; k++) {
+    const p = trackPoint(pond, t, trackAngle(t, k, t.hoops));
+    add(p.x, p.z, o.radiusMax, 'trail');
+  }
+  // Start grid: room for six frogs side by side on the line.
+  for (const [da, off] of [[0, 6.5], [0, -6.5], [-0.11, 3.5], [-0.11, -3.5], [-0.12, 10]]) {
+    const p = trackPoint(pond, t, t.a0 + t.dir * da, off), r = o.radiusMax * 0.85;
+    if (fits(p.x, p.z, r)) add(p.x, p.z, r, 'trail');
+  }
+  // Lanes: inside, middle and outside, each a hop apart along the track and offset from its neighbours.
+  const lanes = [[-t.lane, 0.5], [0, 0], [t.lane, 0.25]];
+  for (const [off, phase] of lanes) {
+    let a = phase * t.hop / pond.radius, gone = 0;
+    while (gone < TAU - 0.02) {
+      const R = pond.radiusAt(t.a0 + a) - t.inset;
+      for (let tries = 0; tries < 8; tries++) {
+        const r = randRadius();
+        const p = trackPoint(pond, t, t.a0 + a + between(-1.6, 1.6) / R, off + between(-1.4, 1.4));
+        if (fits(p.x, p.z, r)) { add(p.x, p.z, r, 'trail'); break; }
+      }
+      const step = between(0.9, 1.15) * t.hop / R;
+      a += step; gone += step;
+    }
+  }
+  // The middle of the pond: a scattering, so bugs and stragglers have somewhere to go.
+  for (const pt of poissonDisk(pond, o.fillSpacing * 1.4, rand)) {
+    const r = randRadius();
+    if (Math.hypot(pt.x, pt.z) > pond.radiusToward(pt.x, pt.z) - t.inset - t.lane - 9) continue;
+    if (fits(pt.x, pt.z, r)) add(pt.x, pt.z, r, 'fill');
+  }
 }
 
 // Reachability flood from spawn; any island gets a stepping-stone toward the

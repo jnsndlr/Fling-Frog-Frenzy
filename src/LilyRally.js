@@ -1,7 +1,8 @@
 // ==============================================================================
 // LILY RALLY — party mode (docs/DESIGN.md "Lily Rally").
 //
-// A race round a ring-shaped loop of hoops that passes through the start pad. The loop has 8 hoops a lap;
+// A race round the outer ring of the pond: 8 hoops a lap on a track that follows the shoreline (the pads are
+// laid out as that track, LilyPads' raceTrack). The loop has 8 hoops a lap;
 // hoops 4 and 8 of each lap are SCORING GATES (the half-lap and the lap line), the other six are
 // checkpoints that score nothing but must be taken in order, so cutting across the pond never helps.
 // 3 laps = 24 hoops, 6 scoring gates. The first frog through a scoring gate scores 3, the second 2, the third 1.
@@ -23,12 +24,15 @@
 // ==============================================================================
 import * as THREE from 'three';
 import { HAWK_TUNE } from './PondHawk.js';
+import { trackPoint, trackAngle } from './LilyPads.js';
 
 export const RALLY = {
   laps: 3,
   perLap: 8,            // hoops a lap; scoring gates are hoops 4 and 8 of each lap (1-based)
   seconds: 240,         // hard stop (round limit)
-  loopR: 24,            // radius of the loop (m); it passes through the start pad (about 60 s a lap for a bot)
+  inset: 15,            // the track's centre line runs this far inside the shoreline (m)
+  lane: 6,              // inside / outside lanes sit this far from the centre line (m)
+  hop: 10,              // pad spacing along a lane (m); a full fling is ~16 m
   hoopH: 2.4,           // hoop centre above the water (m)
   hoopR: 3.4,           // fly-through radius (m)
   landR: 4.6,           // landing inside this far from a hoop's centre counts too (m, on the water plane)
@@ -40,7 +44,6 @@ export const RALLY = {
   catchMax: 0.25,       // ...up to this much
   heavy: 0.1,           // extra mass (pad sink) per hoop the leader is ahead of second place...
   heavyMax: 0.75,       // ...up to this much
-  snapR: 9,             // a hoop snaps to the nearest pad within this far (m)
   stun: 0.5,            // s of stomp stun in this mode
   hawkCooldown: 0.5,    // the hawk waits this much as long between dives
   bassIdle: 2.2,        // the bass stalks the leader after sitting this much less long (idleT × this)
@@ -121,38 +124,34 @@ export class LilyRally {
   }
 
   // ------------------------------------------------------------------ course
-  /** A deterministic loop through (ox, oz): 8 hoops round a circle of radius loopR that passes through the start. */
-  static course(seed, ox, oz, pond, loopR = RALLY.loopR) {
+  /** The track a seed gives: where the start line is and which way round it goes (the pads are laid out from this). */
+  static track(seed) {
     const rand = rng(seed);
     const a0 = rand() * TAU, dir = rand() < 0.5 ? 1 : -1;
-    for (let tries = 0; tries < 8; tries++, loopR *= 0.9) {
-      const cx = ox + Math.cos(a0) * loopR, cz = oz + Math.sin(a0) * loopR;
-      const phi0 = a0 + Math.PI, hoops = [];
-      let ok = true;
-      for (let k = 1; k <= RALLY.perLap; k++) {
-        const phi = phi0 + dir * k * TAU / RALLY.perLap;
-        const x = cx + Math.cos(phi) * loopR, z = cz + Math.sin(phi) * loopR;
-        if (pond && Math.hypot(x, z) > pond.radiusToward(x, z) - 14) ok = false;
-        // Travel direction = the tangent of the circle in the direction of travel.
-        hoops.push({ x, z, nx: -Math.sin(phi) * dir, nz: Math.cos(phi) * dir, score: k % 4 === 0 });
-      }
-      if (ok || tries === 7) return { hoops, dir, loopR };
-    }
-    return null;
+    return { a0, dir, inset: RALLY.inset, lane: RALLY.lane, hop: RALLY.hop, hoops: RALLY.perLap };
   }
 
-  /** Build (or rebuild) the loop for `seed`: each hoop snaps to the nearest pad so every hoop can be landed in. */
+  static newSeed() { return (Math.random() * 1e9) | 0; }
+
+  /** The 8 hoops of a track: evenly round it, facing the way it goes; hoop 8 is the start / lap line. */
+  static course(track, pond) {
+    const hoops = [];
+    for (let k = 1; k <= RALLY.perLap; k++) {
+      const a = trackAngle(track, k, RALLY.perLap);
+      const p = trackPoint(pond, track, a);
+      const q = trackPoint(pond, track, a + track.dir * 0.01), b = trackPoint(pond, track, a - track.dir * 0.01);
+      const len = Math.hypot(q.x - b.x, q.z - b.z) || 1;
+      hoops.push({ x: p.x, z: p.z, nx: (q.x - b.x) / len, nz: (q.z - b.z) / len, score: k % 4 === 0 });
+    }
+    return hoops;
+  }
+
+  /** Build (or rebuild) the hoops for `seed` (the pads under them come from the same seed's track). */
   setSeed(seed) { this._build(seed); }
   _build(seed) {
     this.seed = seed;
-    const c = LilyRally.course(seed, 0, 0, this.ctx.pond);
-    this.hoops = c.hoops; this.dir = c.dir; this.loopR = c.loopR;
-    const pads = this.ctx.lilyPads?.pads ?? [];
-    for (const h of this.hoops) {
-      let best = null, bd = RALLY.snapR;
-      for (const p of pads) { const d = Math.hypot(p.x - h.x, p.z - h.z) - p.r * 0.5; if (d < bd) { bd = d; best = p; } }
-      if (best) { h.x = best.x; h.z = best.z; }
-    }
+    const t = LilyRally.track(seed);
+    this.hoops = LilyRally.course(t, this.ctx.pond); this.dir = t.dir;
     const y = this.ctx.waterLevel + RALLY.hoopH;
     for (let i = 0; i < RALLY.perLap; i++) {
       const h = this.hoops[i], u = this.units[i];
@@ -179,7 +178,7 @@ export class LilyRally {
 
   // ------------------------------------------------------------------ rules
   /** Round start (host picks the seed; friends rebuild it from the snapshot). */
-  start(views, seed = (Math.random() * 1e9) | 0) {
+  start(views, seed = LilyRally.newSeed()) {
     this.stop();
     this.active = true; this.clock = 0; this.over = false; this.finisher = null; this.left = -1; this.leader = null;
     this._views = views;
@@ -206,7 +205,7 @@ export class LilyRally {
 
   /** Where a frog that fell comes back: its last checkpoint (or the start). */
   respawnAt(st) {
-    const h = st.rlLast >= 0 ? this.hoop(st.rlLast) : null;
+    const h = this.hoop(st.rlLast >= 0 ? st.rlLast : RALLY.perLap - 1); // no checkpoint yet: the start line
     return h ? { x: h.x, z: h.z } : null;
   }
 
