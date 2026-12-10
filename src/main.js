@@ -3750,7 +3750,7 @@ btnNextRound.addEventListener('click', () => { roundNumber++; startRound(); });
 btnPlayAgain.addEventListener('click', () => {
   if (net.role === 'client') return;
   roundOverEl.hidden = true;
-  activeChallenge = null; // a rematch is a normal match: fresh roll, respin allowed
+  activeChallenge = null; // a rematch is a normal match: fresh roll, respins allowed
   // A new match: Pond Slots rolls again, a picked mode just restarts.
   withRules(() => {
     if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode });

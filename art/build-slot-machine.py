@@ -11,6 +11,7 @@ Outputs:
 
 import bpy
 import bmesh
+import json
 import math
 import os
 import numpy as np
@@ -264,6 +265,19 @@ def create_materials():
         "Mat_Lever_Knob", "#DB241B", roughness=0.12, metallic=0.04, coat=0.90, coat_roughness=0.05
     )
 
+    # Vintage arcade marquee bulb socket (antique brass) & glass globe (emissive-ready for code!)
+    m["bulb_socket"] = make_principled_mat(
+        "Mat_Bulb_Socket", "#9A7028", roughness=0.30, metallic=0.78, coat=0.20
+    )
+    bulb_mat = make_principled_mat(
+        "Mat_Bulb_Glass", "#FFF4D8", roughness=0.16, metallic=0.0, coat=0.85, coat_roughness=0.05
+    )
+    bsdf_b = next(n for n in bulb_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    if "Emission Color" in bsdf_b.inputs:
+        bsdf_b.inputs["Emission Color"].default_value = hex_rgba("#FFD25A")
+        bsdf_b.inputs["Emission Strength"].default_value = 0.35
+    m["bulb_glass"] = bulb_mat
+
     m["text_green"] = make_principled_mat(
         "Mat_Text_Green", "#9FE020", roughness=0.26, coat=0.28,
         vertical_gradient=("#6EC214", "#E2F742", 0.0, 1.0)
@@ -278,9 +292,6 @@ def create_materials():
 
     m["lily_green"] = make_principled_mat(
         "Mat_Lily_Green", "#70AF22", roughness=0.36, coat=0.18
-    )
-    m["lily_dark"] = make_principled_mat(
-        "Mat_Lily_Dark", "#4A821C", roughness=0.42
     )
     return m
 
@@ -475,7 +486,11 @@ def build_wheel_strip_image(name, symbols):
     return bimg
 
 
-def make_wheel_material(name, img):
+def make_wheel_material(name, img, face_count=9, slots_per_rev=9, center_index=0):
+    """Create a wheel material mapped with uniform tile scale (slots_per_rev / face_count).
+
+    Centers tile `center_index` (0 = top tile of PNG) at V_mesh = 0.50 (front payline at rotation.x = 0).
+    """
     mat = bpy.data.materials.new(name=name)
     if not mat.node_tree:
         mat.use_nodes = True
@@ -487,9 +502,23 @@ def make_wheel_material(name, img):
     if "Coat Weight" in bsdf.inputs:
         bsdf.inputs["Coat Weight"].default_value = 0.10
 
+    tex_coord = nodes.new("ShaderNodeTexCoord")
+    mapping = nodes.new("ShaderNodeMapping")
+    mapping.vector_type = "POINT"
+    scale_y = float(slots_per_rev) / float(face_count)
+    # In Blender UV space (V=0 bottom, V=1 top), tile `center_index` from top of PNG sits at:
+    #   V_target = 1.0 - (center_index + 0.5) / face_count
+    # Solve 0.50 * scale_y + loc_y = V_target:
+    loc_y = (1.0 - (center_index + 0.5) / float(face_count)) - 0.50 * scale_y
+    mapping.inputs["Scale"].default_value = (1.0, scale_y, 1.0)
+    mapping.inputs["Location"].default_value = (0.0, loc_y, 0.0)
+
     tex = nodes.new("ShaderNodeTexImage")
     tex.image = img
     tex.extension = "REPEAT"
+
+    links.new(tex_coord.outputs["UV"], mapping.inputs["Vector"])
+    links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
     links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
 
@@ -844,9 +873,9 @@ def build_cabinet_and_bezel(mats, col, root):
 
     # --- B. Main Upper Wooden Cabinet, Side Pillars, Backbox & Top Cornice ---
     upper_parts = []
-    pts_back = make_rounded_rect_loop(1.68, 0.90, 0.08, segs=6)
+    pts_back = make_rounded_rect_loop(1.68, 0.96, 0.08, segs=6)
     upper_parts.append(create_extruded_profile(
-        "Cabinet_BackBox", pts_back, y0=-0.16, y1=0.38, z_center=0.91, mat=mats["wood_main"], col=col, bevel=0.025, bevel_segs=3
+        "Cabinet_BackBox", pts_back, y0=-0.16, y1=0.38, z_center=0.94, mat=mats["wood_main"], col=col, bevel=0.025, bevel_segs=3
     ))
 
     for side in (-1, 1):
@@ -854,8 +883,8 @@ def build_cabinet_and_bezel(mats, col, root):
         pillar_pts = [
             (sx * 0.72, 0.48),
             (sx * 0.85, 0.48),
-            (sx * 0.90, 1.32),
-            (sx * 0.72, 1.32),
+            (sx * 0.90, 1.38),
+            (sx * 0.72, 1.38),
         ]
         if side == -1:
             pillar_pts = pillar_pts[::-1]
@@ -865,42 +894,36 @@ def build_cabinet_and_bezel(mats, col, root):
 
     cornice_pts = make_rounded_rect_loop(1.98, 0.165, 0.065, segs=6)
     upper_parts.append(create_extruded_profile(
-        "Cabinet_Cornice", cornice_pts, y0=-0.435, y1=0.39, z_center=1.355, mat=mats["wood_light"], col=col, bevel=0.020, bevel_segs=3
+        "Cabinet_Cornice", cornice_pts, y0=-0.435, y1=0.39, z_center=1.415, mat=mats["wood_light"], col=col, bevel=0.020, bevel_segs=3
     ))
 
     trim_pts = make_rounded_rect_loop(1.86, 0.045, 0.015, segs=4)
     upper_parts.append(create_extruded_profile(
-        "Cabinet_CorniceTrim", trim_pts, y0=-0.425, y1=0.37, z_center=1.27, mat=mats["wood_dark"], col=col, bevel=0.008, bevel_segs=2
+        "Cabinet_CorniceTrim", trim_pts, y0=-0.425, y1=0.37, z_center=1.33, mat=mats["wood_dark"], col=col, bevel=0.008, bevel_segs=2
     ))
 
     for side in (-1, 1):
-        upper_parts.append(create_rivet(f"Cornice_RivetRing_{side}", (side * 0.89, -0.432, 1.365), radius=0.042, depth=0.014, mat=mats["metal_dark"], col=col))
-        upper_parts.append(create_rivet(f"Cornice_Rivet_{side}", (side * 0.89, -0.440, 1.365), radius=0.030, depth=0.022, mat=mats["metal_pewter"], col=col))
+        upper_parts.append(create_rivet(f"Cornice_RivetRing_{side}", (side * 0.89, -0.432, 1.425), radius=0.042, depth=0.014, mat=mats["metal_dark"], col=col))
+        upper_parts.append(create_rivet(f"Cornice_Rivet_{side}", (side * 0.89, -0.440, 1.425), radius=0.030, depth=0.022, mat=mats["metal_pewter"], col=col))
 
     objs_out["Cabinet_Upper"] = join_objects(upper_parts, "Cabinet_Upper", col, parent=root, origin=(0, 0, 0))
 
-    # --- C. Teal Metal Bezel Plate & 4 Corner Rivets ---
+    # --- C. Teal Metal Bezel Plate (wide uniform border for vintage marquee light bulbs!) ---
     bezel_teal_parts = []
-    teal_outer = make_rounded_rect_loop(1.54, 0.84, 0.10, segs=8)
-    teal_inner = make_rounded_rect_loop(1.32, 0.66, 0.08, segs=8)
+    teal_outer = make_rounded_rect_loop(1.58, 0.88, 0.10, segs=8)
+    teal_inner = make_rounded_rect_loop(1.30, 0.65, 0.08, segs=8)
     bezel_teal_parts.append(create_hollow_frame(
         "Bezel_TealPlate", teal_outer, teal_inner, y0=-0.432, y1=-0.34, z_center=0.89, mat=mats["bezel_teal"], col=col, bevel=0.016, bevel_segs=3
     ))
-
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            bezel_teal_parts.append(create_rivet(
-                f"Teal_Rivet_{sx}_{sz}", (sx * 0.705, -0.436, 0.89 + sz * 0.355), radius=0.021, depth=0.015, mat=mats["metal_pewter"], col=col
-            ))
 
     objs_out["Bezel_Teal"] = join_objects(bezel_teal_parts, "Bezel_Teal", col, parent=root, origin=(0, 0, 0))
 
     # --- D. Gold Inner Window Frame, Payline Pointers & Dark Interior Cavity ---
     gold_parts = []
-    gold_outer = make_rounded_rect_loop(1.38, 0.72, 0.09, segs=8)
-    gold_inner = make_rounded_rect_loop(1.24, 0.61, 0.07, segs=8)
+    gold_outer = make_rounded_rect_loop(1.35, 0.69, 0.085, segs=8)
+    gold_inner = make_rounded_rect_loop(1.24, 0.60, 0.068, segs=8)
     gold_parts.append(create_hollow_frame(
-        "Bezel_GoldRim", gold_outer, gold_inner, y0=-0.452, y1=-0.26, z_center=0.89, mat=mats["bezel_gold"], col=col, bevel=0.018, bevel_segs=3
+        "Bezel_GoldRim", gold_outer, gold_inner, y0=-0.452, y1=-0.26, z_center=0.89, mat=mats["bezel_gold"], col=col, bevel=0.016, bevel_segs=3
     ))
 
     gold_parts.append(create_extruded_profile(
@@ -1073,18 +1096,19 @@ def build_header_and_text(mats, col, root):
     objs_out = {}
 
     # --- A. Arched Wooden Headboard & Layered Sign Plaque ---
+    # Raised +0.06m so the full top marquee bulb row on the teal bezel has clean breathing room,
+    # and the arched rim above the sign has a generous band for 7 arched arcade marquee bulbs!
+    dz_hdr = 0.060
     arch_parts = []
     arch_pts = []
     n_arc = 28
-    # Keep arch peak at Z = 1.80 so the frog's full face & open smile sit cleanly atop/in front!
     for i in range(n_arc + 1):
         a = (i / n_arc) * math.pi
-        x = 0.65 * math.cos(a)
-        bump = 0.026 * math.exp(-((abs(x) - 0.37) / 0.072) ** 2)
-        z = 1.40 + 0.395 * math.sin(a) + bump
+        x = 0.66 * math.cos(a)
+        z = (1.40 + dz_hdr) + 0.455 * math.sin(a)
         arch_pts.append((x, z))
-    arch_pts.append((-0.65, 1.32))
-    arch_pts.append((0.65, 1.32))
+    arch_pts.append((-0.66, 1.38))
+    arch_pts.append((0.66, 1.38))
 
     arch_parts.append(create_extruded_profile(
         "Header_ArchBoard", arch_pts, y0=-0.42, y1=0.14, z_center=0.0, mat=mats["wood_main"], col=col, bevel=0.022, bevel_segs=3
@@ -1093,42 +1117,41 @@ def build_header_and_text(mats, col, root):
     rim_outer, rim_inner = [], []
     for i in range(n_arc + 1):
         a = (i / n_arc) * math.pi
-        x = 0.63 * math.cos(a)
-        bump = 0.024 * math.exp(-((abs(x) - 0.37) / 0.072) ** 2)
-        z = 1.41 + 0.388 * math.sin(a) + bump
+        x = 0.64 * math.cos(a)
+        z = (1.41 + dz_hdr) + 0.445 * math.sin(a)
         rim_outer.append((x, z))
     for i in range(n_arc, -1, -1):
         a = (i / n_arc) * math.pi
-        x = 0.55 * math.cos(a)
-        z = 1.40 + 0.325 * math.sin(a)
+        x = 0.54 * math.cos(a)
+        z = (1.40 + dz_hdr) + 0.345 * math.sin(a)
         rim_inner.append((x, z))
     arch_parts.append(create_extruded_profile(
         "Header_ArchRim", rim_outer + rim_inner, y0=-0.445, y1=-0.38, z_center=0.0, mat=mats["wood_light"], col=col, bevel=0.012, bevel_segs=2
     ))
 
-    # Front carved signboard outer wooden plaque (generous height for crisp arched 3D text!)
+    # Front carved signboard outer wooden plaque
     sign_pts = []
     for i in range(13):
         t = i / 12.0
-        x = -0.60 + 1.20 * t
-        z = 1.285 - 0.012 * math.cos(math.pi * (t - 0.5) * 2.0)
+        x = -0.58 + 1.16 * t
+        z = (1.292 + dz_hdr) - 0.010 * math.cos(math.pi * (t - 0.5) * 2.0)
         sign_pts.append((x, z))
     sign_pts.extend([
-        (0.675, 1.32),
-        (0.695, 1.41),
-        (0.680, 1.50),
-        (0.600, 1.54),
+        (0.660, 1.33 + dz_hdr),
+        (0.680, 1.42 + dz_hdr),
+        (0.665, 1.51 + dz_hdr),
+        (0.585, 1.55 + dz_hdr),
     ])
     for i in range(17):
         t = i / 16.0
-        x = 0.57 - 1.14 * t
-        z = 1.605 + 0.115 * math.cos(math.pi * (t - 0.5))
+        x = 0.55 - 1.10 * t
+        z = (1.610 + dz_hdr) + 0.115 * math.cos(math.pi * (t - 0.5))
         sign_pts.append((x, z))
     sign_pts.extend([
-        (-0.600, 1.54),
-        (-0.680, 1.50),
-        (-0.695, 1.41),
-        (-0.675, 1.32),
+        (-0.585, 1.55 + dz_hdr),
+        (-0.665, 1.51 + dz_hdr),
+        (-0.680, 1.42 + dz_hdr),
+        (-0.660, 1.33 + dz_hdr),
     ])
     arch_parts.append(create_extruded_profile(
         "Header_SignOuter", sign_pts, y0=-0.482, y1=-0.40, z_center=0.0, mat=mats["wood_light"], col=col, bevel=0.016, bevel_segs=3
@@ -1137,26 +1160,26 @@ def build_header_and_text(mats, col, root):
     dark_sign_pts = []
     for i in range(11):
         t = i / 10.0
-        x = -0.53 + 1.06 * t
-        dark_sign_pts.append((x, 1.322))
-    dark_sign_pts.extend([(0.560, 1.38), (0.560, 1.51)])
+        x = -0.51 + 1.02 * t
+        dark_sign_pts.append((x, 1.330 + dz_hdr))
+    dark_sign_pts.extend([(0.545, 1.39 + dz_hdr), (0.545, 1.52 + dz_hdr)])
     for i in range(15):
         t = i / 14.0
-        x = 0.525 - 1.05 * t
-        z = 1.580 + 0.100 * math.cos(math.pi * (t - 0.5))
+        x = 0.51 - 1.02 * t
+        z = (1.585 + dz_hdr) + 0.100 * math.cos(math.pi * (t - 0.5))
         dark_sign_pts.append((x, z))
-    dark_sign_pts.extend([(-0.560, 1.51), (-0.560, 1.38)])
+    dark_sign_pts.extend([(-0.545, 1.52 + dz_hdr), (-0.545, 1.39 + dz_hdr)])
     arch_parts.append(create_extruded_profile(
         "Header_SignInner", dark_sign_pts, y0=-0.495, y1=-0.44, z_center=0.0, mat=mats["wood_dark"], col=col, bevel=0.008, bevel_segs=2
     ))
 
     for side in (-1, 1):
-        arch_parts.append(create_rivet(f"Sign_RivetRing_{side}", (side * 0.625, -0.484, 1.42), radius=0.034, depth=0.010, mat=mats["metal_dark"], col=col))
-        arch_parts.append(create_rivet(f"Sign_Rivet_{side}", (side * 0.625, -0.490, 1.42), radius=0.023, depth=0.018, mat=mats["metal_pewter"], col=col))
+        arch_parts.append(create_rivet(f"Sign_RivetRing_{side}", (side * 0.610, -0.484, 1.43 + dz_hdr), radius=0.034, depth=0.010, mat=mats["metal_dark"], col=col))
+        arch_parts.append(create_rivet(f"Sign_Rivet_{side}", (side * 0.610, -0.490, 1.43 + dz_hdr), radius=0.023, depth=0.018, mat=mats["metal_pewter"], col=col))
 
     objs_out["Header_Arch"] = join_objects(arch_parts, "Header_Arch", col, parent=root, origin=(0, 0, 0))
 
-    # --- B. Crisp Rounded-Bold 3D Depth Text ("FLING FROG" & "FRENZY") ---
+    # --- B. Crisp Rounded-Bold 3D Depth Text ("FROG" & "SLOTS") ---
     font_path = FONT_ARIAL_ROUNDED if os.path.exists(FONT_ARIAL_ROUNDED) else FONT_SUPER_FROG
     font = bpy.data.fonts.load(font_path)
 
@@ -1208,40 +1231,144 @@ def build_header_and_text(mats, col, root):
         bpy.ops.object.select_all(action="DESELECT")
         return mesh_obj
 
-    # "FLING FROG" — chunky arched lime-green 3D letters + thick dark espresso 3D outline backing!
+    # "FROG" — chunky arched lime-green 3D letters + thick dark espresso 3D outline backing!
     ff_front = make_3d_text_mesh(
-        "Text_FF_Front", "FLING FROG", size=0.158, extrude=0.024, bevel_depth=0.0055, offset=0.0025,
-        y_pos=-0.538, z_pos=1.568, mat=mats["text_green"], curve_radius=1.50, space_char=1.01, space_word=0.72
+        "Text_Frog_Front", "FROG", size=0.195, extrude=0.026, bevel_depth=0.006, offset=0.003,
+        y_pos=-0.540, z_pos=1.592 + dz_hdr, mat=mats["text_green"], curve_radius=1.65, space_char=1.06
     )
     ff_back = make_3d_text_mesh(
-        "Text_FF_Back", "FLING FROG", size=0.158, extrude=0.028, bevel_depth=0.0045, offset=0.0115,
-        y_pos=-0.514, z_pos=1.568, mat=mats["text_outline"], curve_radius=1.50, space_char=1.01, space_word=0.72
+        "Text_Frog_Back", "FROG", size=0.195, extrude=0.030, bevel_depth=0.005, offset=0.013,
+        y_pos=-0.514, z_pos=1.592 + dz_hdr, mat=mats["text_outline"], curve_radius=1.65, space_char=1.06
     )
-    objs_out["Text_FlingFrog"] = join_objects([ff_front, ff_back], "Text_FlingFrog", col, parent=root, origin=(0, -0.52, 1.56))
+    objs_out["Text_Frog"] = join_objects([ff_front, ff_back], "Text_Frog", col, parent=root, origin=(0, -0.52, 1.59 + dz_hdr))
 
-    # "FRENZY" — warm cream chunky beveled 3D letters + dark brown 3D backing + 4 leaf droplets!
+    # "SLOTS" — warm cream chunky beveled 3D letters + dark brown 3D backing + 4 leaf droplets!
     fr_front = make_3d_text_mesh(
-        "Text_FR_Front", "FRENZY", size=0.120, extrude=0.020, bevel_depth=0.0045, offset=0.002,
-        y_pos=-0.532, z_pos=1.404, mat=mats["text_cream"], curve_radius=2.8, space_char=1.06
+        "Text_Slots_Front", "SLOTS", size=0.132, extrude=0.022, bevel_depth=0.005, offset=0.0025,
+        y_pos=-0.534, z_pos=1.412 + dz_hdr, mat=mats["text_cream"], curve_radius=2.8, space_char=1.08
     )
     fr_back = make_3d_text_mesh(
-        "Text_FR_Back", "FRENZY", size=0.120, extrude=0.024, bevel_depth=0.0038, offset=0.010,
-        y_pos=-0.510, z_pos=1.404, mat=mats["text_outline"], curve_radius=2.8, space_char=1.06
+        "Text_Slots_Back", "SLOTS", size=0.132, extrude=0.026, bevel_depth=0.004, offset=0.011,
+        y_pos=-0.510, z_pos=1.412 + dz_hdr, mat=mats["text_outline"], curve_radius=2.8, space_char=1.08
     )
-    frenzy_parts = [fr_front, fr_back]
+    slots_parts = [fr_front, fr_back]
 
     for side in (-1, 1):
-        frenzy_parts.append(create_ellipsoid(
-            f"SignLeaf_A_{side}", (side * 0.395, -0.516, 1.425),
-            (0.046, 0.020, 0.017), rot=(0, side * 0.58, 0), mat=mats["text_green"], col=col, u_seg=16, v_seg=12
+        slots_parts.append(create_ellipsoid(
+            f"SignLeaf_A_{side}", (side * 0.375, -0.516, 1.434 + dz_hdr),
+            (0.048, 0.020, 0.018), rot=(0, side * 0.58, 0), mat=mats["text_green"], col=col, u_seg=16, v_seg=12
         ))
-        frenzy_parts.append(create_ellipsoid(
-            f"SignLeaf_B_{side}", (side * 0.415, -0.516, 1.384),
-            (0.056, 0.020, 0.016), rot=(0, side * -0.15, 0), mat=mats["lily_green"], col=col, u_seg=16, v_seg=12
+        slots_parts.append(create_ellipsoid(
+            f"SignLeaf_B_{side}", (side * 0.398, -0.516, 1.392 + dz_hdr),
+            (0.058, 0.020, 0.016), rot=(0, side * -0.15, 0), mat=mats["lily_green"], col=col, u_seg=16, v_seg=12
         ))
 
-    objs_out["Text_Frenzy"] = join_objects(frenzy_parts, "Text_Frenzy", col, parent=root, origin=(0, -0.52, 1.40))
+    objs_out["Text_Slots"] = join_objects(slots_parts, "Text_Slots", col, parent=root, origin=(0, -0.52, 1.41 + dz_hdr))
     return objs_out
+
+
+# ==============================================================================
+# PART 4B: OLD-FASHIONED ARCADE MARQUEE LIGHT BULBS (INDIVIDUAL CODE-CONTROLLABLE NODES!)
+# ==============================================================================
+
+def build_arcade_bulbs(mats, col, root):
+    """Build vintage round carnival/arcade bulbs in antique brass sockets around the front edge.
+
+    Structure for easy code illumination (chasing lights, win strobe, jackpot):
+      - `Marquee_Sockets` : single merged static mesh of antique brass sockets
+      - `Marquee_Bulbs`   : Empty parent holding individual bulb glass meshes in exact perimeter order:
+          Bulb_00 .. Bulb_21 : clockwise loop around the teal bezel perimeter (starting top-left)
+          Bulb_22 .. Bulb_28 : left-to-right arc along the top wooden arch crest
+        Each bulb's origin is at its glass sphere center so you can both animate
+        `bulb.material.emissive` / `emissiveIntensity` AND attach glow sprites directly!
+    """
+    bulbs_root = bpy.data.objects.new("Marquee_Bulbs", None)
+    bulbs_root.empty_display_type = "PLAIN_AXES"
+    bulbs_root.empty_display_size = 0.08
+    bulbs_root.parent = root
+    link_obj(bulbs_root, col)
+
+    # 1. Compute bulb positions: (x, y_surface, z)
+    bulb_positions = []
+
+    # --- Loop around the teal bezel border (clockwise starting top-left!) ---
+    bx = 0.735
+    z_top = 1.282
+    z_bot = 0.498
+    y_bezel = -0.432
+
+    # Top edge: 8 bulbs left -> right (includes top-left & top-right corners)
+    for i in range(8):
+        t = i / 7.0
+        bulb_positions.append((-bx + 2.0 * bx * t, y_bezel, z_top))
+    # Right edge: 3 middle bulbs top -> bottom
+    for i in range(1, 4):
+        t = i / 4.0
+        bulb_positions.append((bx, y_bezel, z_top - (z_top - z_bot) * t))
+    # Bottom edge: 8 bulbs right -> left (includes bottom-right & bottom-left corners)
+    for i in range(8):
+        t = i / 7.0
+        bulb_positions.append((bx - 2.0 * bx * t, y_bezel, z_bot))
+    # Left edge: 3 middle bulbs bottom -> top
+    for i in range(1, 4):
+        t = i / 4.0
+        bulb_positions.append((-bx, y_bezel, z_bot + (z_top - z_bot) * t))
+
+    # --- 7 bulbs arching left -> right along the raised top wooden arch crest ---
+    dz_hdr = 0.060
+    y_arch = -0.445
+    for i in range(7):
+        # Angle from 158 deg (left) down to 22 deg (right)
+        a = math.radians(156.0 - (132.0 * i / 6.0))
+        ax = 0.592 * math.cos(a)
+        az = (1.408 + dz_hdr) + 0.398 * math.sin(a)
+        bulb_positions.append((ax, y_arch, az))
+
+    socket_parts = []
+    bulb_objs = []
+
+    for idx, (px, py, pz) in enumerate(bulb_positions):
+        # Antique brass stepped socket collar sitting flush against surface (facing -Y)
+        bm_s = bmesh.new()
+        bmesh.ops.create_cone(
+            bm_s, cap_ends=True, cap_tris=False, segments=16,
+            radius1=0.029, radius2=0.024, depth=0.018
+        )
+        # Rotate Z axis -> -Y axis
+        bmesh.ops.rotate(bm_s, verts=bm_s.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi * 0.5, 3, "X"))
+        m_s = bpy.data.meshes.new(f"_Socket_{idx:02d}")
+        bm_s.to_mesh(m_s)
+        bm_s.free()
+        sock = bpy.data.objects.new(f"_Socket_{idx:02d}", m_s)
+        sock.location = Vector((px, py - 0.008, pz))
+        link_obj(sock, col)
+        assign_material(sock, mats["bulb_socket"])
+        add_bevel(sock, bevel_width=0.003, segments=2)
+        socket_parts.append(sock)
+
+        # Vintage round frosted marquee glass globe (origin centered at globe center!)
+        globe_loc = Vector((px, py - 0.032, pz))
+        bm_g = bmesh.new()
+        bmesh.ops.create_uvsphere(bm_g, u_segments=16, v_segments=12, radius=0.0235)
+        # Subtle classic G40 bulb elongation toward -Y (front)
+        for v in bm_g.verts:
+            if v.co.y < 0:
+                v.co.y *= 1.15
+            else:
+                v.co.y *= 0.92
+        m_g = bpy.data.meshes.new(f"Bulb_{idx:02d}")
+        bm_g.to_mesh(m_g)
+        bm_g.free()
+        bulb = bpy.data.objects.new(f"Bulb_{idx:02d}", m_g)
+        bulb.location = globe_loc
+        bulb.parent = bulbs_root
+        link_obj(bulb, col)
+        assign_material(bulb, mats["bulb_glass"])
+        set_smooth(bulb)
+        bulb_objs.append(bulb)
+
+    sockets_mesh = join_objects(socket_parts, "Marquee_Sockets", col, parent=root, origin=(0, 0, 0))
+    return bulbs_root, bulb_objs, sockets_mesh
 
 
 # ==============================================================================
@@ -1718,18 +1845,38 @@ def main():
 
     mats = create_materials()
 
-    # 9 symbols per wheel: index 4 is DEAD CENTER (V=0.500), index 5 is TOP, index 3 is BOTTOM!
-    left_syms   = ["star", "fish", "dragonfly", "clover", "frog", "lotus", "beetle", "star", "fish"]
-    center_syms = ["lotus", "beetle", "clover", "fish", "frog", "dragonfly", "star", "clover", "lotus"]
-    right_syms  = ["dragonfly", "lotus", "fish", "beetle", "frog", "star", "clover", "dragonfly", "fish"]
+    # Load game-matched PNG reel strips generated by scripts/generate-reel-strips.mjs
+    manifest_path = os.path.join(ART_DIR, "reel-strips.json")
+    if os.path.exists(manifest_path):
+        with open(manifest_path, "r") as f:
+            manifest = json.load(f)
+        slots_per_rev = manifest.get("slotsPerRevolution", 9)
 
-    img_l = build_wheel_strip_image("Wheel_Left_Tex", left_syms)
-    img_c = build_wheel_strip_image("Wheel_Center_Tex", center_syms)
-    img_r = build_wheel_strip_image("Wheel_Right_Tex", right_syms)
+        def load_strip(reel_key, img_name):
+            info = manifest["reels"][reel_key]
+            p = os.path.join(ART_DIR, info["file"])
+            bimg = bpy.data.images.load(p, check_existing=True)
+            bimg.name = img_name
+            bimg.pack()
+            return bimg, info["count"]
 
-    mat_wl = make_wheel_material("Mat_Wheel_Left", img_l)
-    mat_wc = make_wheel_material("Mat_Wheel_Center", img_c)
-    mat_wr = make_wheel_material("Mat_Wheel_Right", img_r)
+        img_l, cnt_l = load_strip("mode", "Wheel_Left_Tex")
+        img_c, cnt_c = load_strip("sky", "Wheel_Center_Tex")
+        img_r, cnt_r = load_strip("twist", "Wheel_Right_Tex")
+
+        mat_wl = make_wheel_material("Mat_Wheel_Left",   img_l, face_count=cnt_l, slots_per_rev=slots_per_rev, center_index=0)
+        mat_wc = make_wheel_material("Mat_Wheel_Center", img_c, face_count=cnt_c, slots_per_rev=slots_per_rev, center_index=0)
+        mat_wr = make_wheel_material("Mat_Wheel_Right",  img_r, face_count=cnt_r, slots_per_rev=slots_per_rev, center_index=0)
+    else:
+        left_syms   = ["star", "fish", "dragonfly", "clover", "frog", "lotus", "beetle", "star", "fish"]
+        center_syms = ["lotus", "beetle", "clover", "fish", "frog", "dragonfly", "star", "clover", "lotus"]
+        right_syms  = ["dragonfly", "lotus", "fish", "beetle", "frog", "star", "clover", "dragonfly", "fish"]
+        img_l = build_wheel_strip_image("Wheel_Left_Tex", left_syms)
+        img_c = build_wheel_strip_image("Wheel_Center_Tex", center_syms)
+        img_r = build_wheel_strip_image("Wheel_Right_Tex", right_syms)
+        mat_wl = make_wheel_material("Mat_Wheel_Left", img_l)
+        mat_wc = make_wheel_material("Mat_Wheel_Center", img_c)
+        mat_wr = make_wheel_material("Mat_Wheel_Right", img_r)
 
     build_cabinet_and_bezel(mats, col_machine, root)
 
@@ -1744,7 +1891,7 @@ def main():
     lever = create_lever(mats, col_machine, root)
 
     build_header_and_text(mats, col_machine, root)
-    build_base_emblem(mats, col_machine, root)
+    build_arcade_bulbs(mats, col_machine, root)
 
     individual_tracks, demo_tracks = setup_animations([w_left, w_center, w_right], lever)
 

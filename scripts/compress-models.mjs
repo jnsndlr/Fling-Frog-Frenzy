@@ -14,6 +14,8 @@ import sharp from 'sharp';
 const SRC = 'art', OUT = 'public', TEXTURE_SIZE = 1024;
 // Smaller caps for models that are small on screen: less to decode and upload to the GPU.
 // `slots` limits a cap to matching texture slots (e.g. keep the frog's colour map sharp for the shop).
+// The slot's reel strips are tall and narrow (up to 512x7680): the usual box would squash them unreadable.
+const MAX_SIZE = { 'slot-machine': 8192 };
 const CAPS = {
   'bass': [{ size: 512 }], 'lava-bass': [{ size: 512 }],
   'hawk': [{ size: 512 }], 'lava-hawk': [{ size: 512 }],
@@ -34,7 +36,7 @@ for (const file of readdirSync(SRC).filter(f => f.endsWith('.glb'))) {
     dedup(),
     prune({ keepLeaves: true, keepAttributes: false }),
     resample(),
-    textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [TEXTURE_SIZE, TEXTURE_SIZE] }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', resize: Array(2).fill(MAX_SIZE[basename(file, '.glb')] ?? TEXTURE_SIZE) }),
     ...(CAPS[basename(file, '.glb')] ?? []).map(c => textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [c.size, c.size], slots: c.slots })),
     meshopt({ encoder: MeshoptEncoder, level: 'medium' }),
   );

@@ -16,7 +16,8 @@
 // Payout: the match's coin payouts are multiplied by the rarest result on the reels
 // (Common ×1, Spicy ×1.5, Nasty ×2; RARITY in Modifiers.js). A named combo (Jackpots.js) adds
 // its bonus on top and lends the payout its name.
-// Respin: once per match, hold one reel and respin the others for RESPIN_COST coins.
+// Respin: hold up to one reel and respin the others for RESPIN_COST coins, as often as you can
+// pay before Play. A challenge link's roll can't be respun.
 // Online: the host rolls; friends get the finished result and only play the animation.
 // ==============================================================================
 import { TWISTS, SKIES as SKY_MODS, RARITY, twistById, clashes } from './Modifiers.js';
@@ -111,22 +112,22 @@ export function payoutOf(result) {
 export const twistIdsOf = (result) => result?.mode === 'classic' && !result.twist ? ['eruption']
   : [result?.sky, result?.twist].filter(id => id && id !== 'clear' && twistById(id));
 
-/** One match's slot: the current result, and whether the respin has been used. */
+/** One match's slot: the current result and the reel held for the last respin. */
 export class SlotState {
   constructor() { this.reset(); }
-  reset() { this.result = null; this.respinUsed = false; this.hold = null; }
+  reset() { this.result = null; this.hold = null; }
   /** Debug: the next pull lands on `rig` ({ sky, twist }), once. */
   rigNext(rig) { this.rig = rig; }
   spin(rand) {
     this.result = this.rig ? { mode: modeLock ?? 'classic', ...this.rig } : roll({ rand });
-    this.rig = null; this.respinUsed = false; this.hold = null;
+    this.rig = null; this.hold = null;
     return this.result;
   }
-  canRespin(coins) { return !!this.result && !this.respinUsed && coins >= RESPIN_COST; }
+  canRespin(coins) { return !!this.result && coins >= RESPIN_COST; }
   /** Hold `hold` (a reel id, or null to respin everything) and roll the rest. Caller charges the coins. */
   respin(hold, rand) {
     this.result = roll({ keep: this.result, hold, rand });
-    this.respinUsed = true; this.hold = hold;
+    this.hold = hold;
     return this.result;
   }
   get payout() { return payoutOf(this.result); }

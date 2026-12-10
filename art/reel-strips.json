@@ -1,0 +1,320 @@
+{
+  "tileWidth": 512,
+  "tileHeight": 320,
+  "slotsPerRevolution": 9,
+  "notes": "In Three.js (flipY=false), set tex.repeat.y = slotsPerRevolution / faces.length and wrapT = RepeatWrapping. To center face index i at rotation.x = 0: offset.y = (i + 0.5) / faces.length - 0.5 * (slotsPerRevolution / faces.length) [top-down PNG].",
+  "reels": {
+    "mode": {
+      "file": "reel-mode.png",
+      "count": 6,
+      "faces": [
+        {
+          "index": 0,
+          "id": "classic",
+          "name": "Classic",
+          "rarity": "common"
+        },
+        {
+          "index": 1,
+          "id": "king",
+          "name": "King of the Pad",
+          "rarity": "common"
+        },
+        {
+          "index": 2,
+          "id": "toad",
+          "name": "Toad Plague",
+          "rarity": "common"
+        },
+        {
+          "index": 3,
+          "id": "stash",
+          "name": "Stash Smash",
+          "rarity": "common"
+        },
+        {
+          "index": 4,
+          "id": "potato",
+          "name": "Hawk-Potato",
+          "rarity": "common"
+        },
+        {
+          "index": 5,
+          "id": "rally",
+          "name": "Lily Rally",
+          "rarity": "common"
+        }
+      ]
+    },
+    "sky": {
+      "file": "reel-sky.png",
+      "count": 19,
+      "faces": [
+        {
+          "index": 0,
+          "id": "clear",
+          "name": "Clear Skies",
+          "rarity": "common"
+        },
+        {
+          "index": 1,
+          "id": "night",
+          "name": "Night",
+          "rarity": "spicy"
+        },
+        {
+          "index": 2,
+          "id": "fog",
+          "name": "Fog",
+          "rarity": "spicy"
+        },
+        {
+          "index": 3,
+          "id": "wind",
+          "name": "Wind",
+          "rarity": "common"
+        },
+        {
+          "index": 4,
+          "id": "storm",
+          "name": "Thunderstorm",
+          "rarity": "spicy"
+        },
+        {
+          "index": 5,
+          "id": "electricStorm",
+          "name": "Electric Storm",
+          "rarity": "nasty"
+        },
+        {
+          "index": 6,
+          "id": "goldenHour",
+          "name": "Golden Hour",
+          "rarity": "common"
+        },
+        {
+          "index": 7,
+          "id": "bloodMoon",
+          "name": "Blood Moon",
+          "rarity": "nasty"
+        },
+        {
+          "index": 8,
+          "id": "foggyNight",
+          "name": "Foggy Night",
+          "rarity": "nasty"
+        },
+        {
+          "index": 9,
+          "id": "nightStorm",
+          "name": "Night Storm",
+          "rarity": "nasty"
+        },
+        {
+          "index": 10,
+          "id": "downpour",
+          "name": "Downpour",
+          "rarity": "nasty"
+        },
+        {
+          "index": 11,
+          "id": "squall",
+          "name": "Squall",
+          "rarity": "nasty"
+        },
+        {
+          "index": 12,
+          "id": "howlingNight",
+          "name": "Howling Night",
+          "rarity": "spicy"
+        },
+        {
+          "index": 13,
+          "id": "ghostWind",
+          "name": "Ghost Wind",
+          "rarity": "nasty"
+        },
+        {
+          "index": 14,
+          "id": "mistyMorning",
+          "name": "Misty Morning",
+          "rarity": "spicy"
+        },
+        {
+          "index": 15,
+          "id": "harvestBreeze",
+          "name": "Harvest Breeze",
+          "rarity": "spicy"
+        },
+        {
+          "index": 16,
+          "id": "bloodStorm",
+          "name": "Blood Storm",
+          "rarity": "nasty"
+        },
+        {
+          "index": 17,
+          "id": "wildfire",
+          "name": "Wildfire",
+          "rarity": "nasty"
+        },
+        {
+          "index": 18,
+          "id": "deadOfNight",
+          "name": "Dead of Night",
+          "rarity": "nasty"
+        }
+      ]
+    },
+    "twist": {
+      "file": "reel-twist.png",
+      "count": 24,
+      "faces": [
+        {
+          "index": 0,
+          "id": "lowGravity",
+          "name": "Low Gravity",
+          "rarity": "common"
+        },
+        {
+          "index": 1,
+          "id": "heavyGravity",
+          "name": "Heavy Gravity",
+          "rarity": "spicy"
+        },
+        {
+          "index": 2,
+          "id": "bouncyPads",
+          "name": "Bouncy Pads",
+          "rarity": "common"
+        },
+        {
+          "index": 3,
+          "id": "tinyPads",
+          "name": "Tiny Pads",
+          "rarity": "spicy"
+        },
+        {
+          "index": 4,
+          "id": "swarm",
+          "name": "Swarm",
+          "rarity": "common"
+        },
+        {
+          "index": 5,
+          "id": "powerFrenzy",
+          "name": "Power-up Frenzy",
+          "rarity": "common"
+        },
+        {
+          "index": 6,
+          "id": "doubleBass",
+          "name": "Double Bass",
+          "rarity": "nasty"
+        },
+        {
+          "index": 7,
+          "id": "hawkSeason",
+          "name": "Hawk Season",
+          "rarity": "nasty"
+        },
+        {
+          "index": 8,
+          "id": "peacefulPond",
+          "name": "Peaceful Pond",
+          "rarity": "common"
+        },
+        {
+          "index": 9,
+          "id": "glassJaw",
+          "name": "Glass Jaw",
+          "rarity": "spicy"
+        },
+        {
+          "index": 10,
+          "id": "fatFrogs",
+          "name": "Fat Frogs",
+          "rarity": "spicy"
+        },
+        {
+          "index": 11,
+          "id": "bugRain",
+          "name": "Bug Rain",
+          "rarity": "common"
+        },
+        {
+          "index": 12,
+          "id": "skittish",
+          "name": "Skittish Bugs",
+          "rarity": "common"
+        },
+        {
+          "index": 13,
+          "id": "drifting",
+          "name": "Drifting Pads",
+          "rarity": "common"
+        },
+        {
+          "index": 14,
+          "id": "whirlStorm",
+          "name": "Whirlpool Storm",
+          "rarity": "nasty"
+        },
+        {
+          "index": 15,
+          "id": "snakeParty",
+          "name": "Snake Party",
+          "rarity": "spicy"
+        },
+        {
+          "index": 16,
+          "id": "noPuff",
+          "name": "No Puff",
+          "rarity": "spicy"
+        },
+        {
+          "index": 17,
+          "id": "puffParty",
+          "name": "Puff Party",
+          "rarity": "common"
+        },
+        {
+          "index": 18,
+          "id": "frozenPond",
+          "name": "Frozen Pond",
+          "rarity": "nasty"
+        },
+        {
+          "index": 19,
+          "id": "hungry",
+          "name": "Hungry",
+          "rarity": "spicy"
+        },
+        {
+          "index": 20,
+          "id": "payback",
+          "name": "Payback",
+          "rarity": "spicy"
+        },
+        {
+          "index": 21,
+          "id": "bigHeads",
+          "name": "Big Heads",
+          "rarity": "common"
+        },
+        {
+          "index": 22,
+          "id": "heatwave",
+          "name": "Heatwave",
+          "rarity": "spicy"
+        },
+        {
+          "index": 23,
+          "id": "eruption",
+          "name": "Eruption",
+          "rarity": "nasty"
+        }
+      ]
+    }
+  }
+}
