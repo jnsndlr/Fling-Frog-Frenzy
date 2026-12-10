@@ -3080,6 +3080,7 @@ window.addEventListener('keydown', (e) => {
 document.querySelectorAll('.tabs .tab').forEach((tab) => tab.addEventListener('click', () => {
   document.querySelectorAll('.tabs .tab').forEach((t) => t.classList.toggle('active', t === tab));
   document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.dataset.panel === tab.dataset.tab));
+  if (tab.dataset.tab === 'round') renderTwistPickers(); // a match can start without anything having drawn them
 }));
 
 // Sliders that drive a value live, with a readout span `<id>Val`.
@@ -3759,7 +3760,7 @@ btnPlayAgain.addEventListener('click', () => {
 const btnRoMenu = document.getElementById('btnRoMenu');
 btnRoMenu.addEventListener('click', () => location.assign(location.pathname)); // back to the title (drops debug ?skipTitle etc.)
 roundLabelEl.textContent = 'R1';
-// Debug: jump straight to round 1, 2 or 3 (Debug tab buttons, or ?round=N on load).
+// Debug: jump straight to round 1, 2 or 3 (Round tab buttons, or ?round=N on load).
 function startAtRound(n) {
   roundNumber = n; exhibition = false; matchDone = false; matchChamps = []; matchShown = false;
   for (const f of scoreFrogs) f.points = 0;
@@ -4193,15 +4194,15 @@ const setup = (() => {
 })();
 const saveSetup = () => { try { localStorage.setItem(SETUP_KEY, JSON.stringify(setup)); } catch { /* storage blocked */ } };
 /**
- * Debug tab modifier chips: toggle the live set mid-match (testing only; a regular match always
+ * Round tab modifier chips (skies and twists): toggle the live set mid-match (testing only; a regular match always
  * rolls its rules on the slot). Online, only the host's set counts.
  */
 const SKY_ICON = { night: '🌙', fog: '🌫️', wind: '💨', storm: '⛈️', electricStorm: '⚡', goldenHour: '🌅', bloodMoon: '🩸' };
-function renderTwistChips(el) {
+function renderTwistChips(el, kind) {
   if (!el) return;
   const on = twists.ids;
   el.innerHTML = '';
-  for (const t of MODIFIERS) {
+  for (const t of MODIFIERS.filter(m => (m.kind === 'sky') === (kind === 'sky'))) {
     const b = document.createElement('button');
     const isOn = on.includes(t.id);
     b.textContent = (t.kind === 'sky' ? partsOf(t.id).map(p => SKY_ICON[p]).join('') + ' ' : '') + t.name;
@@ -4218,7 +4219,8 @@ function renderTwistChips(el) {
   }
 }
 function renderTwistPickers() {
-  renderTwistChips(document.getElementById('debugTwists'));
+  renderTwistChips(document.getElementById('debugSkies'), 'sky');
+  renderTwistChips(document.getElementById('debugTwists'), 'twist');
 }
 /** Mode picker (Round Setup and the host's lobby): Pond Slots ('random'), or one mode played plain. */
 function renderModePicker(id, redraw) {
@@ -4736,7 +4738,7 @@ net.on('start', (m) => {
   for (const b of rivals.bots) b.human = true; // no local AI: every frog follows the host
   frogBurn.start = () => {}; // fire follows the host's burning flag (see applyPuppet)
 });
-// The host flipped a twist mid-match (Debug tab): play by the same rules.
+// The host flipped a twist mid-match (Round tab): play by the same rules.
 net.on('twists', (m) => {
   if (net.role !== 'client' || !Array.isArray(m.ids)) return;
   twists.set(m.ids);

@@ -565,9 +565,10 @@
     }
     input[type="range"] { width: 100%; accent-color: #8ee639; }
     .tabs { display: flex; gap: 3px; margin: 8px 0 8px; }
-    .tabs .tab { flex: 1; padding: 5px 2px; font-size: 11px; }
+    .tabs .tab { flex: 1 1 auto; min-width: 0; padding: 5px 0; font-size: 10px; }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
+    .tab-panel[data-panel="round"], .tab-panel[data-panel="debug"] { max-height: 55vh; overflow: auto; padding-right: 4px; }
     .tip {
       font-size: 11px;
       color: #8fa095;
@@ -845,6 +846,7 @@
       <button class="tab" data-tab="camera">Camera</button>
       <button class="tab" data-tab="pond">Pond</button>
       <button class="tab" data-tab="look">Look</button>
+      <button class="tab" data-tab="round">Round</button>
       <button class="tab" data-tab="debug">Debug</button>
     </div>
     <div class="tab-panel active" data-panel="fling">
@@ -939,21 +941,25 @@
       <button id="btnCopyTheme" style="width:100%; margin-top:6px;">Copy theme JSON</button>
       <button id="btnResetTheme" style="width:100%; margin-top:4px;">Reset theme</button>
     </div>
-    <div class="tab-panel" data-panel="debug">
+    <div class="tab-panel" data-panel="round">
       <div style="display:flex; gap:4px; margin-top:4px;">
         <button id="btnStartR1" style="flex:1;">Start R1</button>
         <button id="btnStartR2" style="flex:1;">Start R2</button>
         <button id="btnStartR3" style="flex:1;">Start R3</button>
       </div>
-      <div style="display:flex; gap:4px; margin-top:4px;">
-        <button id="btnWhirlNear" style="flex:1;">Whirlpool near me</button>
-        <button id="btnWhirlRandom" style="flex:1;">Whirlpool random</button>
-      </div>
+      <div style="font-weight:700;margin:8px 0 2px;opacity:.8">Sky (live)</div>
+      <div class="twist-chips mini" id="debugSkies"></div>
       <div style="font-weight:700;margin:8px 0 2px;opacity:.8">Twists (live)</div>
       <div class="twist-chips mini" id="debugTwists"></div>
       <div style="display:flex; gap:4px; margin-top:4px;">
         <select id="debugJackpot" style="flex:1; min-width:0;"></select>
         <button id="btnRigJackpot" style="flex:1;">Rig next pull</button>
+      </div>
+    </div>
+    <div class="tab-panel" data-panel="debug">
+      <div style="display:flex; gap:4px; margin-top:4px;">
+        <button id="btnWhirlNear" style="flex:1;">Whirlpool near me</button>
+        <button id="btnWhirlRandom" style="flex:1;">Whirlpool random</button>
       </div>
       <div style="display:flex; gap:4px; margin-top:4px;">
         <select id="debugAch" style="flex:1; min-width:0;"></select>

@@ -6,7 +6,7 @@
 // or off is just a recompute from the defaults: nothing has to be "undone". A twist that needs
 // to build or tear something down (a second bass) also gets enter(ctx) / exit(ctx) hooks.
 //
-// The slot machine (Slot.js) picks the active set for every match; the Debug tab can toggle
+// The slot machine (Slot.js) picks the active set for every match; the Round tab can toggle
 // them live for testing. Online, the host's set wins (sent with 'start'); everyone applies it locally,
 // so the player, the bots and every friend's frog play by the same rules.
 //
