@@ -289,6 +289,18 @@
     #setup .btn-settings { width: min(230px, 60%); padding: 14px 0; font-size: 22px; background: rgba(4,22,18,0.45); border-color: rgba(120,220,200,0.55); }
     @media (max-width: 720px) { .setup-bot { flex-wrap: wrap; justify-content: center; } .setup-who img { width: 70px; height: 46px; }
       .setup-bot .seg button { width: 64px; font-size: 14px; } .setup-bot b { font-size: 20px; } .setup-bot small { font-size: 15px; } }
+    #setupMode { flex-wrap: wrap; justify-content: center; }
+    /* Phones: modes in two columns, bot count and skill buttons stretch to the card's width. */
+    @media (max-width: 600px) {
+      #setupMode { display: grid; grid-template-columns: 1fr 1fr; width: 100%; border-radius: 24px; }
+      #setupMode button { padding: 11px 6px; }
+      #setupMode button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+      #setupCount, .setup-bot .seg { display: flex; width: 100%; }
+      #setupCount button, .setup-bot .seg button { flex: 1; width: auto; }
+      #setupCount button { font-size: 18px; }
+      .setup-bots { margin-top: 16px; }
+      .setup-bot { flex-direction: column; flex-wrap: nowrap; gap: 6px; padding: 6px 8px 8px; }
+    }
     #online .setup-card { width: min(700px, 100%); position: relative; color: #eef6e4;
       background: linear-gradient(180deg, rgba(22,64,56,0.94), rgba(12,44,40,0.96)); border: 2px solid #b7f24b; border-radius: 40px;
       padding: 26px clamp(18px, 5vw, 56px) 30px;
