@@ -282,7 +282,7 @@ export class Rivals {
 
   /** Keep only the first `count` bots (the rest leave the scene) and give each a skill level. */
   setRoster(count, levels = []) {
-    for (const b of this.bots.splice(count)) b.root.parent?.remove(b.root);
+    for (const b of this.bots.splice(count)) { b.fc.cancelTongue(); b.root.parent?.remove(b.root); } // free the bug it was after
     this.bots.forEach((b, i) => { b.level = levels[i] ?? 'normal'; b.skill = SKILL_LEVELS[b.level] ?? SKILL_LEVELS.normal; });
   }
 
@@ -317,6 +317,7 @@ export class Rivals {
   }
 
   _respawn(b, player) {
+    b.fc.cancelTongue();
     if (b.out) { b.eaten = true; b.respawnT = Infinity; b.root.visible = false; b.padIndex = -1; return; } // Hawk-Potato: out of lives stays out
     if (this.rally?.active) { const r = this.rally.respawnAt(b); if (r) { b.deathX = r.x; b.deathZ = r.z; } } // Lily Rally: back at its last checkpoint
     const pads = this.ctx.lilyPads.pads;
@@ -1197,7 +1198,7 @@ export class Rivals {
       b.squashY += b.squashVel * dt;
       b.stretchZ = THREE.MathUtils.lerp(b.stretchZ, 1, 1 - Math.exp(-12 * dt));
     }
-    if (!b.root.visible) return;
+    if (!b.root.visible) { b.fc.cancelTongue(); return; } // no update while hidden: a dart left running would hold its bug frozen
     const invSq = 1 / Math.sqrt(Math.max(0.5, b.squashY * b.stretchZ));
     b.root.position.copy(b.pos);
     b.root.rotation.set(b.pitch, b.yaw, b.roll, 'YXZ');

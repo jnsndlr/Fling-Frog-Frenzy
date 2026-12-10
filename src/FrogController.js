@@ -518,7 +518,14 @@ export class FrogController {
     this.tonguePin.retractT = 0.0;
   }
 
-  /** Quick one-shot tongue dart to zap a target. */
+  /** Put the tongue away at once. Call when a frog stops being updated (hidden, removed) or is moved by a respawn. */
+  cancelTongue() {
+    this._cancelDart();
+    this._dropCarry();
+    this.tongueAnim.active = this.tonguePin.active = this.tonguePin.retracting = false;
+    this.tonguePin.extend = 0;
+  }
+
   /** A dart cut off before it reached its target tells its caller (e.g. to free the bug). */
   _cancelDart() {
     const a = this.tongueAnim;
