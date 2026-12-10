@@ -176,6 +176,14 @@ export const RALLYB = {
   inW: 4,          // a pad inside the hoop's ring: land there and you're through
   inR: 4.2,        // m from the hoop's centre that counts as inside
   leaderW: 1.0,    // extra pull toward pads near the race leader
+  // Race pace by the skill picked in Round Setup: `think` × the pause between hops, `pull` × the draw of the next
+  // hoop, `stray` × everything that distracts from it (bugs, coughed-up piles, random choice), `wind` × the wind-up before a fling.
+  pace: {
+    easy:   { think: 1.2,  pull: 1,   stray: 1,    wind: 1 },
+    normal: { think: 0.55, pull: 1.5, stray: 0.65, wind: 0.8 },
+    hard:   { think: 0.22, pull: 2.2, stray: 0.3,  wind: 0.5 },
+    brutal: { think: 0.08, pull: 2.8, stray: 0.15, wind: 0.3 },
+  },
 };
 window.__rallyBots = RALLYB;
 
@@ -405,6 +413,7 @@ export class Rivals {
     const rl = this.rally?.active ? this.rally : null; // Lily Rally: race for the next hoop
     let hoopX = 0, hoopZ = 0, hoopD = 0, hoopOn = false;
     if (rl && !b.rlDone) { const h = rl.hoop(b.rlNext ?? 0); if (h) { hoopOn = true; hoopX = h.x; hoopZ = h.z; hoopD = Math.hypot(h.x - b.pos.x, h.z - b.pos.z); } }
+    const pace = rl ? RALLYB.pace[b.level] ?? RALLYB.pace.normal : null, stray = pace?.stray ?? 1; // Lily Rally: faster levels stick to the race
     const sm = this.stash?.active && b.team >= 0 ? this.stash : null; // Stash Smash: where to bank, whom to rob, whom to guard against
     let carry = 0, needHome = false, home = -1, away = -1, raiding = false, guardPad = -1, guardK = 1;
     if (sm) {
@@ -437,7 +446,7 @@ export class Rivals {
       if (i === b.padIndex || i === this.dangerPad || p.underTimer > 0 || p.ripT > 0 || p.swallowed) continue;
       const dx = p.x - b.pos.x, dz = p.z - b.pos.z, d = Math.hypot(dx, dz);
       if (d > maxR || d < 1.5) continue;
-      let s = -w.dist * d / maxR + Math.random() * dk(b,'choiceNoise');
+      let s = -w.dist * d / maxR * stray + Math.random() * dk(b,'choiceNoise') * stray;
       // Shared pads: landing on frogs stuns them all, unless one puffs (then I'm in the drink).
       // Stompers (Brutus) love crowded pads; careful frogs weigh the puff risk.
       if (this._sittersOn(i, b, frogs, _sit)) {
@@ -450,9 +459,9 @@ export class Rivals {
         if (!bug.alive || bug.targeted || (bug.hover?.pile?.dibsT > 0 && bug.hover.pile.owner !== b)) continue;
         const bd = Math.hypot(bug.mesh.position.x - p.x, bug.mesh.position.z - p.z);
         if (bd > p.r + 3) continue;
-        s += w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
-        if (bug.flying) s += w.loose * 0.6;
-        if (bug.hover) s += 0.8 + w.loose * 0.9; // pile-up: everyone rushes it, Sly hardest
+        s += stray * w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
+        if (bug.flying) s += stray * w.loose * 0.6;
+        if (bug.hover) s += stray * (0.8 + w.loose * 0.9); // pile-up: everyone rushes it, Sly hardest
       }
       if (kg) {
         if (i === kg.pad) s += CROWN.goldW * goldK;
@@ -466,7 +475,7 @@ export class Rivals {
       }
       if (hoopOn) {
         const pd = Math.hypot(hoopX - p.x, hoopZ - p.z);
-        s += RALLYB.hoopW * (hoopD - pd) / maxR;
+        s += RALLYB.hoopW * pace.pull * (hoopD - pd) / maxR;
         if (pd <= RALLYB.inR) s += RALLYB.inW;
       }
       if (sm) {
@@ -482,7 +491,7 @@ export class Rivals {
       }
       for (const c of this.coughSites) if (c.t > 0) {
         const cd = Math.hypot(c.x - p.x, c.z - p.z);
-        if (cd < 8) s += w.loose * (1 - cd / 8) * 1.5;
+        if (cd < 8) s += stray * w.loose * (1 - cd / 8) * 1.5;
       }
       // Safety: will this pad hold me? (load ratio once I'm aboard, sinking, size)
       const ratio = (p.load + b.fc.mass) / p.capacity;
@@ -565,7 +574,7 @@ export class Rivals {
       if (this.t - mood.revengeT > MOOD.revengeBarkGap) { mood.revengeT = this.t; this.onBark?.(b, 'revenge'); }
     }
     b.targetPad = best;
-    b.windupT = WINDUP;
+    b.windupT = WINDUP * (pace?.wind ?? 1);
     b.yaw = a;
     return true;
   }
@@ -774,6 +783,7 @@ export class Rivals {
         } else if ((b.thinkT -= dt) <= 0) {
           const [lo, hi] = b.def.think;
           b.thinkT = (lo + Math.random() * (hi - lo)) * dk(b,'thinkMul');
+          if (this.rally?.active) b.thinkT *= (RALLYB.pace[b.level] ?? RALLYB.pace.normal).think; // Lily Rally: the better the bot, the less it dawdles
           if (this.potato?.active && b.marked) b.thinkT *= 0.55; // the marked frog keeps moving: the flock is coming
           if (this.ctx.getSparkle?.()?.alive) b.thinkT *= 0.45; // SPARKLEBUG out: everyone gets twitchy
           if (!this._think(b, player, frogs)) b.thinkT *= 0.5;
