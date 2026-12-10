@@ -289,10 +289,6 @@ def create_materials():
     m["text_outline"] = make_principled_mat(
         "Mat_Text_Outline", "#2E1508", roughness=0.52
     )
-
-    m["lily_green"] = make_principled_mat(
-        "Mat_Lily_Green", "#70AF22", roughness=0.36, coat=0.18
-    )
     return m
 
 
@@ -1242,7 +1238,7 @@ def build_header_and_text(mats, col, root):
     )
     objs_out["Text_Frog"] = join_objects([ff_front, ff_back], "Text_Frog", col, parent=root, origin=(0, -0.52, 1.59 + dz_hdr))
 
-    # "SLOTS" — warm cream chunky beveled 3D letters + dark brown 3D backing + 4 leaf droplets!
+    # "SLOTS" — warm cream chunky beveled 3D letters + dark brown 3D backing
     fr_front = make_3d_text_mesh(
         "Text_Slots_Front", "SLOTS", size=0.132, extrude=0.022, bevel_depth=0.005, offset=0.0025,
         y_pos=-0.534, z_pos=1.412 + dz_hdr, mat=mats["text_cream"], curve_radius=2.8, space_char=1.08
@@ -1251,19 +1247,7 @@ def build_header_and_text(mats, col, root):
         "Text_Slots_Back", "SLOTS", size=0.132, extrude=0.026, bevel_depth=0.004, offset=0.011,
         y_pos=-0.510, z_pos=1.412 + dz_hdr, mat=mats["text_outline"], curve_radius=2.8, space_char=1.08
     )
-    slots_parts = [fr_front, fr_back]
-
-    for side in (-1, 1):
-        slots_parts.append(create_ellipsoid(
-            f"SignLeaf_A_{side}", (side * 0.375, -0.516, 1.434 + dz_hdr),
-            (0.048, 0.020, 0.018), rot=(0, side * 0.58, 0), mat=mats["text_green"], col=col, u_seg=16, v_seg=12
-        ))
-        slots_parts.append(create_ellipsoid(
-            f"SignLeaf_B_{side}", (side * 0.398, -0.516, 1.392 + dz_hdr),
-            (0.058, 0.020, 0.016), rot=(0, side * -0.15, 0), mat=mats["lily_green"], col=col, u_seg=16, v_seg=12
-        ))
-
-    objs_out["Text_Slots"] = join_objects(slots_parts, "Text_Slots", col, parent=root, origin=(0, -0.52, 1.41 + dz_hdr))
+    objs_out["Text_Slots"] = join_objects([fr_front, fr_back], "Text_Slots", col, parent=root, origin=(0, -0.52, 1.41 + dz_hdr))
     return objs_out
 
 

@@ -5,7 +5,8 @@
 // order in art/reel-strips.json. A drum shows 9 faces around, but the Sky and Twist strips are
 // longer than that, so the drums never turn: each one scrolls its texture under the payline.
 // `pos` counts faces (integer = that face dead center) and falls while spinning, so faces
-// travel downward. After a registry change: regenerate the strips, rebuild the model, then
+// travel downward. The marquee bulbs (Bulb_00..21 round the window, 22..28 over the arch)
+// light up on open, blink while idle, chase during a spin and flash on the result. After a registry change: regenerate the strips, rebuild the model, then
 // `npm run compress -- slot-machine`.
 // ==============================================================================
 import * as THREE from 'three';
@@ -20,6 +21,9 @@ const LOCKED_TINT = 0.55;
 const IDLE_MS = 3000; // a pullable lever left alone this long starts asking for it
 const WIGGLE_MS = 700, WIGGLE_EVERY_MS = 1600, WIGGLE_RAD = 0.09;
 const GLOW_SIZE = 0.56; // across, in model units (the knob is 0.24)
+const PANEL = { y: 0.245, z: 0.43 }; // the cabinet's lower front panel (Base_FrontInset), where SlotUI puts Hold
+const RING_BULBS = 22, ARCH_BULBS = 7, BULB_HALO = 0.19;
+const POWER_MS = 1100, PARTY_MS = 1300, JACKPOT_MS = 3000;
 // glTF can't carry Blender's procedural shaders, so these arrive white: colour them here
 // (the same hexes as create_materials in art/build-slot-machine.py). Wood: [base, grain].
 const WOOD = { Mat_Wood_Main: [0x8e481d, 0x602c0e], Mat_Wood_Light: [0xb3632b, 0x834219], Mat_Wood_Dark: [0x4a210d, 0x2e1206] };
@@ -47,8 +51,25 @@ const mod = (a, n) => ((a % n) + n) % n;
 const easeOut = (u) => 1 - Math.pow(1 - u, 3);
 const easeInOut = (u) => u * u * (3 - 2 * u);
 
+/** How lit bulb `i` should be (0..1), `t` ms into the light show `mode`. */
+function bulbLevel(mode, i, t) {
+  const ring = i < RING_BULBS, k = ring ? i : i - RING_BULBS;
+  const fromEnd = Math.min(k, ARCH_BULBS - 1 - k); // arch: 0 at both ends, 3 at the crown
+  if (mode === 'power') { // fill round the window and up both sides of the arch, then flash
+    if (t > POWER_MS - 250) return 1;
+    return t > (ring ? k * 28 : 200 + fromEnd * 130) ? 1 : 0;
+  }
+  if (mode === 'spin') { // two comets chasing round the window; rings running up the arch
+    if (ring) return Math.max(0, 1 - mod(t / 32 - k, RING_BULBS / 2) / 5);
+    return Math.max(0, 1 - mod(t / 90 - fromEnd, 4) / 2);
+  }
+  if (mode === 'party') return Math.floor(t / 130) % 2 ? 0.1 : 1;
+  if (mode === 'jackpot') return mod(k + Math.floor(t / 80), 3) === 0 || Math.floor(t / 400) % 3 === 2 ? 1 : 0.1;
+  return (k + Math.floor(t / 550)) % 2 ? 0.3 : 0.85; // idle: every other bulb, swapping
+}
+
 /** A soft gold halo that always faces the camera; the knob in front of it hides its middle. */
-function glowSprite() {
+function glowSprite(size = GLOW_SIZE) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d'), fill = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -60,15 +81,14 @@ function glowSprite() {
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
-  sprite.scale.setScalar(GLOW_SIZE);
+  sprite.scale.setScalar(size);
   sprite.visible = false;
   return sprite;
 }
 
 export class Slot3D {
-  /** onLever(): the lever was clicked. onTick(): a face went past. onLayout(x): reel centers, 0..1 across. */
-  constructor({ onLever, onTick, onLayout } = {}) {
-    this.onTick = onTick;
+  /** onLever(): the lever was clicked. onLayout({ at, unit }): panel spot under each reel (0..1 of the canvas), px per model unit. */
+  constructor({ onLever, onLayout } = {}) {
     this.onLayout = onLayout;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'slot-3d';
@@ -82,6 +102,9 @@ export class Slot3D {
     this.dirty = true;
     this.lastNow = 0;
     this.pullAction = null;
+    this.bulbs = [];
+    this.powerAt = 0;
+    this.party = null; // { mode, at, until } after a result
 
     this.ready = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync('./slot-machine.glb')
       .then(gltf => this._build(gltf))
@@ -111,7 +134,8 @@ export class Slot3D {
     if (!on) { for (const id in this.reels) this._finish(this.reels[id]); this.mixer?.stopAllAction(); this._calm(); return; }
     this._initRenderer();
     this.dirty = true;
-    this.lastNow = this.idleSince = performance.now();
+    this.lastNow = this.idleSince = this.powerAt = performance.now();
+    this.party = null;
     const frame = (now) => {
       if (!this.visible) return;
       requestAnimationFrame(frame);
@@ -138,6 +162,33 @@ export class Slot3D {
   pull() {
     this._calm(); // the clip must start from rest, not mid-wiggle
     this.pullAction?.reset().play();
+  }
+
+  /** The reels landed: flash the bulbs (longer and busier for a jackpot). */
+  celebrate(jackpot) {
+    const at = performance.now();
+    this.party = { mode: jackpot ? 'jackpot' : 'party', at, until: at + (jackpot ? JACKPOT_MS : PARTY_MS) };
+  }
+
+  _lights(now, dt) {
+    let mode = 'idle', since = this.powerAt;
+    if (Object.values(this.reels).some(r => r.anim)) { mode = 'spin'; this.party = null; since = 0; }
+    else if (this.party && now < this.party.until) { mode = this.party.mode; since = this.party.at; }
+    else if (now - this.powerAt < POWER_MS) mode = 'power';
+    const ease = 1 - Math.exp(-dt * 28); // a filament's short warm-up and fade
+    this.bulbs.forEach((b, i) => {
+      const want = bulbLevel(mode, i, now - since);
+      if (Math.abs(want - b.level) < 0.005) return;
+      b.level += (want - b.level) * ease;
+      this._lightBulb(b);
+    });
+  }
+
+  _lightBulb(b) {
+    b.mat.color.copy(b.base).multiplyScalar(0.3 + 0.7 * b.level);
+    b.mat.emissiveIntensity = 1.5 * b.level;
+    b.halo.material.opacity = 0.8 * b.level;
+    this.dirty = true;
   }
 
   /** The player did something: put off the lever's idle hint. */
@@ -223,22 +274,19 @@ export class Slot3D {
   _update(now) {
     const dt = Math.max(0, now - this.lastNow) / 1000; // uncapped: the lever keeps wall time, like the reels
     this.lastNow = now;
-    let tick = false;
     for (const id in this.reels) {
       const r = this.reels[id], a = r.anim;
       if (!a) continue;
       const t = now - a.start;
       if (t < 0) continue;
-      const was = Math.round(r.pos);
       if (t < a.ms) r.pos = a.from + (a.mid - a.from) * easeOut(t / a.ms);
       else if (t < a.ms + a.wait) r.pos = a.mid;
       else r.pos = a.mid + (a.end - a.mid) * easeInOut(Math.min(1, (t - a.ms - a.wait) / (a.creep || 1)));
-      if (Math.round(r.pos) !== was) tick = true;
       this._scroll(r);
     }
-    if (tick) this.onTick?.();
     if (this.pullAction?.isRunning()) { this.mixer.update(dt); this.dirty = true; }
     this._hint(now);
+    this._lights(now, dt);
     if (this.dirty && this.scene && this.renderer) { this.renderer.render(this.scene, this.camera); this.dirty = false; }
   }
 
@@ -281,6 +329,22 @@ export class Slot3D {
       this.pullAction = this.mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1);
     }
     this.box = new THREE.Box3().setFromObject(this.model);
+    // After the box, so the halos don't change the framing. Each bulb gets its own material.
+    for (let i = 0; i < RING_BULBS + ARCH_BULBS; i++) {
+      const mesh = this.model.getObjectByName(`Bulb_${String(i).padStart(2, '0')}`);
+      if (!mesh?.isMesh) continue;
+      const mat = mesh.material = mesh.material.clone();
+      mat.emissive.set(0xffb838);
+      const halo = glowSprite(BULB_HALO);
+      halo.material.blending = THREE.AdditiveBlending;
+      halo.visible = true;
+      mesh.getWorldPosition(halo.position).z += 0.06;
+      this.scene.add(halo);
+      const b = { mat, halo, base: mat.color.clone(), level: 0 };
+      this.bulbs[i] = b;
+      this._lightBulb(b);
+    }
+    this.powerAt = performance.now();
     let knobMesh = null;
     this.lever?.traverse(o => { if (o.material?.name === 'Mat_Lever_Knob') knobMesh = o; });
     if (knobMesh) {
@@ -334,8 +398,12 @@ export class Slot3D {
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     this.dirty = true;
-    const x = {};
-    for (const id in this.reels) if (this.reels[id].x) x[id] = (this.reels[id].x.clone().project(cam).x + 1) / 2;
-    this.onLayout?.(x);
+    const at = {}, px = (x, y) => new THREE.Vector3(x, y, PANEL.z).project(cam);
+    for (const id in this.reels) {
+      if (!this.reels[id].x) continue;
+      const p = px(this.reels[id].x.x, PANEL.y);
+      at[id] = { x: (p.x + 1) / 2, y: (1 - p.y) / 2 };
+    }
+    this.onLayout?.({ at, unit: (px(1, PANEL.y).x - px(0, PANEL.y).x) / 2 * w });
   }
 }

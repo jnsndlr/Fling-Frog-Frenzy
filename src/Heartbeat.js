@@ -52,7 +52,7 @@ async function loadSample(c, file) {
   }
 }
 
-const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3', 'audio/reeds.m4a', ...BARK_FILES, ...VOICE_FILES];
+const EFFECTS = ['frogsplat.mp3', 'hawk-screech.mp3', 'swish2.mp3', 'splash.mp3', 'fish-splash.mp3', 'round-chime.mp3', 'slot-spin.mp3', 'audio/reeds.m4a', ...BARK_FILES, ...VOICE_FILES];
 
 /** Fetch and decode the short effects at startup, so the first play never stalls a frame. */
 export async function preloadAudio() {
@@ -66,7 +66,7 @@ export async function unlockAudio() {
   if (c) await Promise.all(EFFECTS.map(file => loadSample(c, file)));
 }
 
-function playSample(file, offset = 0, playbackRate = 1, volume = 1, kind = 'sfx') {
+function playSample(file, offset = 0, playbackRate = 1, volume = 1, kind = 'sfx', delay = 0) {
   const buffer = samples.get(file);
   if (!buffer) return;
   const source = ctx.createBufferSource();
@@ -79,7 +79,7 @@ function playSample(file, offset = 0, playbackRate = 1, volume = 1, kind = 'sfx'
     gain.gain.value = volume;
     source.connect(gain).connect(bus(kind));
   }
-  source.start(0, offset);
+  source.start(delay ? ctx.currentTime + delay : 0, offset);
   return source;
 }
 
@@ -243,6 +243,13 @@ export function slotClunk() {
   slotTone('square', 420, 180, t, 0.06, 0.09);
 }
 /** The lever pull. */
+/** The reels' rattle, `delay` seconds from now (as they let go). */
+export function slotSpin(delay = 0) {
+  stopSlotSpin();
+  if (slotReady()) spinSource = playSample('slot-spin.mp3', 0, 1, 1, 'sfx', delay);
+}
+let spinSource = null;
+export function stopSlotSpin() { try { spinSource?.stop(); } catch { /* already ended */ } spinSource = null; }
 export function slotLever() { if (slotReady()) slotTone('sawtooth', 90, 240, ctx.currentTime, 0.28, 0.12); }
 /** Result fanfare, brighter for rarer results (0 common, 1 spicy, 2 nasty). */
 export function slotWin(level = 0) {

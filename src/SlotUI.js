@@ -6,40 +6,51 @@
 //   showRemote(r, h)  — online friends: spins to the host's result, no buttons.
 //   close()
 //
-// Feel: the lever swings (click it, Pull, or Space), reels stop left to right with a clunk, a tick per face going past, and the last
+// Feel: the lever swings (click it, Pull, or Space), the reels rattle and stop left to right with a clunk, and the last
 // reel creeps past a rarer face before settling ("ooh, almost"). A named combo (Jackpots.js)
 // bursts a big title card over the machine with a fanfare; a held reel that could still make
-// one glows and says which face it needs.
+// one says which face it needs.
 //   onJackpot(jackpot) — set by main.js: runs once the reels land on one (narrator, save).
 // ==============================================================================
 import { REELS, reelFaces, faceFor, skyFace, isLocked, RESPIN_COST, payoutOf, modeLocked } from './Slot.js';
 const lockedFace = (id) => id === 'mode' && modeLocked() ? faceFor('mode', modeLocked()) : reelFaces(id)[0];
-import { slotTick, slotClunk, slotLever, slotWin, slotJackpot } from './Heartbeat.js';
+import { slotSpin, stopSlotSpin, slotClunk, slotLever, slotWin, slotJackpot } from './Heartbeat.js';
 import { jackpotsWith } from './Jackpots.js';
 import { Slot3D } from './Slot3D.js';
 
-const REEL_TITLES = { mode: 'Mode', sky: 'Sky', twist: 'Twist' };
+const REEL_TITLES = { mode: 'Mode', sky: 'Sky', twist: 'Twist' }; // read out by screen readers; the buttons just say Hold
 const STOP_MS = [800, 1300, 2000]; // spin length per reel (a locked mode reel doesn't spin)
 const PULL_MS = 300; // the lever bottoms out before the reels let go
 const RAR_LEVEL = { common: 0, spicy: 1, nasty: 2 };
 
 const CSS = `
-.slot { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px;
+/* Pinned from the top, never centred on its contents: what's under the machine comes and goes. The top gap centres
+   the tallest state (--mh is the machine, 260px the text and buttons round it). */
+.slot { position: fixed; inset: 0; z-index: 40; display: grid; justify-items: center; align-content: start; overflow-y: auto;
+  --mh: min(clamp(200px, 56vh, 540px), 88vw); padding: max(16px, calc((100dvh - var(--mh) - 260px) / 2)) 16px 16px;
   background: radial-gradient(ellipse at center, rgba(10,24,14,0.78), rgba(4,10,6,0.92)); }
 .slot[hidden] { display: none; }
 .slot-card { width: min(720px, 100%); text-align: center; color: #eef6e4; }
-.slot-sub { margin: 0 0 4px; opacity: 0.85; font-size: 16px; }
-.slot-3d { display: block; width: 100%; height: min(clamp(200px, 56vh, 540px), 88vw); touch-action: manipulation; }
-.slot-reels { position: relative; height: 52px; }
-.slot-reel { position: absolute; top: 0; transform: translateX(-50%); width: 100px; }
-.slot-reel-title { font: 700 12px/1 'Fredoka', system-ui; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.75; }
-.slot-hold { margin-top: 8px; font: 700 13px/1 'Fredoka', system-ui; padding: 7px 12px; border-radius: 14px; cursor: pointer;
-  background: transparent; color: #eef6e4; border: 2px solid rgba(255,255,255,0.3); visibility: hidden; }
-.slot-hold.on { background: #ffd34d; color: #3a2410; border-color: #ffd34d; }
-.slot-hold:disabled { opacity: 0.3; cursor: default; }
-.slot.can-hold .slot-reel:not(.locked) .slot-hold { visibility: visible; }
+.slot-sub { margin: 0 0 4px; opacity: 0.85; font-size: min(16px, 4vw); line-height: 22px; height: 22px; white-space: nowrap; }
+.slot-3d { display: block; width: 100%; height: var(--mh); touch-action: manipulation; }
+.slot-stage { position: relative; --u: 220px; } /* --u: screen px per model unit, from Slot3D's layout */
+/* "translate", not "transform", and an explicit :hover: index.html's global button styles scale on press and repaint on hover. */
+.slot-hold { position: absolute; translate: -50% -50%; box-sizing: border-box;
+  width: calc(var(--u) * 0.32); height: max(24px, calc(var(--u) * 0.12)); margin-top: -2px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
+  font: 700 max(12px, calc(var(--u) * 0.064))/1 'Fredoka', system-ui; color: #4a210d;
+  --face: linear-gradient(#fff8dc, #f2d995 55%, #e3bd6a); --lip: #9a6a24; background: var(--face);
+  box-shadow: inset 0 2px 0 rgba(255,255,255,0.85), inset 0 -2px 3px rgba(120,70,10,0.35), 0 4px 0 var(--lip), 0 6px 8px rgba(0,0,0,0.5);
+  transition: margin-top 0.08s, box-shadow 0.08s, filter 0.12s; touch-action: manipulation; }
+.slot-hold:hover { background: var(--face); }
+.slot-hold:hover:not(:disabled) { filter: brightness(1.08); }
+.slot-hold:active { transform: none; }
+.slot-hold:focus-visible { outline: none; filter: brightness(1.15); } /* no ring: it read as a stray outline */
+.slot-hold:active:not(:disabled), .slot-hold.on { margin-top: 1px;
+  box-shadow: inset 0 2px 0 rgba(255,255,255,0.7), inset 0 -2px 3px rgba(120,60,0,0.35), 0 2px 0 var(--lip), 0 3px 5px rgba(0,0,0,0.5); }
+.slot-hold.on { --face: linear-gradient(#ffe97a, #ffc22e 55%, #f39a12); --lip: #94530a; }
+.slot-hold:disabled { filter: saturate(0.5) brightness(0.72); cursor: default; }
 .slot-result { min-height: 64px; margin: 8px 0; }
-.slot-result b { display: block; font: 900 26px/1.1 'Super Frog', system-ui; color: #b7f24b; }
+.slot-result b { display: block; font: 700 28px/1.1 'Fredoka', system-ui; color: #b7f24b; }
 .slot-result span { opacity: 0.85; }
 .slot-pay { display: inline-block; margin-top: 8px; padding: 6px 14px; border-radius: 16px; font: 800 15px/1 'Fredoka', system-ui;
   background: #b7f24b; color: #1d2a10; }
@@ -50,8 +61,6 @@ const CSS = `
 .slot-row button { min-width: 160px; }
 .slot-note { margin-top: 10px; font-size: 14px; opacity: 0.75; min-height: 1em; }
 .slot-hint { margin-top: 8px; font: 700 14px/1.3 'Fredoka', system-ui; color: #ffd34d; min-height: 1em; }
-.slot-hold.hot { box-shadow: 0 0 0 2px #ffd34d, 0 0 14px rgba(255,211,77,0.8); animation: slotHot 1s ease-in-out infinite; }
-@keyframes slotHot { 50% { box-shadow: 0 0 0 2px #ffd34d, 0 0 4px rgba(255,211,77,0.3); } }
 .slot-card { position: relative; }
 .slot-jp { position: absolute; inset: -12px; z-index: 2; display: grid; place-items: center; pointer-events: none;
   border-radius: 28px; background: radial-gradient(ellipse at center, rgba(60,30,0,0.98), rgba(20,8,0,0.97));
@@ -89,19 +98,21 @@ export class SlotUI {
     this.subEl = card.appendChild(el('p', 'slot-sub', 'Pull the lever to roll this match’s rules'));
     this.machine = new Slot3D({
       onLever: () => this._pull(),
-      onTick: slotTick,
-      onLayout: (x) => { for (const id in x) this.reels[id].root.style.left = `${x[id] * 100}%`; },
+      onLayout: ({ at, unit }) => {
+        stage.style.setProperty('--u', `${unit}px`);
+        for (const id in at) Object.assign(this.reels[id].hold.style, { left: `${at[id].x * 100}%`, top: `${at[id].y * 100}%` });
+      },
     });
-    card.append(this.machine.canvas);
-    const under = card.appendChild(el('div', 'slot-reels'));
+    // The Hold buttons sit on the cabinet's lower front panel, one under each reel.
+    const stage = card.appendChild(el('div', 'slot-stage'));
+    stage.append(this.machine.canvas);
     this.reels = {};
     REELS.forEach((id, i) => {
-      const r = under.appendChild(el('div', 'slot-reel'));
-      r.style.left = `${25 + i * 25}%`; // until the model loads and lines them up with the drums
-      const title = r.appendChild(el('div', 'slot-reel-title', REEL_TITLES[id]));
-      const hold = r.appendChild(el('button', 'slot-hold', 'Hold'));
+      const hold = stage.appendChild(el('button', 'slot-hold', 'Hold'));
+      hold.style.left = `${30 + i * 20}%`; hold.style.top = '84%'; // until the model loads
+      hold.disabled = true;
       hold.addEventListener('click', () => this._toggleHold(id));
-      this.reels[id] = { root: r, hold, title };
+      this.reels[id] = { hold };
     });
     this.resultEl = card.appendChild(el('div', 'slot-result'));
     const row = card.appendChild(el('div', 'slot-row'));
@@ -146,7 +157,7 @@ export class SlotUI {
     this.root.hidden = false;
     this.machine.show(true);
     this.machine.touch();
-    this.root.classList.remove('can-hold');
+    this._holdsOff();
     this.subEl.textContent = 'Pull the lever to roll this match’s rules';
     this.resultEl.innerHTML = '';
     this.machine.leverLive = true; this.pullBtn.hidden = false;
@@ -160,8 +171,7 @@ export class SlotUI {
   _lockLook() {
     for (const id of REELS) {
       const r = this.reels[id], lk = isLocked(id);
-      r.root.classList.toggle('locked', lk);
-      r.title.textContent = REEL_TITLES[id] + (lk ? ' 🔒' : '');
+      this._holdLabel(id, false);
       this.machine.setLocked(id, lk);
       if (lk) this.machine.setFace(id, lockedFace(id).id);
     }
@@ -173,7 +183,7 @@ export class SlotUI {
     this._lockLook();
     this.root.hidden = false;
     this.machine.show(true);
-    this.root.classList.remove('can-hold');
+    this._holdsOff();
     this.subEl.textContent = 'The host is pulling the lever…';
     this.machine.leverLive = false; this.pullBtn.hidden = true;
     this.respinBtn.hidden = true; this.playBtn.hidden = true;
@@ -184,7 +194,7 @@ export class SlotUI {
   }
 
   close() {
-    this.spinId++; this.busy = false;
+    this.spinId++; this.busy = false; stopSlotSpin();
     this.root.hidden = true; this.opts = null; this._hideJackpot();
     this.machine.show(false);
   }
@@ -205,9 +215,8 @@ export class SlotUI {
     this._hideJackpot();
     const result = state.respin(this.hold);
     this.opts.onResult?.(result, this.hold);
-    this.root.classList.remove('can-hold');
+    this._holdsOff(this.hold);
     this.resultEl.innerHTML = ''; this.hintEl.textContent = '';
-    for (const id of REELS) this.reels[id].hold.classList.remove('hot');
     this.respinBtn.hidden = this.playBtn.hidden = true;
     this._spinTo(result, this.hold, () => this._afterSpin());
   }
@@ -232,7 +241,6 @@ export class SlotUI {
       : 'Play these rules, or hold a reel and respin';
     this.playBtn.hidden = false;
     this.respinBtn.hidden = !!noRespin;
-    if (!noRespin) this.root.classList.add('can-hold');
     this._refreshControls();
   }
 
@@ -240,8 +248,9 @@ export class SlotUI {
     const { state, coins, noRespin } = this.opts;
     for (const id of REELS) {
       const h = this.reels[id].hold;
+      h.disabled = !!noRespin || isLocked(id);
       h.classList.toggle('on', this.hold === id);
-      h.textContent = this.hold === id ? 'Held' : 'Hold';
+      this._holdLabel(id, this.hold === id);
     }
     this.respinBtn.disabled = !state.canRespin(coins());
     this._refreshHint();
@@ -250,17 +259,33 @@ export class SlotUI {
       : `You have ${coins().toLocaleString()} 🪙`;
   }
 
+  /** Grey the Hold buttons out (nothing to hold yet, or spinning); `held` stays pushed in. */
+  _holdsOff(held = null) {
+    for (const id of REELS) {
+      const { hold } = this.reels[id];
+      hold.disabled = true;
+      hold.classList.toggle('on', id === held);
+      this._holdLabel(id, id === held);
+    }
+  }
+
+  _holdLabel(id, held) {
+    const b = this.reels[id].hold, lk = isLocked(id);
+    b.textContent = lk ? '🔒' : held ? 'Held' : 'Hold';
+    b.setAttribute('aria-label', `${lk ? 'Locked' : held ? 'Held' : 'Hold'} ${REEL_TITLES[id]}`);
+  }
+
   _showResult(result) {
     const pay = payoutOf(result);
     const tw = faceFor('twist', result.twist), sky = skyFace(result);
     const combo = result.sky === 'clear' ? tw.name : `${sky.name} + ${tw.name}`;
-    const blurb = result.sky === 'clear' ? tw.blurb : `${sky.blurb} ${tw.blurb}`;
     const jp = pay.jackpot;
     this.resultEl.innerHTML = jp
       ? `<b class="jp">${jp.hard ? '⚠️' : '🎰'} ${jp.name}</b><span>${combo}. ${jp.blurb}</span><br>`
         + `<span class="slot-pay pop jp">${jp.hard ? 'Hazard pay' : 'Jackpot'} · coins ×${pay.payout}</span>`
-      : `<b>${combo}</b><span>${blurb}</span><br>`
+      : `<b>${combo}</b>`
         + `<span class="slot-pay pop ${pay.rarity}">${pay.label} · coins ×${pay.payout}</span>`;
+    this.machine.celebrate(!!jp);
     if (jp) { this._showJackpot(jp, combo, pay.payout); slotJackpot(); this.onJackpot?.(jp); }
     else slotWin(RAR_LEVEL[pay.rarity]);
   }
@@ -287,12 +312,11 @@ export class SlotUI {
 
   /**
    * Jackpot hunting: with a reel held, name the jackpots the respin could still land; with none
-   * held, light up the Hold button of any reel that could make one. A respin always changes the
+   * held, name the faces worth holding. A respin always changes the
    * twist, so a held Sky can't land the twist already showing.
    */
   _refreshHint() {
     const { state } = this.opts;
-    for (const id of REELS) this.reels[id].hold.classList.remove('hot');
     if (!state.result || this.opts.noRespin || payoutOf(state.result).jackpot) { this.hintEl.textContent = ''; return; }
     const options = (reel) => jackpotsWith(reel, state.result[reel])
       .filter(o => !(reel === 'sky' && o.need === state.result.twist));
@@ -300,14 +324,12 @@ export class SlotUI {
     if (this.hold) {
       const other = this.hold === 'sky' ? 'twist' : 'sky';
       const opts = options(this.hold);
-      if (opts.length) this.reels[this.hold].hold.classList.add('hot');
       this.hintEl.textContent = opts.length
         ? `🎰 Jackpot chance! ${opts.map(o => `${name(other, o.need)} makes ${o.jackpot.name}`).join(' · ')}`
         : '';
       return;
     }
     const hot = ['sky', 'twist'].filter(r => options(r).length);
-    for (const r of hot) this.reels[r].hold.classList.add('hot');
     this.hintEl.textContent = hot.length
       ? `🎰 Hold ${hot.map(r => name(r, state.result[r])).join(' or ')} to hunt a jackpot`
       : '';
@@ -322,6 +344,7 @@ export class SlotUI {
     // A friend's first spin can arrive before the model has loaded.
     this.machine.ready.then(() => {
       if (spin !== this.spinId) return;
+      slotSpin(PULL_MS / 1000);
       const jobs = REELS.map((id, i) => {
         if (isLocked(id) || id === hold) return null;
         return this.machine.spin(id, faceFor(id, result[id]).id, {
