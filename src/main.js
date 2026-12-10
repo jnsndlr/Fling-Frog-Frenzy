@@ -4174,6 +4174,8 @@ const setPaused = (p) => {
   if (p) { voices.clear(); voices.later(0.6, () => { if (gamePaused) voices.quip('pause', { force: true }); }); }
 };
 document.getElementById('btnResume').addEventListener('click', () => setPaused(false));
+// Touch screens have no Esc: the ☰ by the round timer opens the same menu.
+document.getElementById('touchMenu').addEventListener('click', () => { if (titleEl.hidden && !roundOver) setPaused(true); });
 document.getElementById('btnPauseSettings').addEventListener('click', () => openSettings(true));
 document.getElementById('btnPauseHelp').addEventListener('click', () => openSettings(true, 'help'));
 document.getElementById('btnQuit').addEventListener('click', () => location.reload());

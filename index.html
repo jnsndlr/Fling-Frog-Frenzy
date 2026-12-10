@@ -27,6 +27,11 @@
       position: fixed; top: 16px; right: 16px; z-index: 5;
       display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
     }
+    .timer-row { display: flex; align-items: center; gap: 8px; }
+    .touch-menu { display: none; width: 44px; height: 44px; border-radius: 12px; pointer-events: auto; cursor: pointer;
+      background: rgba(24,24,30,0.86); border: 1px solid rgba(170,230,100,0.22); color: #eef3ec; font: 800 22px/1 'Fredoka', system-ui, sans-serif;
+      touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    @media (pointer: coarse) { .touch-menu { display: block; } }
     .round-timer {
       background: rgba(24, 24, 30, 0.86);
       border: 1px solid rgba(170, 230, 100, 0.22); border-radius: 12px;
@@ -122,7 +127,7 @@
       background: radial-gradient(circle at 50% 45%, #8fd33f, #4d9a24 55%, #25590f); }
     /* Nothing of the match shows over the menu pond. */
     body.in-menu .hud, body.in-menu .round-timer, body.in-menu .bug-counter, body.in-menu .edge-arrows, body.in-menu .bark-layer,
-    body.in-menu .pile-arrow, body.in-menu .pile-callout, body.in-menu #scoreBoard, body.in-menu .touch-btns { display: none !important; }
+    body.in-menu .pile-arrow, body.in-menu .pile-callout, body.in-menu #scoreBoard, body.in-menu .touch-btns, body.in-menu .touch-menu { display: none !important; }
     .rivals { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .rival { border-radius: 14px; padding: 12px 14px; text-align: left; background: rgba(20,22,26,0.85);
       border-left: 6px solid var(--tint); animation: rivalIn 0.4s ease-out backwards; }
@@ -545,6 +550,8 @@
     .hud .hud-min { padding: 0 8px; min-width: 26px; height: 22px; line-height: 1; font-size: 16px; }
     .hud.min > :not(h1) { display: none; }
     .hud.min h1 { margin: 0; }
+    /* Phones: the collapsed panel is only its + button, clear of the round timer and ☰. */
+    @media (pointer: coarse) { .hud.min { width: auto; padding: 8px; } .hud.min h1 { font-size: 0; } }
     .hud h1 {
       font-size: 15px;
       font-weight: 700;
@@ -612,7 +619,10 @@
     <button id="touchPuff" aria-label="Puff"><span>🎈</span>Puff</button>
   </div>
   <div class="top-right">
-    <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">3:00</span></div>
+    <div class="timer-row">
+      <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">3:00</span></div>
+      <button class="touch-menu" id="touchMenu" aria-label="Pause menu">☰</button>
+    </div>
     <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span><span id="bugMouth" class="bug-mouth" title="In the mouth: digests in 10 s, until then a hit can knock it loose" hidden></span></div>
     <div class="score-board" id="scoreBoard"></div>
     <div class="power-ups" id="powerUps"></div>

@@ -163,7 +163,7 @@ export class Barks {
   clear() { this.bubble?.el.remove(); this.bubble = null; this.busyUntil = 0; this.tauntAt = now() + 8; this.eventNext.clear(); }
 }
 
-const AVOID_SELECTOR = '.round-timer, .bug-counter, .score-board, .hud, .touch-btns button';
+const AVOID_SELECTOR = '.round-timer, .bug-counter, .score-board, .hud, .touch-btns button, .touch-menu';
 const AVOID_PAD = 6;  // px gap kept between a bubble and other UI
 const TAIL = 10;      // px the bubble's pointer tail hangs below its box
 
