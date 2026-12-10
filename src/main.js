@@ -47,7 +47,7 @@ import { Hunger } from './Hunger.js';
 import { Payback } from './Payback.js';
 import { Eruption, ERUPT } from './Eruption.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes } from './Modifiers.js';
-import { SlotState, payoutOf, twistIdsOf, setModeLock, MODES } from './Slot.js';
+import { SlotState, payoutOf, twistIdsOf, setModeLock, plainResult, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
 import { ToadPlague, TOAD } from './ToadPlague.js';
 import { HawkPotato, POTATO } from './HawkPotato.js';
@@ -3720,9 +3720,8 @@ btnPlayAgain.addEventListener('click', () => {
   if (net.role === 'client') return;
   roundOverEl.hidden = true;
   activeChallenge = null; // a rematch is a normal match: fresh roll, respin allowed
-  // A new match rolls a fresh slot.
-  setModeLock(setup.mode === 'random' ? null : setup.mode);
-  withSlot(() => {
+  // A new match: Pond Slots rolls again, a picked mode just restarts.
+  withRules(() => {
     if (net.role === 'host') net.send({ t: 'twists', ids: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode });
     newMatch();
   });
@@ -4070,8 +4069,7 @@ document.getElementById('btnChalAccept').addEventListener('click', () => {
   // The friend's line-up for this match only (Round Setup keeps the player's own saved choice).
   setup.count = c.count; setup.levels = [...c.levels];
   activeChallenge = c;
-  slotState.rigNext({ sky: c.result.sky, twist: c.result.twist });
-  startFirstMatch({ noRespin: true, mode: c.result.mode });
+  startFirstMatch(c);
 });
 btnChallenge.addEventListener('click', () => {
   if (!lastMatch) return;
@@ -4191,16 +4189,23 @@ function renderTwistChips(el) {
 function renderTwistPickers() {
   renderTwistChips(document.getElementById('debugTwists'));
 }
-function renderSetup() {
-  // Mode: Random spins the slot's Mode reel; a mode picked here locks it.
-  const modeEl = document.getElementById('setupMode');
+/** Mode picker (Round Setup and the host's lobby): Pond Slots ('random'), or one mode played plain. */
+function renderModePicker(id, redraw) {
+  const modeEl = document.getElementById(id);
   modeEl.innerHTML = '';
-  for (const [id, label] of [['random', '🎰 Random'], ...MODES.map(m => [m.id, m.name])]) {
+  for (const [mode, label] of [['random', '🎰 Pond Slots'], ...MODES.map(m => [m.id, m.name])]) {
     const b = document.createElement('button');
-    b.textContent = label; b.classList.toggle('on', setup.mode === id);
-    b.onclick = () => { setup.mode = id; renderSetup(); };
+    b.textContent = label; b.classList.toggle('on', setup.mode === mode);
+    b.onclick = () => { setup.mode = mode; redraw(); };
     modeEl.appendChild(b);
   }
+  document.getElementById(id + 'Note').textContent = setup.mode === 'random'
+    ? 'The slot rolls a mode, sky and twist. Rarer rolls pay more coins.'
+    : setup.mode === 'classic' ? '3 rounds, lava in round 3. No slot: coins ×1, no jackpot combos.'
+    : 'Just the mode: no sky or twist, coins ×1, no jackpot combos.';
+}
+function renderSetup() {
+  renderModePicker('setupMode', renderSetup);
   const countEl = document.getElementById('setupCount');
   countEl.innerHTML = '';
   for (let n = 3; n <= RIVAL_DEFS.length; n++) {
@@ -4246,10 +4251,9 @@ document.getElementById('btnPlay').addEventListener('click', () => {
   setupEl.hidden = false;
 });
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
-/** The first match of the page: roll the slot, then drop the frogs in (Round Setup Start, or a challenge). */
-function startFirstMatch(slotOpts) {
-  setModeLock(slotOpts?.mode ?? (setup.mode === 'random' ? null : setup.mode));
-  withSlot(() => {
+/** The first match of the page: settle its rules, then drop the frogs in (Round Setup Start, or a challenge). */
+function startFirstMatch(challenge) {
+  withRules(() => {
     applyRoster();
     layPads();
     rivals.reset(frogState);
@@ -4257,7 +4261,7 @@ function startFirstMatch(slotOpts) {
     if (matchMode === 'rally') lineUpRally();
     roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
     voiceRoundStart();
-  }, slotOpts);
+  }, challenge);
 }
 document.getElementById('btnSetupStart').addEventListener('click', () => {
   if (!rivals) return; // frogs still loading
@@ -4267,9 +4271,9 @@ document.getElementById('btnSetupStart').addEventListener('click', () => {
 });
 
 // --- Pond slot machine (Slot.js rules, SlotUI.js face) ---
-// Rolled once per match, before round 1 (Play again rolls a new one). Twists picked on Round
-// Setup are the override path: they skip the slot and pay ×1. Online, the host pulls the lever and
-// friends watch the same reels ('slot'), then get the twists and multiplier with 'start'.
+// Rolled once per match, before round 1 (Play again rolls a new one). A mode picked on Round
+// Setup skips the slot: no modifiers, ×1. Online, the host pulls the lever and friends watch the
+// same reels ('slot'), then get the twists and multiplier with 'start'.
 const slotState = new SlotState();
 const slotUI = new SlotUI();
 window.__slot = { state: slotState, ui: slotUI };
@@ -4299,21 +4303,30 @@ function setMatchSlot(result) {
   matchSlot.mul = p ? p.payout : 1;
   matchSlot.label = p ? p.label : null;
 }
-/** Roll this match's rules on the slot (every regular match), then `go()`. */
-function withSlot(go, { noRespin = false } = {}) {
+/** Turn a result (a slot roll, or a plain mode) into this match's rules. */
+function applyRules(r) {
+  twists.set(twistIdsOf(r)); setMatchSlot(r); setMatchMode(r.mode);
+  matchRoll = { mode: r.mode, sky: r.sky, twist: r.twist }; matchBugs = 0; lastMatch = null;
+  const lv = setup.levels.slice(0, setup.count);
+  achEv(t => t.matchStart({ sky: r.sky, twist: r.twist, jackpot: payoutOf(r).jackpot?.id ?? null, allBrutal: lv.length >= 3 && lv.every(l => l === 'brutal') }));
+}
+/**
+ * Settle this match's rules, then `go()`. A picked mode (or a plain challenge) starts at once;
+ * Pond Slots, or a challenge made on a slot roll, goes through the machine first.
+ */
+function withRules(go, challenge = null) {
+  const fixed = challenge ? challenge.result : setup.mode === 'random' ? null : plainResult(setup.mode);
+  if (fixed && !fixed.twist) { applyRules(fixed); go(); return; }
+  setModeLock(fixed?.mode ?? null);
+  if (fixed) slotState.rigNext({ sky: fixed.sky, twist: fixed.twist });
+  const noRespin = !!challenge;
   slotUI.open({
     state: slotState,
     noRespin,
     coins: () => shop.coins,
     charge: (n) => shop.spend(n),
     onResult: (r, hold) => { if (net.role === 'host') net.send({ t: 'slot', r, hold }); },
-    onPlay: (r) => {
-      twists.set(twistIdsOf(r)); setMatchSlot(r); setMatchMode(r.mode);
-      matchRoll = { mode: r.mode, sky: r.sky, twist: r.twist }; matchBugs = 0; lastMatch = null;
-      const lv = setup.levels.slice(0, setup.count);
-      achEv(t => t.matchStart({ sky: r.sky, twist: r.twist, jackpot: payoutOf(r).jackpot?.id ?? null, allBrutal: lv.length >= 3 && lv.every(l => l === 'brutal') }));
-      go();
-    },
+    onPlay: (r) => { applyRules(r); go(); },
   });
 }
 
@@ -4342,9 +4355,14 @@ function showLobby() {
   onlineLobbyEl.hidden = false;
   document.getElementById('onlineCode').textContent = net.code;
   onlineStartBtn.hidden = net.role !== 'host';
+  document.getElementById('onlineModePick').hidden = net.role !== 'host';
+  renderLobbyMode();
   document.getElementById('onlineHint').textContent = net.role === 'host'
     ? 'Share the code. Empty seats are filled by rival bots.' : 'Waiting for the host to start…';
   renderLobbyPlayers();
+}
+function renderLobbyMode() {
+  renderModePicker('onlineMode', () => { saveSetup(); renderLobbyMode(); });
 }
 // Names and looks: each player sends theirs ('prof': name, skin, hat) to the host, which keeps
 // the list and sends it to everyone ('profs', with how many frogs the match will have).
@@ -4539,8 +4557,7 @@ onlineStartBtn.addEventListener('click', () => {
   const maxSeat = Math.max(0, ...net.players.map(p => p.seat));
   const count = Math.min(RIVAL_DEFS.length, Math.max(netCount, maxSeat));
   onlineEl.hidden = true;
-  setModeLock(setup.mode === 'random' ? null : setup.mode);
-  withSlot(() => {
+  withRules(() => {
     startMatch(count, null, twists.ids);
     syncHumanSeats();
     net.send({ t: 'start', count, levels: setup.levels, twists: twists.ids, mul: matchSlot.mul, label: matchSlot.label, mode: matchMode });

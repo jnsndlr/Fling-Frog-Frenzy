@@ -2,12 +2,13 @@
 // CHALLENGE LINK — docs/DESIGN.md "Replayability stack rank" #9.
 // After a match, "Challenge a friend" builds a link with the slot roll, the player's bug total
 // for the match, the rival line-up and an optional name. Opening it shows a challenge card and
-// plays a match with that exact roll (the slot still spins and lands on it; no respin).
+// plays a match with that exact roll (the slot still spins and lands on it; no respin). A match
+// played without the slot has no `tw`, and neither does its challenge: it starts plain.
 // No server: everything lives in the URL, so it works offline. Every value is checked on the
 // way in; anything unknown or out of range drops the whole challenge (or just the name).
 //
 //   ?c=1&sky=night&tw=doubleBass&b=42&r=3&lv=nnhb&n=Kevin
-//     sky / tw  Sky and twist ids (Slot.js / Modifiers.js); sky 'clear' = no Sky
+//     sky / tw  Sky and twist ids (Slot.js / Modifiers.js); sky 'clear' = no Sky; no tw = plain mode
 //     b         the challenger's score over the whole match (0..MAX_BUGS): bugs, or points in King of the Pad
 //     m         mode id (Slot.js MODES); absent = classic
 //     r, lv     rival count and one letter per rival: e(asy) n(ormal) h(ard) b(rutal)
@@ -32,9 +33,10 @@ export function cleanName(n) {
 /** Build the share URL. c: { result: { sky, twist }, bugs, count, levels: [level id], name } */
 export function challengeUrl(c, base = location.origin + location.pathname) {
   const q = new URLSearchParams({
-    c: '1', sky: c.result.sky, tw: c.result.twist, b: String(c.bugs | 0), r: String(c.count),
+    c: '1', sky: c.result.sky, b: String(c.bugs | 0), r: String(c.count),
     lv: c.levels.slice(0, c.count).map(l => LEVEL_CODE[l] ?? 'n').join(''),
   });
+  if (c.result.twist) q.set('tw', c.result.twist);
   if (c.result.mode && c.result.mode !== 'classic') q.set('m', c.result.mode);
   const name = cleanName(c.name);
   if (name) q.set('n', name);
@@ -47,7 +49,8 @@ export function readChallenge(search = location.search) {
   if (q.get('c') !== '1') return null;
   const sky = q.get('sky'), twist = q.get('tw'), mode = q.get('m') ?? 'classic';
   if (!modeById(mode)) return null;
-  if (!SKIES.some(f => f.id === sky) || !TWISTS.some(t => t.id === twist)) return null;
+  if (!SKIES.some(f => f.id === sky)) return null;
+  if (twist === null ? sky !== 'clear' : !TWISTS.some(t => t.id === twist)) return null;
   if (sky !== 'clear' && clashes(twist, [sky])) return null;
   const bugsRaw = q.get('b') ?? '';
   if (!/^\d{1,4}$/.test(bugsRaw)) return null;
@@ -66,8 +69,9 @@ export function readChallenge(search = location.search) {
 /** "42 bugs" / "1 bug", or points in King of the Pad. */
 export const scoreWord = (mode, n) => `${n} ${mode === 'king' ? 'point' : 'bug'}${n === 1 ? '' : 's'}`;
 
-/** "Night + Double Bass", "Double Bass" (clear skies), or a jackpot's name; King of the Pad says so first. */
+/** "Night + Double Bass", "Double Bass" (clear skies), or a jackpot's name; King of the Pad says so first. A plain match is just its mode. */
 export function comboName(result) {
+  if (!result.twist) return modeById(result.mode)?.name ?? 'Classic';
   const pre = result.mode && result.mode !== 'classic' ? `${modeById(result.mode)?.name ?? result.mode}: ` : '';
   const jp = jackpotOf(result);
   if (jp) return pre + jp.name;

@@ -2,9 +2,13 @@
 // SLOT — the pond slot machine's rules (docs/DESIGN.md "Replayability stack rank" #1).
 // No DOM here: SlotUI.js (or the 3D machine that replaces it) only draws what this decides.
 //
-// Three reels, rolled once per match (before round 1; Play again rolls a fresh one):
-//   mode  — Classic or a party mode (King of the Pad, Toad Plague, Hawk-Potato, Stash Smash, Lily Rally), weighted by MODE weight. Round Setup's Mode
-//           pick locks it (setModeLock); a locked reel is shown but never spins.
+// Round Setup's Mode pick is either Pond Slots or one mode. A picked mode skips the machine and is
+// played plain (plainResult): clear skies, no twist, ×1 coins, no jackpots. Classic keeps its
+// round 3 eruption.
+//
+// Pond Slots has three reels, rolled once per match (before round 1; Play again rolls a fresh one):
+//   mode  — Classic or a party mode (King of the Pad, Toad Plague, Hawk-Potato, Stash Smash, Lily Rally), weighted by MODE weight. A friend's challenge
+//           link locks it (setModeLock); a locked reel is shown but never spins.
 //   sky   — weather and light: Clear Skies (no modifier) or one Sky modifier, weighted by rarity.
 //   twist — one twist from the Modifiers.js registry, weighted by rarity, never one that clashes
 //           with a held result.
@@ -30,7 +34,7 @@ export const MODES = [
   { id: 'rally', name: 'Lily Rally', rarity: 'common', blurb: 'Race the hoops. Stomp the leader', weight: 1 },
 ];
 export const modeById = (id) => MODES.find(m => m.id === id) ?? null;
-// Round Setup's Mode pick: null = Random (the reel spins), else the mode id the reel is locked to.
+// Mode reel lock (challenge links): null = the reel spins, else the mode id the reel is locked to.
 let modeLock = null;
 export function setModeLock(id) { modeLock = modeById(id) ? id : null; }
 export const modeLocked = () => modeLock;
@@ -77,9 +81,12 @@ export function roll({ keep = null, hold = null, rand = Math.random } = {}) {
   return r;
 }
 
+/** A match without the slot: just the mode. `twist: null` is what marks a result as plain. */
+export const plainResult = (mode) => ({ mode, sky: 'clear', twist: null });
+
 /** The rarest rarity on the reels, its label and coin multiplier, plus any jackpot's bonus. */
 export function payoutOf(result) {
-  if (!result) return { rarity: 'common', ...RARITY.common, jackpot: null };
+  if (!result?.twist) return { rarity: 'common', ...RARITY.common, jackpot: null };
   const order = ['common', 'spicy', 'nasty'];
   let best = 'common';
   for (const reel of REELS) {
@@ -91,8 +98,12 @@ export function payoutOf(result) {
   return { rarity: best, ...RARITY[best], jackpot: null };
 }
 
-/** Modifier ids the result turns on: its Sky (unless Clear Skies) and its twist. */
-export const twistIdsOf = (result) => [result?.sky, result?.twist].filter(id => id && id !== 'clear' && twistById(id));
+/**
+ * Modifier ids the result turns on: its Sky (unless Clear Skies) and its twist. A plain Classic keeps
+ * the round 3 eruption: it's part of the mode there (on the slot it has to be rolled), and pays nothing.
+ */
+export const twistIdsOf = (result) => result?.mode === 'classic' && !result.twist ? ['eruption']
+  : [result?.sky, result?.twist].filter(id => id && id !== 'clear' && twistById(id));
 
 /** One match's slot: the current result, and whether the respin has been used. */
 export class SlotState {

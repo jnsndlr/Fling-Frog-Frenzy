@@ -241,6 +241,9 @@
     .setup-bot .seg button { padding: 10px 0; width: 82px; font-size: 16px; }
     .setup-bot .seg button.on { background: var(--tint); color: #fff; box-shadow: 0 0 12px var(--tint); text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
     .setup-note { font-size: 13px; opacity: 0.55; margin: 16px 0 0; }
+    #setup .mode-note, #online .mode-note { margin: 8px 0 14px; font-size: 15px; opacity: 0.8; }
+    #onlineMode { flex-wrap: wrap; justify-content: center; }
+    #onlineMode button { padding: 8px 14px; }
     .twist-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px auto 0; max-width: 640px; }
     .twist-chips button { font: 700 15px/1 'Fredoka', system-ui, sans-serif; padding: 9px 14px; border-radius: 20px; cursor: pointer;
       color: #eef6e4; background: rgba(4,22,18,0.45); border: 1px solid rgba(238,246,228,0.2); }
@@ -638,7 +641,7 @@
       <h2 class="shop-title">Challenge!</h2>
       <p class="chal-head" id="chalHead"></p>
       <p class="chal-rules" id="chalRules"></p>
-      <p class="setup-note">Same rules on the slot, same rivals. Eat more bugs over the whole match to win.</p>
+      <p class="setup-note">Same rules, same rivals. Eat more bugs over the whole match to win.</p>
       <div class="title-buttons chal-btns">
         <button class="btn-play" id="btnChalAccept">Accept</button>
         <button class="btn-settings" id="btnChalSkip">Not now</button>
@@ -664,6 +667,7 @@
       <h2>Round <span>Setup</span></h2>
       <p class="setup-label">Mode</p>
       <div class="seg" id="setupMode"></div>
+      <p class="setup-note mode-note" id="setupModeNote"></p>
       <p class="setup-label">Rival frogs</p>
       <div class="seg" id="setupCount"></div>
       <div class="setup-bots" id="setupBots"></div>
@@ -690,6 +694,11 @@
         <p class="setup-label">Frogs in the pond</p>
         <div class="seg" id="onlineCount"></div>
         <ul class="online-players" id="onlinePlayers"></ul>
+        <div id="onlineModePick">
+          <p class="setup-label">Mode</p>
+          <div class="seg" id="onlineMode"></div>
+          <p class="setup-note mode-note" id="onlineModeNote"></p>
+        </div>
         <p class="setup-note" id="onlineHint"></p>
         <div class="title-buttons"><button class="btn-play" id="btnOnlineStart" hidden>Start</button></div>
       </div>
