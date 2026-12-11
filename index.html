@@ -23,6 +23,19 @@
     .touch-btns button:active { transform: scale(0.92); background: rgba(40,80,40,0.7); }
     @media (pointer: coarse) { .touch-btns { display: flex; } }
     #scene:active { cursor: grabbing; }
+    .coach { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 6; width: min(420px, calc(100vw - 24px)); box-sizing: border-box;
+      padding: 12px 18px; border-radius: 20px; text-align: center; background: rgba(14,32,24,0.92); border: 2px solid #b7f24b; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    .coach small { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .7; }
+    .coach b { display: block; font: 900 24px/1.2 'Super Frog', system-ui, sans-serif; color: #b7f24b; }
+    .coach p { margin: 4px 0 8px; font-size: 16px; line-height: 1.35; }
+    .coach button { font: 600 13px 'Fredoka', system-ui, sans-serif; color: #cfe0c4; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+    .coach .coach-go { font-size: 18px; text-decoration: none; color: #14320a; background: #b7f24b; border-radius: 999px; padding: 10px 26px; }
+    .coach.good { border-color: #ffd23f; } .coach.good b { color: #ffd23f; }
+    .coach.done { top: 50%; transform: translate(-50%, -50%); }
+    @media (max-width: 760px) { .coach:not(.done) { top: 184px; padding: 8px 14px; } } /* under the score board */
+    body.tutorial:not(.tutorial-timed) .round-timer { display: none; }
+    body.tutorial .hud { display: none; } /* the tuning panel is noise to a new player */
+    #tutorialAsk .settings-close { display: none; } /* Skip is the way out; the ✕ sat on the text */
     .top-right {
       position: fixed; top: 16px; right: 16px; z-index: 5;
       display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none;
@@ -632,7 +645,7 @@
   </div>
   <div class="top-right">
     <div class="timer-row">
-      <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">3:00</span></div>
+      <div class="round-timer" id="roundTimer" title="Round time left"><small id="roundLabel">R1</small><span id="roundClock">1:30</span></div>
       <button class="touch-menu" id="touchMenu" aria-label="Pause menu">☰</button>
     </div>
     <div class="bug-counter" title="Bugs eaten"><span class="bug-icon">🪰</span><span id="bugCount">0</span><span id="bugMouth" class="bug-mouth" title="In the mouth: digests in 10 s, until then a hit can knock it loose" hidden></span></div>
@@ -707,6 +720,16 @@
       </div>
       <input class="chal-name chal-link" id="chalLink" readonly hidden>
       <p class="setup-note" id="chalSendNote">Shares the link, or copies it.</p>
+    </div>
+  </div>
+  <div class="title" id="tutorialAsk" hidden>
+    <div class="settings-card shop-card chal-card">
+      <h2 class="shop-title">New here?</h2>
+      <p class="chal-rules">Learn to fling, eat and stomp. Takes about a minute.</p>
+      <div class="title-buttons chal-btns">
+        <button class="btn-play" id="btnTutYes">Teach me</button>
+        <button class="btn-settings" id="btnTutNo">Skip</button>
+      </div>
     </div>
   </div>
   <div class="title" id="setup" hidden>
@@ -808,11 +831,12 @@
       </section>
       <section class="spanel" data-spanel="objectives">
         <div class="goal">
-          <div><b>🪰 Eat the most bugs</b>Each round lasts 3 minutes. Whoever has eaten the most bugs when the buzzer sounds wins the round.</div>
+          <div><b>🪰 Eat the most bugs</b>Each round lasts 90 seconds. Whoever has eaten the most bugs when the buzzer sounds wins the round.</div>
           <div><b>🏆 3 rounds, points</b>1st place scores 3 points, 2nd scores 2, 3rd scores 1. Most points after 3 rounds wins the match.</div>
           <div><b>🌊 Stay dry</b>Heavy frogs sink pads. If you fall in, you cough up a quarter of your bugs.</div>
           <div><b>🦅 Watch the skies and the deep</b>The hawk and the bass grab frogs that stay still too long, and every bug comes out.</div>
         </div>
+        <button class="btn-settings" id="btnTutReplay">Play the tutorial</button>
         <h3 class="sh">Your rivals</h3>
         <div class="rivals">
           <div class="rival" style="--tint:#c9503c"><h3>Brutus <small>the Bully</small></h3><p>Big, heavy, and stomps first.</p><q>This pond's MINE, tadpole!</q></div>
@@ -858,6 +882,13 @@
       </section>
       <div class="settings-foot"><button class="settings-back" id="btnSettingsBack">Back</button></div>
     </div>
+  </div>
+  <div class="coach" id="coach" hidden>
+    <small id="coachStep"></small>
+    <b id="coachTitle"></b>
+    <p id="coachText"></p>
+    <button id="coachSkip">Skip tutorial</button>
+    <button id="coachDone" class="coach-go" hidden>Play for real</button>
   </div>
   <div class="buzzer" id="buzzer" hidden>BZZZT!</div>
   <div class="round-over" id="roundOver" hidden>

@@ -47,7 +47,8 @@ import { WindStreaks } from './WindStreaks.js';
 import { IceSheet } from './IceSheet.js';
 import { Hunger } from './Hunger.js';
 import { Payback } from './Payback.js';
-import { Eruption, ERUPT } from './Eruption.js';
+import { Eruption, ERUPT, setEruptionTiming } from './Eruption.js';
+import { Tutorial, TUTORIAL, tutorialSeen, markTutorialSeen } from './Tutorial.js';
 import { twists, TWISTS, MODIFIERS, RARITY, clashes, partsOf } from './Modifiers.js';
 import { SlotState, payoutOf, twistIdsOf, setModeLock, plainResult, MODES } from './Slot.js';
 import { KingOfPad, KING, KING_LINES } from './KingOfPad.js';
@@ -1020,6 +1021,7 @@ const hawks = [];
 let hawkModels = null;
 // --- Twists (Modifiers.js): push the active set's knobs into the systems that read them ---
 const cloneModel = g => g && { ...g, scene: cloneSkinned(g.scene) };
+let tutorialOn = false; // the tutorial's calm pond: no predators, no whirlpool, no sparklebug (Tutorial.js)
 /** Turn one bass/hawk on or off (off = hidden, idle, no prey). */
 function setHunter(h, on) {
   if (h.on === on) return;
@@ -1031,12 +1033,13 @@ function setHunter(h, on) {
 /** Match the number of bass and hawks (and the snake) to twists.k; extra hunters are built once, on demand. */
 function syncHunters() {
   const k = twists.k;
-  const hawkN = potato.active ? potato.flock : k.hawkCount; // Hawk-Potato: the hawks are the flock
+  const hawkN = tutorialOn ? 0 : potato.active ? potato.flock : k.hawkCount; // Hawk-Potato: the hawks are the flock
+  const bassN = tutorialOn ? 0 : k.bassCount;
   if (bassModels) while (basses.length < k.bassCount) makeBass(cloneModel(bassModels.gltf), cloneModel(bassModels.lavaGltf));
   if (hawkModels) while (hawks.length < hawkN) makeHawk(cloneModel(hawkModels.gltf), cloneModel(hawkModels.lavaGltf));
-  basses.forEach((b, i) => setHunter(b, i < k.bassCount));
+  basses.forEach((b, i) => setHunter(b, i < bassN));
   hawks.forEach((h, i) => { const was = h.on; setHunter(h, i < hawkN); if (potato.active && h.on && !was) h.cool = 1.5 + i * 1.1; }); // new birds dive a beat apart
-  if (snake) { snake.on = k.predators; if (!k.predators) snake.root.visible = false; }
+  if (snake) { snake.on = k.predators && !tutorialOn; if (!snake.on) snake.root.visible = false; }
 }
 // Blood Moon fury: predators wait less and telegraph a little faster (still fair: every warning stays).
 const FURY_BASE = {
@@ -1836,6 +1839,7 @@ const _lashTo = new THREE.Vector3();
 /** Spacebar: snatch every bug within the (manual) tongue radius in one fast lash. Fires even
  *  while an earlier tongue is still reeling in or snapping back from a fling. */
 function dartAtFly() {
+  tutorial.tried();
   if (!bugs || !frogController || frogState.isPulling || frogState.inWater || frogState.eaten || frogBusy()) return;
   const snapping = frogState.slingshotSnapTimer > 0; // just launched: the tongue is still taut on the fling anchor
   if (frogController.tonguePin.active && !snapping) return; // holding a pad / mid-pull
@@ -1851,6 +1855,7 @@ function dartAtFly() {
   if (a.active && !a.hitFired) a.lashSpeed = Math.max(a.lashSpeed, MANUAL_TONGUE.lashSpeed); // hurry the dart already flying
   else { eatBugTarget(list[0], MANUAL_TONGUE); i = 1; }
   for (; i < list.length; i++) { list[i].targeted = true; snatchQueue.push(list[i]); }
+  tutorial.lashed();
 }
 
 window.__demoSlingshot = startDemoSlingshot;
@@ -2215,7 +2220,7 @@ function animate(now) {
     if (frogState.isPulling && frogState.launchPad >= 0 && !frogState.inWater) lilyPads.tethered.push(frogState.launchPad);
     const sunkPads = lilyPads.step(dt);
     for (const i of lilyPads.crumbled) lavaFx.crumble(lilyPads.pads[i]);
-    whirlpool.update(dt, lilyPads, !roundFrozen && (eruption.done || (theme.lavaMix < 0.05 && !(eruption.p > 0))), pond.waterLevel);
+    whirlpool.update(dt, lilyPads, !roundFrozen && !tutorialOn && (eruption.done || (theme.lavaMix < 0.05 && !(eruption.p > 0))), pond.waterLevel);
     if (net.role !== 'client') {
       whirlSwallowSwimmers();
       if (!whirlpool.pulling && whirlpool.phase !== 'holding') whirlpoolLetGo();
@@ -2462,6 +2467,7 @@ function animate(now) {
     const hk = twists.k.heat ? 1 - 0.38 * Math.min(1, Math.max(0, (ROUND_SECONDS - roundLeft) / ROUND_SECONDS)) : 1;
     if (Math.abs(hk - heatNow) > 0.004) { heatNow = hk; lilyPads.setSizeMul(twists.k.padSize * hk); }
   }
+  tutorial.update(rawDt, elapsedTime);
   lilyPads.update(elapsedTime, camera.position);
   { const wasBoiling = eruption.boil > 0;
     eruption.update(dt, Math.max(0, ROUND_SECONDS - roundLeft - eruptDelay), camera.position, elapsedTime); // Hawk-Potato: the lava waits for the last third
@@ -2825,6 +2831,7 @@ function initCombat() {
       splash.emit(b.state.pos.x, b.state.pos.z, 0.6);
       pond.addRipple(b.state.pos.x, b.state.pos.z, 0.08);
       if (a.isPlayer || b.isPlayer) { camShake = Math.max(camShake, 0.3); updateBugCounter(); }
+      if (a.isPlayer) tutorial.stomped();
       if (a.isPlayer) playerStomped(); else if (b.isPlayer) voices.quip('q-stunned', { force: true });
       if (a.isPlayer) { achEv(t => t.stomp(performance.now() / 1000)); if (stash.active && b.state.padIndex === stash.nests[a.state.team]) achEv(t => t.stashGuard()); } else if (b.isPlayer) achEv(t => t.stomped()); // Stash Smash: a raider stomped off your own nest
       const bragged = !a.isPlayer && barkFor(a.state, 'stomp');
@@ -3198,7 +3205,8 @@ document.getElementById('btnResetPerf').addEventListener('click', () => perfLog.
 window.__perfLog = perfLog;
 
 // --- Round timer + active power-up HUD (top right, under the bug counter) ---
-let ROUND_SECONDS = 180; // Classic: 3-minute rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md); King of the Pad: KING.seconds, 1 round
+const CLASSIC_SECONDS = 90;
+let ROUND_SECONDS = CLASSIC_SECONDS; // Classic: 90 s rounds, 3 rounds, points for 1st/2nd/3rd (docs/DESIGN.md); King of the Pad: KING.seconds, 1 round
 const POWER_UP_INFO = {
   longTongue: { icon: '👅', name: 'Long Tongue' },
   heavy:      { icon: '🪨', name: 'Heavy' },
@@ -3224,7 +3232,7 @@ function playerStanding() {
 let roundLeft = ROUND_SECONDS, roundOver = false, roundFrozen = false, shownSecond = -1;
 
 function updateRoundAndPowerHud(realDt) {
-  if (!roundOver && frogController) {
+  if (!roundOver && frogController && (!tutorialOn || tutorial.timed)) {
     roundLeft = Math.max(0, roundLeft - realDt * roundDebugSpeed);
     firePhaseEvents(ROUND_SECONDS - roundLeft);
     sparkleClock(ROUND_SECONDS - roundLeft);
@@ -3234,7 +3242,7 @@ function updateRoundAndPowerHud(realDt) {
       roundClockEl.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
       roundTimerEl.classList.toggle('low', s <= 10);
       const call = CLOCK_CALLS[s];
-      if (call && roundLeft < ROUND_SECONDS - 1) {
+      if (call && roundLeft < ROUND_SECONDS - 1 && !tutorialOn) {
         const st = playerStanding();
         if (s === 30 && st?.last) voices.call('q-laststand', { cut: true });
         else if (s === 10 && st && Math.abs(st.margin) <= 1 && st.margin !== 0) voices.call('q-photo', { cut: true });
@@ -3242,7 +3250,7 @@ function updateRoundAndPowerHud(realDt) {
         else voices.call(`call-${call}`, { cut: s <= 10 });
       }
     }
-    if (roundLeft <= 0) endRound();
+    if (roundLeft <= 0) { if (tutorialOn) endPractice(); else endRound(); }
   }
   for (const [id, p] of powerUps.active) {
     let r = powerRows.get(id);
@@ -3284,7 +3292,8 @@ function setMatchMode(mode) {
   matchMode = MODES.some(m => m.id === mode) ? mode : 'classic';
   const kingMode = matchMode === 'king';
   const toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash', rallyMode = matchMode === 'rally';
-  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : stashMode ? STASH.seconds : rallyMode ? RALLY.seconds : 180;
+  ROUND_SECONDS = kingMode ? KING.seconds : toadMode ? TOAD.seconds : potatoMode ? POTATO.seconds : stashMode ? STASH.seconds : rallyMode ? RALLY.seconds : CLASSIC_SECONDS;
+  setEruptionTiming(matchMode === 'classic');
   MATCH_ROUNDS = kingMode || toadMode || potatoMode || stashMode || rallyMode ? 1 : 3;
   setStunTime(rallyMode ? RALLY.stun : 3); // Lily Rally: stuns are short so the race stays close
   bugIconEl.textContent = kingMode ? '👑' : toadMode ? '🐸' : potatoMode ? '🪶' : stashMode ? '🏠' : rallyMode ? '🏁' : '🪰';
@@ -3791,21 +3800,23 @@ window.__round = {
   eruption: null,
 };
 window.__round.eruption = eruption;
-// SPARKLEBUG: once per round, at a random moment between 1:30 and 2:00 elapsed.
-// Golden Hour (twists.k.sparkleMul = 2): one early (0:45-1:15) and one late (1:50-2:20).
-const SPARKLE_WINDOW = [90, 120];
-const SPARKLE_WINDOWS_2 = [[45, 75], [110, 140]];
+// SPARKLEBUG: once per round, at a random moment. Classic: 0:45-1:00 elapsed; the party modes'
+// longer rounds: 1:30-2:00. Golden Hour (twists.k.sparkleMul = 2) adds an earlier one.
+const SPARKLE_WINDOWS = {
+  classic: { one: [[45, 60]], two: [[20, 35], [45, 60]] },
+  party: { one: [[90, 120]], two: [[45, 75], [110, 140]] },
+};
 const sparkleTimes = [];
 let sparkleNext = 0;
 function rollSparkle() {
-  const wins = twists.k.sparkleMul >= 2 ? SPARKLE_WINDOWS_2 : [SPARKLE_WINDOW];
+  const wins = SPARKLE_WINDOWS[matchMode === 'classic' ? 'classic' : 'party'][twists.k.sparkleMul >= 2 ? 'two' : 'one'];
   sparkleTimes.length = 0;
   for (const [a, b] of wins) sparkleTimes.push(a + Math.random() * (b - a));
   sparkleNext = 0;
 }
 rollSparkle();
 function sparkleClock(elapsed) {
-  if (net.role === 'client' || !sparkle || sparkleNext >= sparkleTimes.length || elapsed < sparkleTimes[sparkleNext]) return; // friends hear the host's call
+  if (net.role === 'client' || tutorialOn || !sparkle || sparkleNext >= sparkleTimes.length || elapsed < sparkleTimes[sparkleNext]) return; // friends hear the host's call
   if (sparkle.alive || sparkle.pending >= 0) return; // the last one is still about: wait for it
   sparkleNext++;
   sparkleCall();
@@ -4061,7 +4072,7 @@ document.getElementById('btnCoins1000').addEventListener('click', () => { shop.e
 const achievements = new AchievementTracker();
 window.__achievements = achievements;
 /** Feed the tracker (skipped online). */
-function achEv(fn) { if (net.role === 'offline') fn(achievements); }
+function achEv(fn) { if (net.role === 'offline' && !tutorialOn) fn(achievements); }
 const trophiesEl = document.getElementById('trophies');
 const trophyShelf = new TrophyShelf({ tracker: achievements, el: trophiesEl, loadGlb: (url) => makeLoader().loadAsync(url) });
 const trophyNEl = document.getElementById('trophyN');
@@ -4142,6 +4153,7 @@ const openSettings = (open, mode = 'settings') => {
   settingsEl.hidden = !open;
   if (open) {
     settingsEl.dataset.mode = mode;
+    document.getElementById('btnTutReplay').hidden = titleEl.hidden; // only from the menu, not mid-match
     document.getElementById('settingsTitle').textContent = mode === 'help' ? 'Help' : 'Settings';
     const first = settingsEl.querySelector(`.stab[data-mode="${mode}"]`);
     if (first) first.click();
@@ -4161,7 +4173,7 @@ document.getElementById('btnSettingsBack').addEventListener('click', () => openS
 settingsEl.addEventListener('click', (e) => { if (e.target === settingsEl) openSettings(false); });
 // Menu screens closed by Esc or a ✕ in the card's top-right corner, both doing what Back does.
 const MENU_BACKS = [['shop', '#shop [data-close]'], ['trophies', '#trophies [data-close]'], ['challenge', '#btnChalSkip'], ['challengeSend', '#btnChalClose'],
-  ['setup', '#btnSetupBack'], ['online', '#btnOnlineBack']];
+  ['tutorialAsk', '#btnTutNo'], ['setup', '#btnSetupBack'], ['online', '#btnOnlineBack']];
 for (const [id, back] of MENU_BACKS) {
   const x = document.createElement('button');
   x.className = 'settings-close'; x.textContent = '✕'; x.title = 'Close (Esc)';
@@ -4199,10 +4211,14 @@ document.querySelectorAll('.stab').forEach((t) => t.addEventListener('click', ()
 const setupEl = document.getElementById('setup');
 const SETUP_KEY = 'fff.roundSetup';
 const setup = (() => {
-  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal'), mode: 'random' };
-  try { const v = JSON.parse(localStorage.getItem(SETUP_KEY)); if (v) Object.assign(d, v); } catch {}
+  const d = { count: 3, levels: RIVAL_DEFS.map(() => 'normal'), mode: 'classic', v: 2 };
+  try {
+    const v = JSON.parse(localStorage.getItem(SETUP_KEY));
+    // Saves from before Classic was the default hold 'random' whether or not it was ever picked.
+    if (v) { if (v.v !== 2 && v.mode === 'random') delete v.mode; Object.assign(d, v, { v: 2 }); }
+  } catch {}
   d.count = Math.min(Math.max(d.count | 0, 3), RIVAL_DEFS.length);
-  if (!['random', ...MODES.map(m => m.id)].includes(d.mode)) d.mode = 'random';
+  if (!['random', ...MODES.map(m => m.id)].includes(d.mode)) d.mode = 'classic';
   delete d.twists; // older saves picked twists on Round Setup; the slot always rolls them now
   return d;
 })();
@@ -4293,10 +4309,63 @@ function applyRoster() {
 }
 document.getElementById('btnPlay').addEventListener('click', () => {
   unlockAudio();
-  const open = () => { titleEl.hidden = true; renderSetup(); setupEl.hidden = false; };
+  const open = () => { titleEl.hidden = true; if (tutorialSeen()) openSetup(); else tutorialAskEl.hidden = false; };
   if (menu) menu.leapThen(open); else open();
 });
 document.getElementById('btnSetupBack').addEventListener('click', () => { setupEl.hidden = true; titleEl.hidden = false; });
+const openSetup = () => { titleEl.hidden = true; renderSetup(); setupEl.hidden = false; };
+// --- Tutorial (Tutorial.js): offered on the first Play, replayable from Help ---
+const tutorialAskEl = document.getElementById('tutorialAsk');
+const tutorial = new Tutorial({
+  scene, lilyPads,
+  frog: () => frogState, fc: () => frogController, bugs: () => bugs, rivals: () => rivals,
+  addArrow: addEdgeTarget,
+  startPractice() { // both bellies empty, then the clock runs
+    frogController.resetBugs(); frogController.setMass(frogController.baseMass); updateBugCounter();
+    for (const b of rivals.bots) { b.fc.resetBugs(); b.fc.setMass(b.fc.baseMass); }
+    updateScoreBoard(1);
+    ROUND_SECONDS = TUTORIAL.practiceSeconds; roundLeft = ROUND_SECONDS; shownSecond = -1;
+    roundLabelEl.textContent = '🎓';
+    document.body.classList.add('tutorial-timed');
+  },
+});
+window.__tutorial = tutorial;
+function endPractice() {
+  roundOver = true; roundFrozen = true;
+  tutorial.finish(frogController.bugsEaten, rivals.bots[0].fc.bugsEaten);
+}
+/** A match of its own (Quit and the end both reload): you and a sitting Brutus on a calm pond. */
+function startTutorial() {
+  if (!rivals || !bugs) return; // still loading
+  unlockAudio(); stopTitleVoice();
+  markTutorialSeen();
+  tutorialAskEl.hidden = true; titleEl.hidden = true;
+  tutorialOn = true;
+  setup.count = 1; setup.levels = ['easy']; // this page only: never saved
+  menu?.stop();
+  setMatchMode('classic'); twists.set([]); setMatchSlot(null);
+  applyRoster();
+  layPads();
+  rivals.bots[0].dummy = true;
+  rivals.reset(frogState);
+  startModeRound();
+  syncHunters();
+  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+  tutorial.start();
+}
+/** Done or skipped: a clean page, straight on to Round Setup. */
+function leaveTutorial() {
+  try { sessionStorage.setItem('fff.openSetup', '1'); } catch { /* storage blocked */ }
+  location.assign(location.pathname);
+}
+document.getElementById('btnTutYes').addEventListener('click', startTutorial);
+document.getElementById('btnTutNo').addEventListener('click', () => { markTutorialSeen(); tutorialAskEl.hidden = true; openSetup(); });
+document.getElementById('btnTutReplay').addEventListener('click', () => { openSettings(false); startTutorial(); });
+document.getElementById('coachSkip').addEventListener('click', leaveTutorial);
+document.getElementById('coachDone').addEventListener('click', leaveTutorial);
+try {
+  if (sessionStorage.getItem('fff.openSetup')) { sessionStorage.removeItem('fff.openSetup'); openSetup(); }
+} catch { /* storage blocked */ }
 /** The first match of the page: settle its rules, then drop the frogs in (Round Setup Start, or a challenge). */
 function startFirstMatch(challenge) {
   withRules(() => {
@@ -4307,6 +4376,7 @@ function startFirstMatch(challenge) {
     startModeRound();
     if (matchMode === 'rally') lineUpRally();
     roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+    rollSparkle();
     voiceRoundStart();
   }, challenge);
 }
@@ -4579,7 +4649,7 @@ function startMatch(count, levels, twistIds = twists.ids) {
   rivals.reset(frogState);
   startModeRound();
   if (matchMode === 'rally') lineUpRally();
-  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false;
+  roundLeft = ROUND_SECONDS; shownSecond = -1; roundOver = false; roundFrozen = false; rollSparkle();
   voiceRoundStart();
   netMatchStarted = true;
   dressFriends();

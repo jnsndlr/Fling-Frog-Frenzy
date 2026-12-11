@@ -773,12 +773,12 @@ export class Rivals {
         continue;
       }
       if (b.remote && !b.hostHeld) { this._remoteStep(b, dt); continue; }
-      if (!b.human) this._updateMood(b, dt, frogs);
+      if (!b.human && !b.dummy) this._updateMood(b, dt, frogs);
       const grounded = !b.isAirborne && !b.inWater;
 
       // Decide and fling.
       if (b.onShore && !grounded) b.onShore = false;
-      if (grounded && b.padIndex >= 0 && !(b.stunT > 0) && !b.human) this._maybePuff(b, dt, frogs);
+      if (grounded && b.padIndex >= 0 && !(b.stunT > 0) && !b.human && !b.dummy) this._maybePuff(b, dt, frogs);
       if (b.stunT > 0 || (b.puffT > 0 && !twists.k.puffParty)) b.windupT = 0, b.fc.setPullStrength(0);
       else if (grounded && (b.padIndex >= 0 || b.onShore)) {
         const here = lilyPads.pads[b.padIndex];
@@ -801,6 +801,8 @@ export class Rivals {
           b.stretchZ = THREE.MathUtils.lerp(1, 1.15, t);
           b.fc.setPullStrength(t);
           if (b.windupT <= 0) this._launch(b);
+        } else if (b.dummy) {
+          // Tutorial: sits and waits to be stomped.
         } else if (b.human) {
           // Online friend steers this frog: the host flings it when their input arrives.
         } else if ((b.thinkT -= dt) <= 0) {
@@ -819,7 +821,7 @@ export class Rivals {
       // Tongue auto-snap, same reach as the player's base reach.
       // Bots get a shorter reach, a reaction delay and a cooldown between snaps.
       b.eatCd = Math.max(0, (b.eatCd ?? 0) - dt);
-      if (bugs && !b.remote && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
+      if (bugs && !b.remote && !b.dummy && !b.inWater && b.windupT <= 0 && !(b.stunT > 0) && !(b.puffT > 0) && b.eatCd <= 0) {
         const fc = b.fc;
         if (!fc.tongueAnim.active && !fc.tonguePin.active && !fc.tonguePin.retracting) {
           const bug = bugs.nearest(b.pos, bugs.opts.reach * dk(b,'reachMul') * (twists.k.bigHead > 1 ? 1.25 : 1), b);

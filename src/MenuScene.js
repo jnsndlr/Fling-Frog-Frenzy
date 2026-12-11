@@ -34,16 +34,17 @@ const TWILIGHT = {
 
 // Where everything sits (metres on the water; the camera looks toward -z), per screen shape.
 // [x, z, kit scale, pad radius]; for the steeper camera `tilt` leans the shop and trophies back,
-// `signTilt` the title (which also steps `signStep` forward on its leaf), `roll` turns the log's lettering up
+// `signTilt` the title (which also steps `signStep` forward on its leaf), `roll` turns the log's lettering up,
+// `playTilt` props the far edge of the flat Play lettering up off its leaf
 const LAYOUTS = {
   wide: {
-    pitch: 29, tilt: 0, signTilt: 0, signStep: 0, roll: 0.62,
+    pitch: 29, tilt: 0, signTilt: 0, signStep: 0, roll: 0.62, playTilt: 0.45,
     sign: [0, -3.7, 2.55, 2.6], play: [0, 1.1, 2.3, 2.3],
     shop: [-4.7, 0.5, 1.6, 2.0], trophies: [4.7, 0.5, 1.6, 2.0],
     friends: [0, 5.0, 1.75, 0],
   },
   tall: {
-    pitch: 45, tilt: 0.62, signTilt: 0.5, signStep: 0.8, roll: 0.95,
+    pitch: 45, tilt: 0.62, signTilt: 0.5, signStep: 0.8, roll: 0.95, playTilt: 0,
     sign: [0, -7.0, 2.5, 2.7], play: [0, -0.6, 2.4, 2.45],
     shop: [-1.9, 8.0, 1.35, 1.8], trophies: [1.9, 8.0, 1.35, 1.8],
     friends: [0, 4.3, 1.6, 0],
@@ -175,7 +176,8 @@ export class MenuScene {
     };
     kit('sign', title); kit('shop', shop); kit('trophies', trophy); kit('friends', friends); kit('play', play);
     this.pond.addSubmersible(this.items.friends.root);
-    this.items.play.model.traverse(o => { if (o.isMesh) { o.material.color.set('#123a02'); o.material.roughness = 0.32; } });
+    this.items.play.nearEdge = new THREE.Box3().setFromObject(this.items.play.model).max.z; // measured flat, for playTilt
+    this._dressPlayLabel(this.items.play.model);
 
     // The shop lantern: lit, with a warm pool of light, swinging on its hook.
     const lantern = this.items.shop.model.getObjectByName('Shop_Lantern');
@@ -259,13 +261,33 @@ export class MenuScene {
     sign.root.position.z = sign.z;
     friends.model.position.y = -LOG_AXIS;
     friends.root.rotation.x = -L.roll;
-    this.items.play.root.scale.z *= 1.3; // read at a slant: stretch the label toward the viewer
-    this._tintPad(this.items.play.pad, 3.4, 3.0, 1.0); // the Play leaf is the brightest thing on the water
+    const { play } = this.items;
+    play.root.scale.z *= 1.3; // read at a slant: stretch the label toward the viewer
+    play.root.rotation.x = L.playTilt;
+    // Lift it by what the tilt drops the near edge (the y's tail), counting the stretch, or the leaf cuts it off.
+    play.model.position.y = play.nearEdge * (play.root.scale.z / play.root.scale.y) * Math.tan(L.playTilt) + (L.playTilt ? 0.04 : 0);
+    this._tintPad(this.items.play.pad, 2.4, 2.25, 0.85); // the Play leaf is the brightest thing on the water
     friends.root.position.y = LOG_AXIS * friends.scale;
     this._seatFrog();
     this.camera.aspect = w / h;
     this._fitCamera(THREE.MathUtils.degToRad(L.pitch));
     this._placeDom(w, h);
+  }
+
+  /** Soft cream faces over dark green sides: plain white glared and melted into the pale leaf. */
+  _dressPlayLabel(model) {
+    const face = new THREE.Color('#e6e8d2'), side = new THREE.Color('#2c5413'), c = new THREE.Color(), size = new THREE.Vector3();
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      // Painted per vertex by which way it faces: the letters are thinnest along their face's axis.
+      const g = o.geometry;
+      g.computeBoundingBox(); g.boundingBox.getSize(size);
+      const axis = size.y <= size.x && size.y <= size.z ? 'Y' : size.z <= size.x ? 'Z' : 'X';
+      const n = g.getAttribute('normal'), colors = new Float32Array(n.count * 3);
+      for (let i = 0; i < n.count; i++) c.copy(side).lerp(face, THREE.MathUtils.smoothstep(n[`get${axis}`](i), 0.35, 0.85)).toArray(colors, i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      o.material.vertexColors = true; o.material.color.set('#ffffff'); o.material.roughness = 0.65;
+    });
   }
 
   _tintPad(i, r, g, b) {
@@ -424,12 +446,11 @@ export class MenuScene {
     it.hover = on;
     if (!on || it.cool > 0) return;
     it.cool = 0.7;
-    if (id === 'friends') { it.bounceV -= 0.7; this._splashAt(it.x, it.z, 1.2 * it.scale, 0.3 * it.scale, 0.25); this.ripples.land(it.x, it.z, it.scale, 0.7); return; }
+    if (id === 'friends') { it.bounceV -= 0.7; this.ripples.land(it.x, it.z, it.scale, 0.7); return; }
     const pad = this.pads.pads[it.pad];
     this._kick(it.pad, id === 'play' ? 0.8 : 0.45);
     it.wobble = 1;
-    if (id === 'play') this._splashAt(pad.x, pad.z, pad.r, pad.r, 0.35);
-    else this.ripples.land(pad.x, pad.z, pad.r, 0.7);
+    if (id !== 'play') this.ripples.land(pad.x, pad.z, pad.r, 0.7);
     const wiggle = it.clips.Trophy_Wiggle;
     if (wiggle) wiggle.reset().setLoop(THREE.LoopOnce, 1).play();
   }

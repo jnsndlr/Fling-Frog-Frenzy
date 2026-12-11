@@ -5,19 +5,19 @@ import { BILLBOARD_VS, FIRE_FS, BURN_NOISE } from './FrogBurn.js';
 // ERUPTION — the marsh heating up over the 3-round match, and boiling over into lava only when
 // the slot rolls the Eruption twist (Modifiers.js, `lava`):
 //   Round 1: plain pond.
-//   Round 2: the water starts boiling at 2:00 (steam, bubbles round ridden pads). No lava.
+//   Round 2: the water starts boiling at 0:45 (party modes: 2:00). Steam, bubbles round ridden pads. No lava.
 //   Round 3: starts boiling. Without the twist that's all (a hot, boiling final round).
-//            With it: 5 s in, a vent opens every 5 s (6 in all) with a screen shake,
+//            With it: 30 s in (party modes: 5 s), a vent opens every 5 s (6 in all) with a screen shake,
 //            each pouring lava that spreads from it; a fire sweeps round the shore and burns
-//            the reeds. By 35 s the whole pond is lava (exactly the tuned lava theme) and stays so.
+//            the reeds. 30 s after the first vent the whole pond is lava (exactly the tuned lava theme) and stays so.
 // Leaves the lava front reaches go up in flames after 1.5 s and a stone pad grows back.
 // The water shader reads the vent circles from eruptUniforms; lavaAt() mirrors that mask on
 // the CPU so frogs burn or drown by where they land. Fixed particle pools, no per-frame allocation.
 
 export const ERUPT = {
-  boilAt: { 2: 120, 3: 0 }, // round -> seconds into the round when the water starts boiling
+  boilAt: { 2: 45, 3: 0 },  // round -> seconds into the round when the water starts boiling
   boilFade: 4,              // s for the boil to build up
-  ventStart: 5,             // round 3: first vent this many seconds in
+  ventStart: 30,            // round 3: first vent this many seconds in
   ventEvery: 5,
   vents: 6,
   transition: 30,           // s from the first vent until the pond is all lava
@@ -29,6 +29,12 @@ export const ERUPT = {
   skyBoil: 0.12,            // how far the sky warms while only boiling (0..1 of the marsh->lava path)
 };
 export const MAX_VENTS = 6;
+// Classic's rounds are 90 s; the party modes' longer single rounds keep their own clock.
+const ERUPT_TIMING = { classic: { boil: 45, vent: 30 }, party: { boil: 120, vent: 5 } };
+export function setEruptionTiming(classic) {
+  const t = ERUPT_TIMING[classic ? 'classic' : 'party'];
+  ERUPT.boilAt[2] = t.boil; ERUPT.ventStart = t.vent;
+}
 
 /** Shared by the water, bank and reed shaders. */
 export const eruptUniforms = {

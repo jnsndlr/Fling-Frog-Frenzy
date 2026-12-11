@@ -11,13 +11,14 @@ The prototype (`index.html`, `src/main.js`, `src/FrogController.js`, `frog.glb`)
 
 ## Core loop (locked)
 - **Fling:** mouse-drag back from your frog, release. Jump distance = drag length only (weight never changes it, so hops stay predictable); a **fat frog sinks pads faster**.
-- **Score:** bugs eaten. 3-minute rounds, 3 rounds; 1st/2nd/3rd score 3/2/1 points, most points after round 3 wins.
+- **Score:** bugs eaten. 90-second rounds (3 minutes until 2026-12-10), 3 rounds; 1st/2nd/3rd score 3/2/1 points, most points after round 3 wins.
 - **Stomp (shared pads):** landing on a pad that already has frogs on it stomps **every** frog there: each coughs up ceil(25%) of its bugs as grabbable bugs and is stunned for 3 s (dizzy stars). The attacker stays on the pad.
 - **Death:** being eaten or drowning drops you to 0, and your bugs burst out in a pile-up scramble. Respawn on a safe pad after a short delay.
 - **Puff (Shift / right-click, 5 s cooldown, 1.2 s active):** each occupant defends on its own. A frog puffed when the attacker lands isn't stunned, and the attacker is bounced into the water and loses ceil(25%) of its bugs; occupants who didn't puff are still stunned. Puff also keeps you afloat on a sinking pad (a puffed frog barely weighs on it). It can't save you twice in a row. Bots puff with a per-personality reaction chance (Gulp most, Brutus least).
 - **Hazards hunt:** the **hawk** dives at the bug leader (with a telegraphed shadow); **fish** lurk under crowded pads.
 - **Events:** the **green sparkle bug** is worth a lot, spawns mid-round, and pulls everyone together.
-- **In-round escalation:** calm (0:00–1:00), then boiling water (pads shrink, steam vents), then lava breakout (1 lava pad cracks open per 15 s).
+- **In-round escalation:** round 1 plain; round 2 the water boils from 0:45; round 3 starts boiling, and with Eruption the lava breaks out at 0:30 and covers the pond by 1:00. The sparkle bug arrives at 0:45–1:00 every round.
+- **Tutorial (2026-12-10):** offered the first time Play is pressed, replayable from Help: fling to a marked pad, eat 3, tongue lash, stomp a sitting rival, 30 s practice round (`src/Tutorial.js`).
 - **Camera/HUD:** follow cam on the player; edge arrows for off-screen rivals, the hawk and sparkle bugs; a live scoreboard; a round timer.
 
 ## Meta wrapper — decision

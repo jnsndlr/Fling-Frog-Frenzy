@@ -69,10 +69,10 @@ export const ACHIEVEMENTS = [
     say: '[disapproving] Fifty stomps. Brutus would be proud. Bully for you.' },
 
   // --- Bugs ---
-  { id: 'bigGulp', name: 'Big Gulp', desc: 'Eat 50 bugs in one round.', hint: 'Eat a very big round.',
+  { id: 'bigGulp', name: 'Big Gulp', desc: 'Eat 25 bugs in one round.', hint: 'Eat a very big round.',
     color: '#d9b13a', shape: 'ball', reward: { coins: 300 },
     trophy: 'A bulging, belly-shaped vase with a fly leg poking out of the spout.',
-    say: '[slightly queasy] Fifty bugs in one round. Big gulp.' },
+    say: '[slightly queasy] Twenty-five bugs in one round. Big gulp.' },
   { id: 'snitchSnatcher', name: 'Snitch Snatcher', desc: 'Catch 10 sparklebugs.', stat: 'sparkles', goal: 10,
     color: '#f3e27a', shape: 'star', reward: { skin: 'iridescent' },
     trophy: 'A golden sparklebug in a jam jar with holes punched in the lid.',
@@ -266,7 +266,7 @@ export class AchievementTracker {
   roundEnd({ won, bugs }) {
     this.match.roundWins.push(won);
     if (this.round.deaths === 0 && bugs > 0) this.unlock('survivor'); // standing still all round doesn't count
-    if (bugs >= 50) this.unlock('bigGulp');
+    if (bugs >= 25) this.unlock('bigGulp');
     if (won && this.round.bass) this.unlock('bellyOfTheBeast');
   }
   /** The match is decided. won = the player won (or shares) it; beatChallenge = beat a friend's link. */
