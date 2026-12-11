@@ -61,6 +61,7 @@ import { AchievementTracker, ACHIEVEMENTS, achievementById } from './Achievement
 import { TrophyShelf } from './TrophyShelf.js';
 import { readChallenge, challengeUrl, comboName, rivalsLine, shareChallenge, scoreWord } from './Challenge.js';
 import { Sky } from './Sky.js';
+import { WinBanner } from './WinBanner.js';
 import { PadSnow } from './PadSnow.js';
 import { Mist } from './Mist.js';
 import { Storm, STORM } from './Storm.js';
@@ -3529,6 +3530,8 @@ function stashPayout(st, won) {
 function endRound() {
   roundOver = true;
   roundFrozen = true;
+let winBanner = null;
+window.__endRound = () => endRound(); // debug handle
   updateScoreBoard(1); // final counts
   let standings = [...scoreFrogs].sort((a, b) => b.count - a.count);
   const top = standings[0].count;
@@ -3560,7 +3563,10 @@ function endRound() {
   const leaders = scoreFrogs.filter(f => f.points === best);
   if (roundNumber >= MATCH_ROUNDS && !matchDone) { matchDone = true; matchChamps = leaders; }
 
-  // Results panel.
+  // Results panel: the winner's frog on the banner's lily pad.
+  winBanner ??= new WinBanner({ renderer, loadGlb: (url) => makeLoader().loadAsync(url), canvas: document.getElementById('roBannerArt') });
+  { const champ = (matchDone ? matchChamps : winners)[0];
+    winBanner.show(champ ? (champ.self ? champ.self.root : frogRoot) : null, matchDone).catch(e => console.error('win banner', e)); }
   const kingMode = matchMode === 'king', toadMode = matchMode === 'toad', potatoMode = matchMode === 'potato', stashMode = matchMode === 'stash', rallyMode = matchMode === 'rally';
   document.getElementById('roKicker').textContent = rallyMode ? 'Lily Rally' : kingMode ? 'King of the Pad' : toadMode ? 'Toad Plague' : potatoMode ? 'Hawk-Potato' : stashMode ? 'Stash Smash' : exhibition
     ? `Round ${roundNumber} · exhibition` : `Round ${roundNumber} of ${MATCH_ROUNDS}`;
