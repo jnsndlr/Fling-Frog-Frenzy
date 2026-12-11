@@ -48,18 +48,24 @@ export const RIVAL_DEFS = [
 /**
  * Per-bot skill levels (picked on the round setup screen). Every level runs the SAME brain:
  * the same pad scoring, stomps, puffs, sparkle chases and personality weights. A level only
- * turns three dials, each a multiplier on the matching DIFFICULTY knobs ('normal' = all 1):
+ * turns dials, each a multiplier ('normal' = all 1; a dial a level leaves out is 1):
  *   react — how fast it responds: tongue snap delay, time between snaps, puff reaction.
  *   aim   — how accurate it is: everyday aim error, botched-fling chance, pad-choice noise.
  *   plan  — how fast it re-plans: think time between hops.
+ *   wind  — how long it winds up before a fling (Lily Rally has its own, RALLYB.pace).
+ *   reach — tongue reach.
+ *   puff  — how often it puffs against a stomp (× def.puff, capped at PUFF_MAX).
+ *   greed — how hard bugs pull its pad choice.
  * Don't add a per-level switch that turns a behaviour on or off; scale one of these instead.
  */
 export const SKILL_LEVELS = {
   easy:   { label: 'Easy',   react: 1.4,  aim: 1.5,  plan: 1.3 },
   normal: { label: 'Normal', react: 1,    aim: 1,    plan: 1 },
   hard:   { label: 'Hard',   react: 0.75, aim: 0.65, plan: 0.8 },
-  brutal: { label: 'Brutal', react: 0.5,  aim: 0.35, plan: 0.62 },
+  brutal: { label: 'Brutal', react: 0.25, aim: 0.1,  plan: 0.3, wind: 0.5, reach: 1.45, puff: 3, greed: 1.8 },
 };
+const PUFF_MAX = 0.85; // even the best bot can be stomped
+const puffChance = (b) => Math.min(PUFF_MAX, b.def.puff * (b.skill?.puff ?? 1));
 
 /**
  * DIFFICULTY — every bot-strength knob in one place (live-editable: window.__difficulty).
@@ -72,7 +78,7 @@ export const DIFFICULTY = {
   missAngle: 0.25,   // botched fling: up to this many radians sideways
   aimErrMul: 1.5,    // scales each bot's everyday aimErr
   thinkMul: 1.7,     // scales think/hesitation time between hops
-  reachMul: 0.75,    // tongue reach vs the player's (same at every level)
+  reachMul: 0.75,    // tongue reach vs the player's (reach dial)
   snapDelay: 0.45,   // s a bot waits after a bug comes into reach before snapping
   eatCooldown: 0.5,  // s between bot tongue snaps
   puffDelay: 0.12,   // s from spotting a falling stomper to deciding whether to puff
@@ -85,6 +91,7 @@ const KNOB_DIAL = {
   snapDelay: 'react', eatCooldown: 'react', puffDelay: 'react', dodgeDelay: 'react',
   aimErrMul: 'aim', missChance: 'aim', choiceNoise: 'aim',
   thinkMul: 'plan',
+  reachMul: 'reach',
 };
 
 /** DIFFICULTY knob k scaled by bot b's skill level. */
@@ -415,6 +422,7 @@ export class Rivals {
     let hoopX = 0, hoopZ = 0, hoopD = 0, hoopOn = false;
     if (rl && !b.rlDone) { const h = rl.hoop(b.rlNext ?? 0); if (h) { hoopOn = true; hoopX = h.x; hoopZ = h.z; hoopD = Math.hypot(h.x - b.pos.x, h.z - b.pos.z); } }
     const pace = rl ? RALLYB.pace[b.level] ?? RALLYB.pace.normal : null, stray = pace?.stray ?? 1; // Lily Rally: faster levels stick to the race
+    const greed = b.skill?.greed ?? 1;
     const sm = this.stash?.active && b.team >= 0 ? this.stash : null; // Stash Smash: where to bank, whom to rob, whom to guard against
     let carry = 0, needHome = false, home = -1, away = -1, raiding = false, guardPad = -1, guardK = 1;
     if (sm) {
@@ -463,9 +471,9 @@ export class Rivals {
         if (!bug.alive || bug.targeted || (bug.hover?.pile?.dibsT > 0 && bug.hover.pile.owner !== b)) continue;
         const bd = Math.hypot(bug.mesh.position.x - p.x, bug.mesh.position.z - p.z);
         if (bd > p.r + 3) continue;
-        s += stray * w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
-        if (bug.flying) s += stray * w.loose * 0.6;
-        if (bug.hover) s += stray * (0.8 + w.loose * 0.9); // pile-up: everyone rushes it, Sly hardest
+        s += stray * greed * w.bug * (bug.padIndex === i && !bug.flying ? 1 : 0.5);
+        if (bug.flying) s += stray * greed * w.loose * 0.6;
+        if (bug.hover) s += stray * greed * (0.8 + w.loose * 0.9); // pile-up: everyone rushes it, Sly hardest
       }
       if (kg) {
         if (i === kg.pad) s += CROWN.goldW * goldK;
@@ -583,7 +591,7 @@ export class Rivals {
       if (this.t - mood.revengeT > MOOD.revengeBarkGap) { mood.revengeT = this.t; this.onBark?.(b, 'revenge'); }
     }
     b.targetPad = best;
-    b.windupT = WINDUP * (pace?.wind ?? 1);
+    b.windupT = WINDUP * (pace?.wind ?? b.skill?.wind ?? 1);
     b.yaw = a;
     return true;
   }
@@ -731,7 +739,7 @@ export class Rivals {
       out.n++; out.bugs += f.count;
       if (f === leader && f.count > 0) out.leader = true;
       const ready = !s.toad && !(s.puffCd > 0) && !s.puffSaved; // a toad can't puff
-      if (ready) spare *= 1 - (f.self ? f.self.def.puff : 0.5); // assume a human puffs half the time
+      if (ready) spare *= 1 - (f.self ? puffChance(f.self) : 0.5); // assume a human puffs half the time
     }
     out.risk = 1 - spare;
     return out.n > 0;
@@ -956,7 +964,7 @@ export class Rivals {
     if ((b.threatT = (b.threatT ?? 0) + dt) < dk(b, 'puffDelay')) return;
     b.threatT = 0;
     b.puffRollT = 0.6; // one roll per threat window
-    if (Math.random() < b.def.puff) this.onPuff(b, sinking && !threat);
+    if (Math.random() < puffChance(b)) this.onPuff(b, sinking && !threat);
   }
 
   _eat(b, bug, bugs) {
