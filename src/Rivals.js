@@ -61,7 +61,7 @@ export const RIVAL_DEFS = [
 export const SKILL_LEVELS = {
   easy:   { label: 'Easy',   react: 1.4,  aim: 1.5,  plan: 1.3 },
   normal: { label: 'Normal', react: 1,    aim: 1,    plan: 1 },
-  hard:   { label: 'Hard',   react: 0.75, aim: 0.65, plan: 0.8 },
+  hard:   { label: 'Hard',   react: 0.5,  aim: 0.35, plan: 0.55, wind: 0.75, reach: 1.2, puff: 1.8, greed: 1.35 },
   brutal: { label: 'Brutal', react: 0.25, aim: 0.1,  plan: 0.3, wind: 0.5, reach: 1.45, puff: 3, greed: 1.8 },
 };
 const PUFF_MAX = 0.85; // even the best bot can be stomped
