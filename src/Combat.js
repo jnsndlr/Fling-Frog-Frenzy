@@ -61,7 +61,8 @@ const _e = new THREE.Euler();
 /** 0..1 inflation for a puff with `t` seconds left: fast pop in, slow sag out. */
 export function puffAmount(t) {
   if (!(t > 0)) return 0;
-  const age = PUFF_TIME - t;
+  const total = PUFF_TIME * (twists.k.puffParty ? 4 : 1); // Puff Party puffs last 4x
+  const age = Math.max(0, total - t);
   return Math.min(1, age / 0.12, t / 0.3);
 }
 const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
