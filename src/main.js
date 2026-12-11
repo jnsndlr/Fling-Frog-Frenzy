@@ -1632,6 +1632,7 @@ Promise.all(Object.entries(BUG_TYPES).map(([key, def]) =>
   for (const b of bugs.bugs) if (!templates.has(b.kind)) templates.set(b.kind, { mesh: b.mesh, clip: b.clip });
   coughBubble = new CoughBubble(pond.waterLevel, templates);
   window.__coughBubble = coughBubble;
+  sky.refreshGlow(); // bind the bug glow maps before the shaders warm up
   coughBubble.prewarm(); // pooled bubbles + bug clones, so a cough never clones mid-match
   coughBubble.onRelease = (pos, n, owner) => { bugs?.release(pos, n, true, owner); pileUpFx(pos, n); }; // death pile-up: popped bugs hover, catchable
   scene.add(coughBubble.group);
@@ -2476,6 +2477,7 @@ function animate(now) {
   // Hot Foot trophy: time alive in the round once the pond has turned to lava.
   if (theme.lavaMix >= 0.5 && !roundOver && !roundFrozen && !gamePaused && titleEl.hidden && !frogState.eaten && !frogState.inWater)
     achEv(t => t.tick(dt, true));
+  sky.setLava(theme.lavaMix);
   sky.update(dt, ROUND_SECONDS - roundLeft, roundNumber, !roundFrozen && titleEl.hidden);
   king.draw(dt, elapsedTime);
   plague.draw(elapsedTime, camera);

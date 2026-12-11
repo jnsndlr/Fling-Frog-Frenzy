@@ -120,6 +120,15 @@ export class Sky {
     this.windLead = { x: 0, z: 0 };
     this.gust = 0; // 0..1 how hard it's gusting (HUD)
     this._sock = null;
+    this.lavaGlow = 0;
+  }
+
+  /** Bugs self-light as the pond turns to lava (`k` 0..1), in steps so the scene isn't walked every frame. */
+  setLava(k) {
+    const glow = Math.round(k * 10) / 10 * 0.9;
+    if (glow === this.lavaGlow) return;
+    this.lavaGlow = glow;
+    this.refreshGlow();
   }
 
   /**
@@ -185,7 +194,7 @@ export class Sky {
    */
   refreshGlow() {
     const g = SKY_LOOKS[this.id]?.glow;
-    const bugs = g?.bugs ?? 0, eyes = g?.eyes ?? 0, eyeCol = g?.eyeColor ?? '#fff2b0';
+    const bugs = Math.max(g?.bugs ?? 0, this.lavaGlow), eyes = g?.eyes ?? 0, eyeCol = g?.eyeColor ?? '#fff2b0';
     this.ctx.scene.traverse(o => {
       if (!o.isMesh) return;
       for (const m of [].concat(o.material)) {
@@ -194,7 +203,7 @@ export class Sky {
           m.emissive.set(eyeCol).multiplyScalar(eyes * 0.55);
         } else if (o.userData.bug || m.userData.bug) {
           m.userData.bug = true;
-          if (bugs > 0 && m.map && m.emissiveMap !== m.map) { m.emissiveMap = m.map; m.needsUpdate = true; }
+          if (m.map && m.emissiveMap !== m.map) { m.emissiveMap = m.map; m.needsUpdate = true; }
           m.emissive.copy(_c.copy(m.color)).multiplyScalar(bugs);
         }
       }
